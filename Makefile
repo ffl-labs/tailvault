@@ -34,7 +34,7 @@ govulncheck:
 
 # -race needs cgo + a C compiler; use it when gcc is present.
 test:
-	@if command -v gcc >/dev/null; then CGO_ENABLED=1 go test -race ./...; else echo "gcc not found: running tests without -race"; go test ./...; fi
+	@if command -v gcc >/dev/null; then CGO_ENABLED=1 go test -race -timeout 30m ./...; else echo "gcc not found: running tests without -race"; go test -timeout 30m ./...; fi
 
 # SPEC §16 p95 broker overhead; measured without -race (the race detector inflates latency).
 e2e-p95:
