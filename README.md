@@ -61,6 +61,61 @@ spec is authoritative.
 
 ## Quickstart (about 10 minutes)
 
+### Let your agent set it up
+
+Paste this into a coding agent (Claude Code, Codex or similar) that can reach your hosts. The agent asks
+how you want your secret folders organized, does the setup with you, and finishes by installing a skill
+so your other agents know how to use the vault. Steps that need your hands, such as the tailnet policy,
+the auth key, the recovery kit and passkeys, stay with you.
+
+```text
+Help me set up Tailvault, a secrets vault for AI agents on my Tailscale network:
+https://github.com/ffl-labs/tailvault
+
+First read the README Quickstart, docs/deploy.md and deploy/RUNBOOK.md, then follow this plan.
+Stop and ask me whenever a step needs my hands. Never show, log or commit a secret, auth key,
+passphrase or recovery kit, and never put one on a command line.
+
+1. Before you change anything, ask me these in one message:
+   - Which machines to use: the vault host, the keyd host (a different machine) and the agent
+     hosts. Should the vault join the tailnet on its own (tsnet, the default) or use an existing
+     tailscaled (sidecar)? Does the keyd host have a TPM?
+   - How I want my secret folders organized. Offer these, and let me pick one or describe my own:
+       a) by agent:            agents/<agent>/<NAME>     e.g. agents/builder/GITHUB_TOKEN
+       b) by project and env:  <project>/<env>/<NAME>    e.g. shop/prod/STRIPE_KEY
+       c) by scope and group:  <scope>/<group>/<NAME>    e.g. shared/github/TOKEN, personal/email/APP_PASSWORD
+     Paths are slash-separated segments of letters, digits, '.', '_' and '-'. Show me 5 to 10
+     example paths in my layout and which agent may write or use each folder, then wait for my OK.
+   - Which agent frameworks need the skill: Claude Code, Codex or something else.
+2. Install the tailvault binary on each host (README step 1).
+3. Write the tailnet policy changes for my hosts (README step 2) as a snippet for me to paste into
+   the Tailscale admin console. Do not edit the tailnet policy yourself. Tell me which tag-scoped
+   auth key to create and have me save it to a mode-0600 file. Never ask me to paste it to you.
+4. Set up keyd (README step 3), either with the TPM or with a passphrase you generate straight into
+   a mode-0600 file without printing it. Run it as a service (deploy/systemd or deploy/compose).
+5. Prepare the server (README step 4), but let me run `tailvault server --data <dir> --init` myself.
+   It prints the recovery kit once, and that belongs offline, not in your context. Then start the
+   server as a service and have me register two passkeys at https://<vault-host>:8443/ui/.
+6. Enroll each agent host (README step 5b) and tell me which request to approve.
+7. Give each agent access that matches my folder layout: the folders it may create secrets in and
+   the folders it may use. Either walk me through Agents > Access in the console, or write a policy
+   file (README step 5) and show me `tailvault policy diff`. I apply it.
+8. Smoke test on one agent host: create a generated secret at a path in my layout, then confirm that
+   `tailvault run` injects it (README step 6). Print only "set", never the value.
+9. Install the skill on each agent host: `tailvault skill install --framework <claude-code|codex>`
+   (add --global for all projects). Then create a second small skill, `tailvault-layout`, next to
+   it (for AGENTS.md readers, a "Tailvault secret layout" section outside the tailvault:begin/end
+   markers), so a reinstall never erases it. It should say:
+   - when to use it: before creating, rotating or looking up a secret;
+   - the folder pattern, with real example paths from my layout;
+   - which folders this agent may create in and which it may only use;
+   - the naming rule for the last segment (for example UPPER_SNAKE_CASE, matching the env var name);
+   - that new secrets go in the right folder with --generate or --from-stdin, never by pasting a value.
+10. Finish with a short report: what runs where, my folder layout, and what is still left for me.
+```
+
+### Manual setup
+
 A real deployment has two tailnet nodes (the vault and `keyd`) plus an agent host.
 [`docs/deploy.md`](docs/deploy.md) helps you pick a layout; [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md) is the full
 sidecar procedure. Hostnames and addresses below are
