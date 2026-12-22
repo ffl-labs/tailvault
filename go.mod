@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	filippo.io/age v1.4.0
 	github.com/fergusstrange/embedded-postgres v1.34.0
-	github.com/fxamacker/cbor/v2 v2.9.4
+	github.com/fxamacker/cbor/v2 v2.10.0
 	github.com/go-webauthn/webauthn v0.18.2
 	github.com/google/go-tpm v0.9.8
 	github.com/jackc/pgx/v5 v5.13.0
