@@ -33,6 +33,8 @@ regexes = [
   # Base64 of the importer's fake k8s secret values.
   '''c3VwZXItc2VjcmV0LXBhc3M=''',
   '''dG9rZW4tZnJvbS1iYXNlNjQ''',
+  # Base64 of the importer's fake k8s "both" value (flagged by gitleaks 8.30).
+  '''^both: b2xkLXZhbHVl$''',
   # Frozen backup-format fixture (wrapped key ciphertext).
   '''^AT/MRTroq\+6ddgxLZ356QpN2WY''',
   # The two age identities used by the unseal test and the v1.0 recovery-kit fixture.
