@@ -1,0 +1,137 @@
+version: 1
+profiles:
+    ci-bot:
+        tailnet:
+            tags:
+                - tag:ci
+        enrollment: auto
+        key_ttl: 24h0m0s
+        allow_reveal: true
+        services:
+            github:
+                allow:
+                    - methods:
+                        - GET
+                      paths:
+                        - /repos/acme/*/actions/**
+                        - /repos/*/releases/*
+                    - methods:
+                        - GET
+                      paths:
+                        - /repos/acme/web-*/contents/**
+                approve:
+                    - methods:
+                        - POST
+                      paths:
+                        - /repos/acme/*/releases
+                    - methods:
+                        - GET
+                      paths:
+                        - /repos/acme/*/actions/secrets/**
+        leases:
+            legacy-smtp:
+                mode: static
+                ttl: 5m0s
+                approve: true
+            pg-analytics:
+                mode: dynamic
+                role: ci_reader
+                ttl: 15m0s
+    claude-code-builder:
+        tailnet:
+            tags:
+                - tag:agent-claude
+        enrollment: approve
+        services:
+            anthropic:
+                allow:
+                    - methods:
+                        - POST
+                      paths:
+                        - /v1/messages
+                rate: 3000/h
+            github:
+                allow:
+                    - methods:
+                        - GET
+                      paths:
+                        - /repos/acme/**
+                        - /user
+                    - methods:
+                        - POST
+                        - PATCH
+                      paths:
+                        - /repos/acme/*/pulls/**
+                        - /repos/acme/*/issues/**
+                approve:
+                    - methods:
+                        - DELETE
+                      paths:
+                        - /**
+                rate: 600/h
+        leases:
+            legacy-smtp:
+                mode: static
+                ttl: 15m0s
+                approve: true
+            pg-analytics:
+                mode: dynamic
+                role: readonly
+                ttl: 30m0s
+                max_ttl: 4h0m0s
+            ssh-prod:
+                mode: ssh_cert
+                principals:
+                    - deploy
+                ttl: 10m0s
+                approve: true
+    idle:
+        tailnet:
+            tags:
+                - tag:idle
+        enrollment: approve
+        services: {}
+    reader:
+        tailnet:
+            tags:
+                - tag:ro
+                - tag:ro-extra
+        enrollment: approve
+        services:
+            github:
+                allow:
+                    - methods:
+                        - GET
+                        - HEAD
+                      paths:
+                        - /**
+                rate: 2/s
+            wiki:
+                allow:
+                    - methods:
+                        - GET
+                      paths:
+                        - /pages/*
+                        - /search
+services:
+    anthropic:
+        upstream: https://api.anthropic.com
+        inject:
+            header: x-api-key
+            format: '{{secret}}'
+        secret: llm/anthropic
+    github:
+        upstream: https://api.github.com
+        hosts:
+            - api.github.com
+        inject:
+            header: Authorization
+            format: Bearer {{secret}}
+        secret: github/pat-acme
+    wiki:
+        upstream: http://wiki.tailnet.internal:8080
+        inject:
+            query: token
+            format: '{{secret}}'
+        secret: wiki/token
+        internal: true

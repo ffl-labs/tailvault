@@ -1,0 +1,8 @@
+ | api_key = "key-from-json"
+db | host = "db.internal"
+db | password = "pw-from-json"
+db/pool | max = "10"
+ | enabled = "true"
+list | 0 = "first"
+list/1 | deep = "inside-list"
+ | we_ird key = "slash-key-value"

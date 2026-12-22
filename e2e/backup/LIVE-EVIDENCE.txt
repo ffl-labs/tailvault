@@ -1,0 +1,122 @@
+
+=== tool versions ===
+restic 0.20.0 compiled with go1.27.4 on linux/amd64
+minio version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)
+mc version DEVELOPMENT.GOGET (commit-id=DEVELOPMENT.GOGET)
+c109579d3a1a4d26094bef5400ac5645fceb1043414c05f51b8fb48272001c72  $HOME/.local/bin/restic
+b3c18936cad76dd5e597a367ba052283f52f0c44e734b87f48f833d67f347126  $HOME/.local/bin/minio
+76db5655b629c01c6f5997ad1d10ebecb9968c9f9f49a023f7d2320e8b4fafe5  $HOME/.local/bin/mc
+
+=== node s20 (tag:tailvault) and live keyd reachability ===
+tvn-s20 (id: 2)
+keyd 100.64.0.7 from node: HTTP 404
+
+=== seed: copy of the live vault.db + canary secret + audit checkpoint (unsealed via live keyd) ===
+seeded e2e/s20/canary (unsealed via keyd): 1 secret, 20 audit events + checkpoint
+
+=== 1a. restic init + tailvault backup --target restic:<repo> (keyd URL given) ===
+restic repo initialised
+2026/12/04 06:03:47 INFO vault unsealed via keyd
+snapshot tailvault-20261204T060347Z.tvbk uploaded; pruned 0
+PASS: backup to restic rc=0
+
+=== 1b. restic snapshots --json --tag tailvault-backup (expect one snapshot, paths ["/tailvault-<ts>.tvbk"]) ===
+[{"time":"2026-12-04T06:03:47.519623516Z","tree":"3f87eda3cf395f2b4cf949ae3edfeef97307c627014d69b75a1e3fe786e386ba","paths":["/tailvault-20261204T060347Z.tvbk"],"hostname":"<scrubbed>","username":"<scrubbed>","uid":1000,"gid":1000,"tags":["tailvault-backup"],"program_version":"restic 0.20.0","summary":{"backup_start":"2026-12-04T06:03:47.519623516Z","backup_end":"2026-12-04T06:03:48.088478055Z","files_new":1,"files_changed":0,"files_unmodified":0,"dirs_new":0,"dirs_changed":0,"dirs_unmodified":0,"data_blobs":1,"tree_blobs":1,"data_added":205677,"data_added_packed":205718,"total_files_processed":1,"total_bytes_processed":205359},"id":"e600cc920a37bea1d6e149eb5134ef697172634dd7ff36f8f6aa7c75892dc82a","short_id":"e600cc92"}]
+
+PASS: exactly one snapshot with paths [/tailvault-<ts>.tvbk]
+
+=== 1c. tailvault restore --from restic:<repo> --keyd <live keyd>  (fresh data dir) ===
+restored <scratch>/tv-s20.T3jxnN/restored-restic.db (snapshot 2026-12-04T06:03:47Z)
+  unsealed via:   keyd
+  audit verified: true (21 events, 1 checkpoints)
+  keyd rewrapped: false
+PASS: restic restore via keyd, audit verified
+check ok: unsealed via keyd, canary secret e2e/s20/canary read back, audit chain verified
+PASS: restored (restic) unseals via live keyd, secret reads back, audit verifies
+
+=== 1d. restic restore, recovery kit ONLY, keyd unreachable for this node (iptables DROP to keyd) ===
+keyd from node while blocked: HTTP 000 (000 = unreachable)
+warning: restored via recovery kit without --rewrap-keyd: mk_wrapped_keyd still points at the old keyd; the server will stay sealed until keyd is replaced and the key re-wrapped, or unsealed with the kit
+restored <scratch>/tv-s20.T3jxnN/restored-restic-kit.db (snapshot 2026-12-04T06:03:47Z)
+  unsealed via:   recovery-kit
+  audit verified: true (21 events, 1 checkpoints)
+  keyd rewrapped: false
+PASS: kit-only restore (no --keyd)
+--- same, with --keyd given but unreachable (must fall back to the kit):
+warning: keyd unwrap failed (sealed); fell back to the recovery kit
+warning: restored via recovery kit without --rewrap-keyd: mk_wrapped_keyd still points at the old keyd; the server will stay sealed until keyd is replaced and the key re-wrapped, or unsealed with the kit
+restored <scratch>/tv-s20.T3jxnN/restored-restic-kit2.db (snapshot 2026-12-04T06:03:47Z)
+  unsealed via:   recovery-kit
+  audit verified: true (21 events, 1 checkpoints)
+  keyd rewrapped: false
+PASS: kit fallback with dead keyd
+check ok: unsealed via recovery-kit, canary secret e2e/s20/canary read back, audit chain verified
+PASS: kit-only: secret reads back, audit verifies
+--- keyd-only restore while keyd is unreachable must FAIL:
+PASS: keyd-only restore fails when keyd unreachable (rc=23): error: sealed: keyd unreachable: request failed
+
+=== 2a. MinIO on 127.0.0.1 inside the node netns, throwaway data dir ===
+minio health: HTTP 200
+Bucket created successfully `t/tvbackups`.
+
+=== 2b. 'hourly snapshot' logic: two backups to S3 (second one must keep the first: newest always kept) ===
+2026/12/04 06:04:20 INFO vault unsealed via keyd
+snapshot tailvault-20261204T060420Z.tvbk uploaded; pruned 0
+PASS: backup to MinIO rc=0
+2026/12/04 06:04:21 INFO vault unsealed via keyd
+snapshot tailvault-20261204T060421Z.tvbk uploaded; pruned 0
+PASS: second backup rc=0
+--- objects in the bucket (mc ls; sizes only):
+200KiB STANDARD tailvault-20261204T060420Z.tvbk
+200KiB STANDARD tailvault-20261204T060421Z.tvbk
+PASS: 2 .tvbk objects listed
+
+=== 2c. restore from S3, kit only (keyd blocked) ===
+warning: restored via recovery kit without --rewrap-keyd: mk_wrapped_keyd still points at the old keyd; the server will stay sealed until keyd is replaced and the key re-wrapped, or unsealed with the kit
+restored <scratch>/tv-s20.T3jxnN/restored-s3-kit.db (snapshot 2026-12-04T06:04:21Z)
+  unsealed via:   recovery-kit
+  audit verified: true (21 events, 1 checkpoints)
+  keyd rewrapped: false
+PASS: S3 kit-only restore
+check ok: unsealed via recovery-kit, canary secret e2e/s20/canary read back, audit chain verified
+PASS: S3 kit-only: secret reads back, audit verifies
+
+=== 2d. restore from S3 via live keyd (--name = older snapshot, then default newest) ===
+restored <scratch>/tv-s20.T3jxnN/restored-s3-named.db (snapshot 2026-12-04T06:04:20Z)
+  unsealed via:   keyd
+  audit verified: true (21 events, 1 checkpoints)
+  keyd rewrapped: false
+PASS: S3 named-snapshot restore via keyd
+check ok: unsealed via keyd, canary secret e2e/s20/canary read back, audit chain verified
+PASS: S3/keyd: secret reads back, audit verifies
+
+=== 3. the restic-restored database boots as a real 'tailvault server' on the tag:tailvault node and unseals via the live keyd ===
+GET /v1/system/status (restored vault, own server process): {"sealed":false,"version":"dev","keyd_healthy":true}
+PASS: restored vault unsealed via keyd in a real server
+(operator 'tailvault audit verify' needs a passkey console session -> gated; audit chain verified in-process by every restore + vaultprobe above)
+
+=== 4a. scripts/restore-drill.sh live: S3 + kit  (expect 'drill passed') ===
+== restore drill (live target) ==
+{"snapshot_time":"2026-12-04T06:04:21Z","unsealed_via":"recovery-kit","audit_events":21,"checkpoints":1,"audit_verified":true,"rewrapped_keyd":false,"warnings":["restored via recovery kit without --rewrap-keyd: mk_wrapped_keyd still points at the old keyd; the server will stay sealed until keyd is replaced and the key re-wrapped, or unsealed with the kit"]}
+== drill passed (snapshot 2026-12-04T06:04:21Z, 0h old) ==
+PASS: drill passed (S3+kit)
+
+=== 4b. drill with restic target + kit ===
+== restore drill (live target) ==
+{"snapshot_time":"2026-12-04T06:03:47Z","unsealed_via":"recovery-kit","audit_events":21,"checkpoints":1,"audit_verified":true,"rewrapped_keyd":false,"warnings":["restored via recovery kit without --rewrap-keyd: mk_wrapped_keyd still points at the old keyd; the server will stay sealed until keyd is replaced and the key re-wrapped, or unsealed with the kit"]}
+== drill passed (snapshot 2026-12-04T06:03:47Z, 0h old) ==
+PASS: drill passed (restic+kit)
+
+=== 4c. drill with a WRONG kit file must exit non-zero ===
+== restore drill (live target) ==
+DRILL FAILED: restore exited 25: {"type":"https://tailvault/errors/invalid_request","title":"Invalid request","status":400,"detail":"recovery kit rejected","code":"invalid_request","retryable":false}
+PASS: wrong kit -> drill exit 25
+
+=== 4d. drill must fail when the newest snapshot is too old (TV_DRILL_MAX_AGE_HOURS=-1 forces age > limit) ===
+DRILL FAILED: newest snapshot is 0h old (limit -1h) — hourly backups are not running
+PASS: stale snapshot -> drill exit 1
+
+=== 5. leak check ===
+PASS: no MinIO/restic credential in command output or logs
+
+RESULT: PASS

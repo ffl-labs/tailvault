@@ -1,0 +1,11 @@
+apiVersion: v2
+name: tailvault
+description: >-
+  EXPERIMENTAL. Tailvault, a Tailscale-native secrets vault broker for AI agents. One pod with the
+  vault as an embedded tailnet node (tsnet); keyd runs outside the cluster.
+type: application
+# Chart and app versions are placeholders until the first release.
+version: 0.1.0
+appVersion: "0.0.0"
+kubeVersion: ">=1.25.0-0"
+keywords: [secrets, vault, tailscale, agents]

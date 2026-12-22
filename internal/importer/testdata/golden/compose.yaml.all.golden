@@ -1,0 +1,11 @@
+web | DB_PASSWORD = "compose-db-password"
+web | API_TOKEN = "compose-api-token"
+web | LOG_LEVEL = "debug"
+web | FROM_HOST = "${HOST_SECRET}"  SKIP: value is a reference to another variable
+web | DEFAULTED_SECRET = "${X:-fallback}"  SKIP: value is a reference to another variable
+web | SMTP_PASSWORD = "smtp-from-env-file"
+web | APP_NAME = "demo"
+web | env_file = ""  SKIP: env_file ../outside.env: not found
+worker | QUEUE_SECRET = "queue-secret-value"
+worker | REGION = "eu-west-1"
+worker | DATABASE_URL = "postgres://app:urlpass-1234@db/app"

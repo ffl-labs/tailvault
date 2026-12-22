@@ -1,0 +1,60 @@
+[Unit]
+Description=Tailvault server (secrets vault for AI agents)
+Documentation=https://example.com/tailvault/docs/deploy
+# Embedded tsnet mode needs only outbound network. In sidecar mode (host tailscaled) also add
+# tailscaled.service to Wants= and After= in a drop-in.
+Wants=network-online.target
+After=network-online.target
+# Come back by itself, however many times it loses a race with the network or with keyd.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+# Dedicated unprivileged user (created in the install steps). Not DynamicUser: sidecar mode
+# gives this user access to the host tailscaled certificate socket, which needs a stable uid.
+User=tailvault
+Group=tailvault
+# Settings and the first-join auth key: /etc/tailvault/tailvault.env (root:root 0600).
+EnvironmentFile=/etc/tailvault/tailvault.env
+# --listen and --broker-http default to the node's tailnet addresses on :8443 / :8080 and can be
+# changed with TAILVAULT_LISTEN and TAILVAULT_BROKER_HTTP in the environment file.
+ExecStart=/usr/local/bin/tailvault server
+Restart=always
+RestartSec=5
+
+# /var/lib/tailvault holds vault.db and (tsnet mode) the node state in tsnet/.
+StateDirectory=tailvault
+StateDirectoryMode=0700
+UMask=0077
+
+# Hardening
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+# AF_NETLINK: the embedded tailnet node watches interface changes.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# A core file would contain the master key.
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

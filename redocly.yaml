@@ -1,0 +1,6 @@
+extends:
+  - recommended
+rules:
+  # Every operation documents failures via `default` -> application/problem+json
+  # (closed `code` enum), which this rule does not recognise.
+  operation-4xx-response: off

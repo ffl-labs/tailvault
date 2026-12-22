@@ -1,0 +1,2 @@
+{"id": "op0000000000000000000000002", "title": "Deploy token", "vault": {"id": "vaultid0000000000000000002", "name": "Shared/Ops"}, "category": "API_CREDENTIAL",
+ "fields": [{"id": "credential", "type": "CONCEALED", "label": "credential", "value": "OFIELD-CANARY-live-deploy-3m4n"}]}

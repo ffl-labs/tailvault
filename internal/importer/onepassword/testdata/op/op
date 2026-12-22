@@ -1,0 +1,12 @@
+#!/bin/sh
+# Fake `op` for tests: emits recorded-format JSON from this directory. It logs its argv
+# (never any value) to $FAKE_OP_LOG and honours FAKE_OP_FAIL=<message> / FAKE_OP_HUGE=1.
+dir=$(dirname "$0")
+[ -n "$FAKE_OP_LOG" ] && printf '%s\n' "$*" >> "$FAKE_OP_LOG"
+if [ -n "$FAKE_OP_FAIL" ]; then echo "[ERROR] $FAKE_OP_FAIL" >&2; echo "second line must not be shown" >&2; exit 1; fi
+if [ -n "$FAKE_OP_HUGE" ]; then yes AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA; exit 0; fi
+case "$1 $2" in
+  "item list") cat "$dir/item-list.json" ;;
+  "item get") cat "$dir/item-get-$3.json" 2>/dev/null || { echo "[ERROR] isn't an item" >&2; exit 1; } ;;
+  *) echo "[ERROR] unsupported" >&2; exit 2 ;;
+esac

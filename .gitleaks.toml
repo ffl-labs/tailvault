@@ -1,0 +1,53 @@
+# Gitleaks config: default ruleset plus reviewed allowlists. There is no path
+# exemption: a new file (including a new *_test.go or testdata file) is scanned by
+# every rule. Only the exact fake values below, and the documented placeholders,
+# are accepted, in any file. Add a value only after checking that it is a
+# throwaway fixture or a false positive, never a real credential.
+title = "tailvault"
+
+[extend]
+useDefault = true
+
+# Documented placeholders, in any file.
+[[allowlists]]
+description = "Documented placeholders"
+regexTarget = "match"
+regexes = [
+  '''(?i)example\.ts\.net''',
+  '''\b100\.64\.0\.\d{1,3}\b''',
+  '''\$HOME\b''',
+  '''fp-secret-fixture''',
+]
+
+# Fake test values, matched against the finding's secret.
+[[allowlists]]
+description = "Fake test fixture values"
+regexes = [
+  # Canaries planted to prove a value never leaks (and the RFC TOTP seed they embed).
+  '''(?i)canary''',
+  '''JBSWY3DPEHPK3PXP''',
+  # Throwaway store seed and fixture credentials.
+  '''^(apr|sec)_fixture01$''',
+  '''^Zx9kLq2vB7mNp4Tr$''',
+  '''^AKIAABCDEFGH1234$''',
+  # Base64 of the importer's fake k8s secret values.
+  '''c3VwZXItc2VjcmV0LXBhc3M=''',
+  '''dG9rZW4tZnJvbS1iYXNlNjQ''',
+  # Frozen backup-format fixture (wrapped key ciphertext).
+  '''^AT/MRTroq\+6ddgxLZ356QpN2WY''',
+  # The two age identities used by the unseal test and the v1.0 recovery-kit fixture.
+  '''^AGE-SECRET-KEY-1H372F0Z9DGU8M7XAXTKZ5UZ6DZ7APCTP4QU4KT833A9Q5USRF9EQMUMSH8$''',
+  '''^AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ$''',
+]
+
+# False positives of generic-api-key in docs, the built UI and the policy tests.
+[[allowlists]]
+description = "Reviewed false positives (not credentials)"
+regexes = [
+  '''^llm/anthropic$''',
+  '''^anchors/aliases/merge$''',
+  '''^NoNewPrivileges=yes$''',
+  '''^CGO_ENABLED=0$''',
+  # Public WebAuthn AAGUIDs (authenticator model ids) in internal/authn/human/aaguid.go.
+  '''^(531126d6-e717-415c-9320-3d9aa6981239|adce0002-35bc-c60a-648b-0b25f1f05503|d8522d9f-575b-4866-88a9-ba99fa02f35b|dd4ec289-e01d-41c9-bb89-70fa845d4bf2|ee882879-721c-4913-9775-3dfcce97072a)$''',
+]

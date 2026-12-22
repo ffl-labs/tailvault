@@ -1,0 +1,208 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Until 1.0, minor releases may include breaking changes. Stability classes and
+the deprecation policy are in [docs/stability.md](docs/stability.md); its
+guarantees take effect at 1.0.
+
+Sections used per release: **Added**, **Changed**, **Deprecated** (stable
+items only; names the replacement and earliest removal), **Removed**,
+**Fixed**, **Security**, and **Experimental** (changes to experimental
+surfaces, which may be breaking).
+
+## [Unreleased]
+
+Initial development. No versions have been released yet. The current state:
+
+### Added
+
+- Schema versions to date (no release has shipped them yet): 0001 init, 0002 agent secrets, 0003 session credentials, 0004 envelope AAD v2,
+  0005 enrollments, 0006 access requests, 0007 secret aliases. Each has a fixture in `internal/store/testdata/fixtures/`; see `docs/RELEASING.md`.
+- Reference deployments: `deploy/compose/` (minimal and production-shaped compose, sidecar and
+  keyd variants, `.env.example`), `deploy/systemd/` (vault, keyd and backup units with env files),
+  `deploy/helm/tailvault/` (experimental chart), and `docs/deploy.md` as an index with a decision
+  guide. Dokploy and the Proxmox vTPM/PBS setups are now examples under `docs/examples/`.
+- `deploy/compose.yaml` moved to `deploy/compose/compose.sidecar.yaml`; `deploy/env.example` to
+  `deploy/compose/.env.example`; the keyd unit and env file to `deploy/systemd/`.
+- Console: a passkey-gated **Copy** button next to Reveal on a secret. It uses the same step-up path as Reveal, writes to the
+  clipboard from the click (a `ClipboardItem` promise, with a copy-event fallback) and never renders the value in the page.
+- Reference compose files pass the optional approval-alert variables (Telegram, ntfy, webhook) into the vault container; empty means off.
+- Approval notifications over Telegram and SMTP (`TAILVAULT_TELEGRAM_*`, `TAILVAULT_SMTP_*`) alongside the signed webhook, with
+  retry and a `notify.delivery` audit event per attempt; outbound connections use the tsnet dialer in the default (embedded tsnet)
+  mode and the stdlib dialer in sidecar mode. See `docs/notifications.md`.
+- Syslog audit forwarding (RFC 5424 over `tcp+tls`, `tcp` or `udp`; `TAILVAULT_AUDIT_SYSLOG_*`). See `docs/audit-forwarding.md`.
+- keyd evaluation mode (`keyd --eval`, software seal) for trying Tailvault without a TPM; `/v1/health` and `/v1/system/status` report
+  `seal`/`mode` and `keyd_seal`/`keyd_mode` (additive fields).
+- Generic backup targets with an S3 credentials file and count-based retention. See `docs/backup.md`.
+- Headscale support (OSS-5): `make headscale-test` runs a pinned, checksummed Headscale v0.29.8 on loopback and checks WhoIs, tags, ACLs and app-capability grants in tsnet and sidecar mode, and that `policy generate --headscale` output is accepted. Results, setup and limits are in `docs/headscale.md`. The generator's Headscale output is now documented as verified on v0.29.8 (comments only).
+- Policy UX C12 and C13: the operator guide's policy section (§4, §12) is rewritten around the console's click flows (Who can use this,
+  Grant and Remove, Same access as…, Tidy up, split, access requests, secret sets, `precondition_required`), with the YAML editor and CLI as
+  Appendix A; README quickstart step 5 and `docs/upgrading.md` (§2.7) follow. `internal/api/policy_ux_suite_test.go` adds the cross-route
+  journey canary (every `/v1/access/*` and agent access-request route and every policy-UX audit event, no value in any body or the log) and
+  the attack suite (agent token on every operator route, stale digests, approval after the policy moved, forged acknowledgements, narrowing
+  without a passkey, dedupe that would change reach, the request existence oracle, request flood limits).
+- `split_profile` apply (experimental; `docs/design/policy-ux.md` card C4b, §3.1): "Give this agent its own copy" on an enrollment agent's Access
+  section moves that one agent to a new profile that starts as a copy of its shared one. `Store.SetAgentProfile` is a compare-and-set on the old
+  profile and runs in the same transaction as the policy document (`applyPolicyDoc` takes extra in-Tx steps), so a failure partway changes nothing.
+  Enrollment-origin agents only; a legacy (ACL-bound) agent is refused and the console shows the tailnet grant snippet. A concurrent change is
+  `409 conflict`. New audit event `agent.profile.change` (before `policy.apply`, audit first) carries the agent, from, to, the cached profile id
+  and name, origin, status and the plan digest prefix. Sessions need no revoking: they hold no profile, which is re-read from the agent row on
+  every request. Profile-name-keyed state does not move with the agent: an approval granted before the split (rule id `<profile>/…`) no longer
+  matches, so the moved agent asks again (fail closed); its secret-write and service rate windows start fresh under the new name; static
+  leases already issued run to expiry. A split is refused (`409 conflict`) while the agent has a pending secret write or approval, because
+  approving it afterwards would release the value to the old profile and not to its writer. No new error code.
+- Agent access requests (experimental; `docs/design/policy-ux.md` card C10, §8): an enrolled agent files exact secret paths and a reason
+  (`POST /v1/agent/access-requests`, polled with `GET /v1/agent/access-requests/{id}`), never policy text and never a tier. The operator
+  lists, plans (`GET /v1/access/requests[/{id}[/plan]]`), approves with a tier and a fresh passkey (`POST .../approve`) or rejects
+  (`POST .../reject`). Approval is the C4 `grant` apply under the policy lock, bound to the request, the tier, the policy version and sha256
+  and the exact document written; a policy that moved since the operator looked is `409 conflict` with a re-plan, never a different apply.
+  Folders are expanded to the literal children that exist at approval. The filing endpoint is lexical only, so existing, absent,
+  `restricted/`, `ssh_ca`/`db_admin` and already-granted paths all get the same `202` (no existence or kind oracle); at most 3 pending and
+  20 filed per hour per agent (`rate_limited`), 15 minute expiry with a sweep. Audit: `access.request.create|approve|reject|expire`.
+  New table `access_requests` (migration 0006, schema fixture v6). No new error code.
+- Access-request inbox and CLI (experimental; `docs/design/policy-ux.md` card C11, §8): the console's Approvals inbox shows each pending
+  request as a card (the agent's reason as plain text in an untrusted quote, tier chooser defaulting to *Ask me each time*, the server's
+  plan preview, **Approve with passkey** and **Deny**), and an agent with a pending request gets a badge on the Agents screen.
+  `tailvault access request <path|folder/>... --reason "..." [--wait]` files a request, prints the id and the one sentence to tell the
+  operator; `--wait` polls until the operator decides (approved 0, rejected 20 `approval_denied`, expired or timed out 19 `pending_approval`).
+  `llms.txt` and the agent quickstart say when to request access instead of stopping on `path_not_allowed`. No new error code.
+- "Same access as…" and dedupe intents (experimental operator API; `docs/design/policy-ux.md` card C8): `same_as` (share: the agent follows
+  profile Z's secret set, extracted from Z when needed; copy: a snapshot of Z's effective entries, narrower tier wins, write namespace re-derived as
+  `agents/<agent>/**`) and `dedupe` (the entries several profiles share move into a named secret set) on `POST /v1/access/changes/preview|apply`.
+  `dedupe` asserts `ReachDiff == ∅` for every profile before the audit write and refuses the plan otherwise; the plan gains `no_access_change`.
+  The console adds **Same access as…** (agent Access section) and **Tidy up: share a list** (profile form). No new error code.
+- Read-only access views (experimental operator API; `docs/design/policy-ux.md` card C2): `GET /v1/access/secret?path=&scope=`
+  (who can use this secret or folder, per profile, by tier, with the deciding entry, protected flag and agents),
+  `GET /v1/access/agent/{id}` (everything an agent can reach, grouped by tier, with shared-profile agents and its binding origin) and
+  `GET /v1/access/protected` (the stored protected list plus entries inferred from `approve_operator_paths`).
+  Built on `policy.Reach`; paths, kinds and counts only, never a value. No new error code.
+- Access changes by intent (experimental operator API; `docs/design/policy-ux.md` card C4): `POST /v1/access/changes/preview` turns an intent
+  (`grant` with an explicit tier, `revoke`, `own_folder`) into a server-computed plan (diff, reach delta, affected agents, flags, `plan_digest`), and
+  `POST /v1/access/changes/apply` applies exactly that plan under the policy lock with a fresh passkey assertion (narrowing included),
+  refusing a stale digest, a missing or forged `acknowledge` (protected path made immediate, 50 or more newly usable secrets) and a revoke whose planned
+  document would still reach a named secret in any class (an agent-written secret released through `use.paths` counts). `own_folder` is refused when
+  `agents/<name>` overlaps another profile's create, rotate or use paths, and leaves kinds, rate and cap unset when the template equals the defaults.
+  `split_profile` previews a plan (new profile copied, `ReachDiff == ∅` asserted) and applies it (C4b): see the next entry. Writes `access.change` then `policy.apply`. `restricted/` is refused. No new error code.
+- `tailvault rotate mk` and `tailvault keyd rotate` (`--rewrap`, `--drop-retired`): master-key and KEK rotation, crash-safe, with an audit transition (`system.mk_rotate`, `system.kek_rewrap`). `recovery regenerate` now always rotates the master key (CRYPTO-5). Experimental operator commands.
+- Superseded secret versions are purged after the 30-day rollback window and the database runs with `secure_delete=ON` (STORE-3).
+- One-request agent enrollment (experimental; design in `docs/design/agent-enrollment-one-request.md`).
+  An agent host runs `tailvault enroll <vault-url>` and files one signed request; the operator reviews
+  the server-computed plan and approves with a passkey in the console (Agents → Enrollment requests).
+  Profile, agent record and identity binding are applied in one step, with no per-agent tailnet ACL edit.
+  New API: `POST/GET /v1/enrollments`, `GET /v1/enrollments/{id}`, `…/plan`, `…/approve`, `…/reject`,
+  `POST …/join`; new error codes `profile_unknown` and `join_unavailable`; one shared enrollment tag
+  (`TAILVAULT_ENROLL_TAG`, default `tag:tailvault-agent`) and request lifetime (`TAILVAULT_ENROLL_TTL`,
+  default `15m`); see `docs/configuration.md`. Legacy `POST /v1/enroll` is unchanged.
+- Enrollment approval card: a read-only "show raw policy diff" toggle reveals the profile YAML approval writes. The server sends it as `profile_yaml` on the enrollment plan (create-profile plans only; bound into `plan_digest`).
+- Enrollment of untagged, user-owned hosts (path B): the vault mints one single-use, 15-minute,
+  enrollment-tagged Tailscale auth key per approved host and returns it age-sealed to the host's
+  `join.recipient`. It uses one opt-in Tailscale OAuth client with the `auth_keys` scope only, set in
+  Settings → Agent enrollment (or `PUT /v1/enrollment-join-credential`, passkey step-up, audited), checked
+  against Tailscale at configure time, stored sealed in a settings row (not a secret path) and never
+  returned, logged or placed in argv. Capped at 20 mints per hour; every mint is audited and announced
+  by key id. One-time tailnet setup: `docs/tailnet-policy.md#agent-enrollment-setup`.
+  The approved agent binds to its new node on its first signed session (`agent.bind` in the audit log,
+  once, inside the one-hour window and only after the join key was claimed); `rotate mk` re-seals the
+  join credential with the secrets; the `ci` template's 24 h bound is set on the agent record and shown
+  in the approval summary.
+- `tailvault policy generate --enrollment` (`--enroll-tag`): the one-time knock-tag block with the
+  allow-all and tag-ownership warnings and a policy `tests` entry.
+- `tailvault enroll <vault-url> (--template N | --same-as P | --profile P)`: one-command host
+  enrollment (CLI/host side of `docs/design/agent-enrollment-one-request.md`). Files one request,
+  waits for the operator's passkey approval (`--no-wait`, `--resume <id>`, `--timeout`), then, on a
+  host that is not itself a tagged agent node, supervises a private userspace `tailscaled`
+  (`internal/hostnode`; own state dir, 0600 socket, shields up, no SOCKS/HTTP listener, vault traffic via
+  LocalAPI `/dial`; the sealed join key stays in memory). `--leave --yes`, `--install-service`.
+  Later commands route through the managed node. The system `tailscaled` is never touched.
+  Uses the server contract; fixed agent-readable
+  messages in `contract.EnrollMessage`. The legacy `enroll --profile P --url U` is unchanged.
+- Apache-2.0 `LICENSE` and `NOTICE`, SPDX headers on first-party sources, a `make license-check` gate in `make ci`, and a DCO sign-off rule in CONTRIBUTING.md.
+
+- Agent self-setup from `/llms.txt`: a new section 0 "Getting set up (new host)" (prerequisites,
+  the hard rule never to touch the host's own Tailscale, a separate userspace agent node, the
+  `tv` wrapper, enroll, approval wait, skill and MCP setup, and a message to send the operator);
+  long form in `docs/guide/agent-quickstart.md`.
+- `GET /download/tailvault-{linux,darwin,windows}-{amd64,arm64}` and `/download/SHA256SUMS`:
+  unauthenticated, read-only, 128 MiB per file, served from `TAILVAULT_DOWNLOAD_DIR` (the
+  Docker image builds the matrix). The CLI now cross-compiles for Windows.
+- Error code `not_agent_node` (HTTP 403, CLI exit 31, `next_action.kind: bootstrap`): an agent
+  endpoint called from an untagged, user-owned device, instead of `session_expired`.
+- Console **Add agent** wizard (Policy → Profiles): minimal profile through the policy API with
+  step-up, the tailnet policy snippet, one-off auth key steps and the prompt for the agent.
+- `docs/stability.md`: stable/experimental classification of the HTTP API,
+  CLI (including `--json`), MCP tools and error codes, plus the deprecation
+  policy. `x-stability` on every operation in `api/openapi.yaml`.
+- Snapshot tests for CLI commands/flags, `--json` shapes, error codes,
+  OpenAPI operations and MCP tool schemas.
+- Single `tailvault` binary providing the server, the key daemon (`keyd`) and the CLI.
+- Broker-first upstream calls with server-side credential injection, response
+  redaction and per-call audit records.
+- Agent identity based on Tailscale node identity plus a locally held Ed25519 key.
+- Policy engine with profiles and services, a form-based and YAML editor, a JSON
+  API with ETag preconditions, and `tailvault policy diff|apply`.
+- On-demand secrets delivered into a child process, with optional operator approval.
+- Agent-written secrets (create, rotate, generate) with namespaces and optional approval.
+- Short-lived leases: Postgres roles, SSH certificates and audited static leases.
+- Operator-only importers for common secret file formats and several external secret managers.
+- Operator console: secrets tree, approvals inbox, audit log with hash-chain
+  verification, services page, passkey management and a security-alert inbox.
+- Encrypted snapshots, a recovery kit and a restore drill.
+- Agent discovery surfaces: `/llms.txt`, an OpenAPI document and a stdio MCP bridge.
+- Security review documentation under `docs/security`.
+- End-to-end proof and documentation for one-step enrollment (`e2e/suite/enroll_test.go`, `ui/e2e-journey/enrollment-journey.spec.ts`,
+  `internal/hostnode/shields_testcontrol_test.go`): the real CLI on a clean host against the real server, with a real passkey
+  approval in the console. New agent-facing instructions with a fixed-message error table
+  (`docs/guide/agent-enrollment.md`) and an operator flow of one tailnet setup plus one approval per agent
+  (`docs/guide/operator.md` §2). The old four-step manual flow (tag, grant, profile, hand-made auth key) is
+  labelled legacy in the operator guide, the agent guide, `/llms.txt` section 0 and the README.
+
+### Changed
+
+- **Breaking default:** the tailnet mode now defaults to `tsnet` (embedded node) instead of `sidecar`.
+  Deployments that relied on the old default must set `TAILVAULT_TAILNET_MODE=sidecar`. Exception: if
+  `--ts-socket` or `TAILVAULT_TS_SOCKET` is set and no mode is given, the mode is `sidecar`, so those
+  deployments need no change. An explicit `TAILVAULT_TAILNET_MODE` always wins. The reference
+  deployments already set the mode explicitly. See `docs/deploy.md` and `docs/decisions/tsnet-default.md`.
+
+- Policy writes now require a precondition (experimental operator API; breaking for scripts). `PUT /v1/policy`
+  and the structured `POST|PUT|DELETE /v1/policy/profiles*` and `/v1/policy/services*` need `If-Match` (the
+  `ETag` of `GET /v1/policy`), or `If-None-Match: *` for the first policy; without one the answer is the new
+  error `428 precondition_required` (exit 34). `If-Match: *` on `PUT /v1/policy` now means "overwrite whatever
+  is active" (audited as `unconditional`); before it was compared literally and returned `409`. `POST /v1/policy/diff`
+  returns the `ETag` of the document it diffed against, and `tailvault policy apply` diffs, shows the changes
+  and applies against that `ETag`; `--base <sha256>` and `--force` are new. Scripts: send the header or pass `--force`.
+
+- Policy YAML `version` is now the schema version and must be `1`; it is required.
+  Documents with a missing, non-positive or newer version are rejected on
+  validate/apply with an actionable message. Already-stored policies that used
+  the old free-form counter (e.g. `version: 8`) keep loading with a warning and
+  are normalised to `version: 1` on the next edit. See `docs/policy-schema.md`.
+
+### Fixed
+
+- `tailvault enroll` on an untagged host: the private node now actually registers. The supervisor sent the
+  join key with LocalAPI `Start` only; a node without a node key stays in `NeedsLogin` until a login is
+  requested, as `tailscale up --auth-key` does. `Join` now calls `StartLoginInteractive` too. Found by the
+  testcontrol shields test; before it the join had only run against fakes.
+
+### Security
+
+- Hardening work is tracked in `docs/security` and the security-hardening addendum.
+- SEC-10 (STORE-4, AUTH-6, STORE-1, STORE-2): schema 0004. New versions use envelope AAD v2 (binds path,
+  origin, author and writer profile); v1 envelopes still open. `use` releases an agent-written value only
+  when the writer's profile is the caller's or is listed in the new `secrets.use.from_profiles`; v1
+  agent-written versions are no longer released by `use` (an agent rotate writes a new value, so a profile without `rotate` rights has no way to make an old one usable again; see docs/upgrading.md). Policy apply warns on
+  cross-profile `use` overlap (`use_overlap`). `GET /v1/agent/secrets` shows a fingerprint only for the
+  caller's own versions, and fingerprints now include the version number. Import reports (text and
+  `--json`) no longer carry a value hash (the `fingerprint` item field is removed). The backup container
+  mounts `/data` read-only and opens the database with `store.OpenReadOnly`.
+- Access and input Low findings (AUTH-4, AUTH-5, AUTH-7, INPUT-2 to INPUT-5): per-agent replay-cache
+  quota; per-node and per-login passkey-ceremony limits that evict the same node's oldest ceremony;
+  step-up for rotating a secret and for creating `db_admin`, `ssh_ca` and service- or lease-bound
+  secrets; `import file` no longer blocks on a FIFO; internal-mode egress always denies metadata and
+  quad-100 addresses; every route refuses non-tailnet sources and the default listen binds the
+  node's tailnet IPs only (`--allow-non-tailnet` is for tests); both HTTP servers have a read timeout.
+  `allow_reveal` is documented as a CLI-side control.

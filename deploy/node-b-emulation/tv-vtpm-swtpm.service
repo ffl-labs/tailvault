@@ -1,0 +1,18 @@
+# Software TPM 2.0 standing in for the Proxmox vTPM. State persists in /var/lib/tv-vtpm,
+# so a KEK sealed to it survives service restarts like a vTPM survives VM reboots.
+[Unit]
+Description=Tailvault node-B emulation: swtpm (TPM 2.0 emulator)
+
+[Service]
+Type=simple
+RuntimeDirectory=tv-vtpm
+RuntimeDirectoryMode=0755
+StateDirectory=tv-vtpm
+StateDirectoryMode=0700
+ExecStart=/usr/bin/swtpm socket --tpm2 --tpmstate dir=/var/lib/tv-vtpm --server type=unixio,path=/run/tv-vtpm/swtpm.sock --ctrl type=unixio,path=/run/tv-vtpm/swtpm.ctrl --flags not-need-init,startup-clear
+ExecStartPost=/bin/sh -c 'for i in $(seq 50); do [ -S /run/tv-vtpm/swtpm.sock ] && exit 0; sleep 0.2; done; exit 1'
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,4 @@
+ | region = "eu-west-1"
+ | db_password = "tf-db-password"
+ | api_token = "tf \"quoted\" token"
+ | heredoc_secret = "line1\nline2\n"

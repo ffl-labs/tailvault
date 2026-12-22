@@ -1,0 +1,15 @@
+# Emulated node B (the build host): a network namespace standing in for the keyd VM's
+# own network stack, so the host's own tailscaled is untouched. Real node B does not need it.
+[Unit]
+Description=Tailvault node-B emulation: netns tv-nodeb
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/tailvault-nodeb/netns.sh up
+ExecStop=/usr/local/lib/tailvault-nodeb/netns.sh down
+
+[Install]
+WantedBy=multi-user.target

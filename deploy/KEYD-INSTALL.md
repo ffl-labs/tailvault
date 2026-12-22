@@ -1,0 +1,263 @@
+# keyd install: a separate host (SPEC §11)
+
+keyd holds the KEK and unwraps the vault's master key at boot. It runs on a **different machine
+from the vault, and outside whatever manages the vault's containers**, so that a compromise of the
+vault host alone yields ciphertext plus a sealed vault. It needs: a small Linux host (VM or bare
+metal; a TPM 2.0 is strongly recommended, see "Provision the KEK" below), Tailscale on the host, and the
+`tailvault` binary. Layout and sealing choices: [docs/deploy.md](../docs/deploy.md). The same install,
+condensed, with the other systemd units: [deploy/systemd/README.md](systemd/README.md). A virtual-machine
+example with a Proxmox vTPM: [docs/examples/proxmox-vtpm-keyd.md](../docs/examples/proxmox-vtpm-keyd.md).
+
+## 1. Host and Tailscale
+
+1. Prepare a Debian 12/13 (or similar) host. For a TPM-sealed KEK it must expose `/dev/tpmrm0`
+   (bare-metal TPM 2.0 or a hypervisor vTPM); check with `ls /dev/tpmrm0` after boot. Install
+   `tpm2-tools` only if you want to inspect it.
+2. Install Tailscale and join with the keyd tag. Make sure the tag exists in the tailnet
+   policy first (`tailvault policy generate`, or `deploy/tailnet-policy.hujson` for the defaults):
+
+   ```sh
+   sudo tailscale up --hostname tailvault-keyd --advertise-tags=tag:tailvault-keyd
+   tailscale ip -4        # note it; goes into KEYD_LISTEN
+   ```
+   Approve/auth as an owner of `tag:tailvault-keyd`. Disable key expiry for tagged nodes
+   (tagged nodes have none by default; verify in the admin console).
+3. `sudo systemctl enable tailscaled` (the Debian package does this).
+
+## 2. Install the binary and unit
+
+Build `tailvault` (`CGO_ENABLED=0 go build -trimpath -o tailvault ./cmd/tailvault`) or copy
+it from the image (`docker create` + `docker cp`), verify its SHA-256 against the release,
+then:
+
+```sh
+sudo install -m 0755 tailvault /usr/local/bin/tailvault
+sudo useradd --system --home /var/lib/tailvault-keyd --shell /usr/sbin/nologin tailvault-keyd
+sudo usermod -aG tss tailvault-keyd            # TPM access (group exists with tpm2 udev rules)
+sudo install -d /etc/tailvault
+sudo install -m 0644 deploy/systemd/keyd.env.example /etc/tailvault/keyd.env
+sudoedit /etc/tailvault/keyd.env               # set KEYD_LISTEN=<tailscale ip>:8443
+sudo install -m 0644 deploy/systemd/tailvault-keyd.service /etc/systemd/system/
+sudo systemd-analyze verify /etc/systemd/system/tailvault-keyd.service
+```
+
+## 3. Provision the KEK (once)
+
+With a TPM (`--kek-backend auto` picks `tpm2` when `/dev/tpmrm0` exists):
+
+```sh
+sudo -u tailvault-keyd -g tss /usr/local/bin/tailvault keyd init --data /var/lib/tailvault-keyd
+```
+
+The KEK is sealed in the TPM under a policy: `PolicyPCR` over PCRs 0, 2, 4 and 7 (platform firmware,
+option-ROM/driver code, boot manager code, Secure Boot state) **and** `PolicyAuthValue`. The TPM
+refuses to unseal it (`TPM_RC_POLICY_FAIL`) if any of those PCRs differs from what it was at `init`.
+Choose the set with `--tpm-pcrs`, for example `--tpm-pcrs 7` to survive firmware and boot-loader
+updates (much weaker, see below) or `--tpm-pcrs 0,2,4,7,11` on a unified-kernel-image system to
+bind the kernel too (every kernel update then needs a re-seal). The default does not bind the
+kernel, so routine kernel updates do not need one; a shim/GRUB (boot manager) update does, because
+it changes PCR 4.
+
+What the PCR policy does and does not stop. PCR 7 records the Secure Boot *state and the
+authorities* (db certificates, shim vendor certificate) that verified each boot image, not the
+images themselves, and PCRs 0 and 2 record firmware. On their own (`--tpm-pcrs 0,2,7`) they stay
+unchanged when someone attaches and boots another image signed by the same authority (for example
+the distribution's own live ISO through the same shim), and they stay unchanged for *any* boot
+media if Secure Boot was already off when you ran `init`, so they do
+not stop a different OS on the same VM or machine. PCR 4 measures the boot manager that was
+actually executed, so a different loader changes it, but the same signed loader and a different
+kernel or initrd still leaves it unchanged. So the policy reliably stops: the blob and disk used in
+a **different** TPM or vTPM, a firmware swap, Secure Boot keys changed, or a **different boot
+manager**. It does not stop root on the running, original system (that system legitimately unseals),
+and it does not make a same-signed-loader alternate boot fail. **Secure Boot must be enabled** for
+PCR 7 to mean anything. Closing the remaining gap needs the authValue (next paragraph) to be out of
+reach of whoever boots that other image: keep it off the disk, or use full-disk encryption whose
+key is not released to an unattended boot.
+
+The authValue is not in the blob. By default `init` generates it as
+`/var/lib/tailvault-keyd/kek.tpm.auth` (mode 0400, owner `tailvault-keyd`): this stops any other
+local user or process that can merely open the TPM device, but it sits on the same disk as the
+blob, so whoever copies the whole data directory and boots something that leaves the bound PCRs
+unchanged can still unseal. Keeping the authValue in a systemd credential raises the bar, with
+limits you should know. `systemd-creds encrypt` uses the host key stored on the same disk
+(`/var/lib/systemd/credential.secret`) and/or the TPM; without `--tpm2-pcrs` nothing ties it to the
+boot state. Binding it to PCRs makes the credential unreadable on a different TPM or after a
+firmware change, but an attacker who boots the same-PCR alternate image described above gets it too.
+It is therefore a defence against a stolen disk or backup *without* the TPM, not against an
+alternate boot on the same TPM. Pass it on both `init` and at run time:
+
+```sh
+head -c 32 /dev/urandom | base64 | sudo systemd-creds encrypt --with-key=host+tpm2 --tpm2-pcrs=0+2+4+7 --name=tpm-auth - /etc/tailvault/creds/tpm-auth.cred
+sudo systemctl edit tailvault-keyd   # add:
+#   [Service]
+#   LoadCredentialEncrypted=tpm-auth:/etc/tailvault/creds/tpm-auth.cred
+# and in /etc/tailvault/keyd.env set TAILVAULT_KEYD_TPM_AUTH_FILE=/run/credentials/tailvault-keyd.service/tpm-auth
+# For `init`, decrypt it to a 0400 file you delete afterwards and pass --tpm-auth-file <file>.
+```
+
+(`StateDirectory=` creates `/var/lib/tailvault-keyd` on first service start; if you run `init`
+before that, `sudo install -d -o tailvault-keyd -g tailvault-keyd -m 0700 /var/lib/tailvault-keyd`.)
+
+No TPM (or vTPM): age-file backend (`--kek-backend software`; this is a security downgrade, see
+[`docs/keyd.md`](../docs/keyd.md) for the trade-offs). The KEK is encrypted under a passphrase, and an unattended
+reboot needs that passphrase available to the service. Keep it out of plain files: encrypt it
+to the VM with systemd credentials and load it with a drop-in.
+
+```sh
+# passphrase: any long random string; keep a copy offline (it is needed to move the KEK)
+sudo install -d -m 0700 /etc/tailvault/creds
+printf '%s' "$PASSPHRASE" | sudo systemd-creds encrypt --name=kek-passphrase - /etc/tailvault/creds/kek-passphrase.cred
+sudo systemctl edit tailvault-keyd   # add:
+#   [Service]
+#   LoadCredentialEncrypted=kek-passphrase:/etc/tailvault/creds/kek-passphrase.cred
+# and in /etc/tailvault/keyd.env uncomment TAILVAULT_KEYD_PASSPHRASE_FILE (path is
+# /run/credentials/tailvault-keyd.service/kek-passphrase).
+printf '%s\n' "$PASSPHRASE" | sudo -u tailvault-keyd /usr/local/bin/tailvault keyd init --kek-backend age --data /var/lib/tailvault-keyd
+```
+
+`systemd-creds` binds the credential to `/var/lib/systemd/credential.secret` (and the TPM if
+present); anyone with root on this VM can still decrypt it. That is the same trust level as a
+vTPM without PCR policy; prefer a vTPM.
+
+## 4. Start and verify
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now tailvault-keyd
+systemctl status tailvault-keyd
+journalctl -u tailvault-keyd -b | grep 'keyd listening'      # shows addr + kek_backend
+curl -s http://$(tailscale ip -4):8443/v1/health              # from a tagged node only
+```
+
+### Listen address (refused unless it is a tailnet address)
+
+keyd refuses to start when `--listen` is a wildcard (`:8443`, `0.0.0.0:8443`, `[::]:8443`), a host
+name, or any address that is not one of **this node's own tailnet addresses as reported by
+tailscaled** (LocalAPI `status`, `--ts-socket`). A bare `100.64.0.0/10` address is not enough: ISP
+and Starlink CGNAT uses the same range on WAN interfaces. Loopback is allowed for local testing. It
+exits with an error that names the flag, before it touches the KEK. Leave `--listen` unset to use
+tailscaled's single tailnet IPv4 on port 8443 (never an interface scan); if tailscaled is not up or
+reports no IPv4, keyd refuses rather than falling back to a wildcard. The unit's `Restart=always`
+retries until tailscaled is ready. (Installs that relied on the old `:8443` default must set
+`KEYD_LISTEN`, which the unit already passes.)
+
+### TLS: opt-in, plain HTTP over the tailnet by default
+
+Decision: **TLS is not the default.** The tailnet already gives mutually authenticated, encrypted
+transport (WireGuard), keyd identifies every caller by tailscaled WhoIs, and the vault refuses a
+keyd that is not `tag:tailvault-keyd`. TLS on top costs: it needs MagicDNS and HTTPS enabled in the
+tailnet, it publishes the keyd host name to certificate-transparency logs, and the vault sidecar
+runs with `--accept-dns=false`, so a `*.ts.net` name would not even resolve there without extra DNS
+setup.
+
+If you want it anyway, `--tls-tailscale` serves TLS with this node's Tailscale certificate
+(fetched from tailscaled, renewed by it, TLS 1.3 only; keyd fails at start if it cannot obtain
+one). Then `TAILVAULT_KEYD_URL` must be `https://<keyd MagicDNS name>:8443` and the vault must be
+able to resolve that name; optionally set `TAILVAULT_KEYD_PIN`. `--tls-cert/--tls-key` still work
+for a certificate you manage yourself. The plain-HTTP setup is:
+`TAILVAULT_KEYD_URL=http://<keyd tailnet IP>:8443` (the `tailscale ip -4` value, same as
+`KEYD_LISTEN`).
+
+## 5. Authenticating keyd, and "unwrapped key does not match this vault" (SEC-1)
+
+The vault does not trust whatever answers at `TAILVAULT_KEYD_URL`:
+
+- **WhoIs (default).** Before sending any request byte, the vault (and the `backup` /
+  `restore` / `recovery regenerate` commands) asks tailscaled's LocalAPI who owns the address it
+  just connected to and requires the tag `tag:tailvault-keyd`. The keyd host must therefore be tagged
+  `tag:tailvault-keyd` (see `tailnet-policy.hujson`). The `backup` service mounts the `ts-sock`
+  volume read-only for this. A node with any other tag gets nothing sent to it.
+- **Pinned HTTPS (optional).** With `--tls-cert/--tls-key` on keyd, use an `https://` URL and set
+  `TAILVAULT_KEYD_PIN` to the hex or base64 SHA-256 of keyd's certificate SubjectPublicKeyInfo:
+  `openssl x509 -in cert.pem -pubkey -noout | openssl pkey -pubin -outform der | sha256sum`.
+  A pin replaces chain validation and may be combined with WhoIs.
+- If neither WhoIs (no LocalAPI socket) nor a pin is available, the server and the backup
+  commands refuse to start. `--insecure-keyd` overrides this; it is for tests only.
+
+Every master key the vault loads (keyd, recovery kit, backup, restore, kit regeneration) is
+checked against `mk_check`, a key-check value stored in the database at init. Vaults created
+before this check backfill it on the first unseal, but only after the candidate key opens an
+existing secret envelope (or verifies the latest audit checkpoint signature).
+
+If `GET /v1/system/status` shows `seal_reason: "unwrapped key does not match this vault"`, the
+key that came back from keyd is **not** this vault's key: keyd was re-provisioned with a new KEK,
+`mk_wrapped_keyd` belongs to another database, or something other than your keyd answered. The
+vault stays sealed and nothing is written. Do **not** re-init. Recover with the real recovery kit
+(break-glass: paste it into the unseal page or `POST /v1/system/unseal`), then repair keyd (restore
+the correct KEK, or re-wrap with `tailvault restore --rewrap-keyd`). The logs show every attempt
+as `unseal attempt method=... result=...`.
+
+## 5a. Wrapped-key format and upgrading an existing keyd (CRYPTO-6)
+
+The wrapped master key is bound to the node that wrapped it: keyd authenticates it under the
+caller's tailnet node ID, so a different `tag:tailvault` node with an unwrap grant cannot unwrap a
+vault's wrapped key, even one copied out of a backup header. **A vault restored onto a different
+node therefore cannot unwrap through keyd**; use the recovery kit (`tailvault restore
+--rewrap-keyd` re-wraps for the new node).
+
+Existing (version 1, unbound) wrapped keys keep working after the upgrade and the vault re-wraps
+them as version 2 on its next unseal (log line `re-wrapped the master key under the node-bound
+keyd format`). Once every vault has done so, add `--reject-legacy-wrap` to keyd so version 1 blobs
+are refused.
+
+Residuals, read before relying on CRYPTO-6 being closed:
+
+- **Until `--reject-legacy-wrap` is set,** every old backup header (a v1 blob) can still be
+  unwrapped by any other node with a keyd unwrap grant. CRYPTO-6 is closed only for blobs written
+  after the upgrade; the window closes when you set the flag.
+- **After `--reject-legacy-wrap` is set,** restoring a pre-upgrade backup (v1 header) through keyd
+  fails by design. Restore it with the recovery kit and then `restore --rewrap-keyd`.
+- Back-up copies of the *keyd* side are separate: see the `keyd reseal` note below.
+
+An existing TPM blob from before this change (version 1: empty authValue, no PCR policy) still
+loads, with a warning at every start. Upgrade it in place, keeping the same KEK (no vault re-wrap).
+Stop keyd, then:
+
+```sh
+sudo -u tailvault-keyd -g tss /usr/local/bin/tailvault keyd reseal --data /var/lib/tailvault-keyd   # same --tpm-pcrs / --tpm-auth-file as at run time
+```
+
+and start keyd again. `keyd reseal` unseals the current blob, seals the same KEK under the current
+policy, checks that the new blob returns the same KEK, and only then replaces the old one.
+
+**Residual: reseal keeps the KEK.** Any older copy of the v1 blob (a VM or disk backup, a
+snapshot, a copied data directory) still unseals that same KEK with no secret, on a TPM or vTPM
+that holds the matching storage hierarchy; and VM backups carry the vTPM state as well as the blob.
+`keyd reseal` therefore protects the blob from now on, not copies already taken. For full closure
+provision a **new** KEK and re-wrap (`keyd rotate`, SEC-9, once merged; otherwise the recovery-kit
+path in 5b), then expire the old backups.
+
+## 5b. Re-sealing the TPM KEK after a firmware update
+
+A firmware update (or a Secure Boot key change) changes a bound PCR; the TPM then refuses the
+unseal with `TPM_RC_POLICY_FAIL`, and keyd exits at start with `tpm unseal KEK (PCR policy or
+authValue not satisfied)`. A running vault stays unsealed until its next restart, so do not
+restart the vault while keyd is down.
+
+- **While the policy still holds** (you only want a different PCR set, or are moving off a v1
+  blob): `tailvault keyd reseal --tpm-pcrs ...`, as above. It cannot help once the PCRs have
+  already changed, because it has to unseal the KEK first.
+- **After a firmware update that moved a bound PCR:** the KEK is unrecoverable from the TPM. Provision
+  a new KEK (move the old `kek.tpm.json` aside, `keyd init`) and re-wrap the vault's master key
+  under it, taking the master key from the recovery kit (`tailvault restore --rewrap-keyd`, or the
+  `keyd rotate --rewrap` flow from the key-rotation work, SEC-9, once it is merged; this section
+  will then point at its steps and the two must not be duplicated). Have the offline recovery
+  kit at hand before updating firmware.
+- To avoid this, bind fewer PCRs (`--tpm-pcrs 7`, or `0,2,7`): firmware updates normally leave PCR 7
+  alone. The cost is real: as described in section 3, those sets do not stop a same-authority
+  alternate boot, so only do this together with an authValue kept off the disk, or FDE.
+
+Do not drop the PCR policy to avoid a re-seal; that reopens CRYPTO-2.
+
+## 6. Reboot behaviour
+
+`Restart=always`, `StartLimitIntervalSec=0` and `After=tailscaled.service` mean keyd keeps
+retrying until the tailnet interface holds `KEYD_LISTEN` (it fails to bind and restarts every
+5 s until then). With the TPM or credential backend no human input is required. Test:
+`sudo reboot`, then `systemctl is-active tailvault-keyd` once tailscale is up.
+
+## 7. Backups
+
+Back up the VM (or at least `/var/lib/tailvault-keyd`) somewhere other than the vault host's backup
+location, and store the offline recovery kit shown at vault init. What is lost without keyd
+material is in [`docs/backup.md`](../docs/backup.md#keyd-material-and-what-is-lost-without-it). Any two of {data, keyd KEK, recovery kit} recover the vault.

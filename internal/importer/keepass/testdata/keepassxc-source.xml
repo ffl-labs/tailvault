@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<KeePassFile>
+	<Meta>
+		<Generator>tailvault-fixture</Generator>
+		<DatabaseName>Fixture</DatabaseName>
+		<MemoryProtection>
+			<ProtectTitle>False</ProtectTitle>
+			<ProtectUserName>False</ProtectUserName>
+			<ProtectPassword>True</ProtectPassword>
+			<ProtectURL>False</ProtectURL>
+			<ProtectNotes>False</ProtectNotes>
+		</MemoryProtection>
+	</Meta>
+	<Root>
+		<Group>
+			<UUID>AAAAAAAAAAAAAAAAAAAAAA==</UUID>
+			<Name>Fixture</Name>
+			<Entry>
+				<UUID>AAAAAAAAAAAAAAAAAAAAAQ==</UUID>
+				<String><Key>Title</Key><Value>Top entry</Value></String>
+				<String><Key>Password</Key><Value ProtectInMemory="True">XPW-CANARY-top</Value></String>
+			</Entry>
+			<Group>
+				<UUID>AAAAAAAAAAAAAAAAAAAAAg==</UUID>
+				<Name>Servers</Name>
+				<Entry>
+					<UUID>AAAAAAAAAAAAAAAAAAAAAw==</UUID>
+					<String><Key>Title</Key><Value>Router</Value></String>
+					<String><Key>UserName</Key><Value>admin</Value></String>
+					<String><Key>URL</Key><Value>https://router.example</Value></String>
+					<String><Key>Password</Key><Value ProtectInMemory="True">XPW-CANARY-router</Value></String>
+					<String><Key>Notes</Key><Value>XNOTE-CANARY-router</Value></String>
+					<String><Key>API Key</Key><Value ProtectInMemory="True">XFIELD-CANARY-apikey</Value></String>
+					<String><Key>Region</Key><Value>eu-west-1</Value></String>
+					<CustomData><Item><Key>tailvault-fixture</Key><Value>1</Value></Item></CustomData>
+				</Entry>
+				<Group>
+					<UUID>AAAAAAAAAAAAAAAAAAAABA==</UUID>
+					<Name>Prod/EU</Name>
+					<Entry>
+						<UUID>AAAAAAAAAAAAAAAAAAAABQ==</UUID>
+						<String><Key>Title</Key><Value>db</Value></String>
+						<String><Key>Password</Key><Value ProtectInMemory="True">XPW-CANARY-db</Value></String>
+					</Entry>
+				</Group>
+			</Group>
+		</Group>
+	</Root>
+</KeePassFile>

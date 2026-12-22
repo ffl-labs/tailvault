@@ -1,0 +1,101 @@
+{
+  "encrypted": false,
+  "folders": [
+    {
+      "name": "Infra",
+      "id": "9775e258-402a-4def-be7b-c3e7b23b5ff3"
+    },
+    {
+      "name": "Work/Team A",
+      "id": "e07ae865-99d7-4eff-aa49-a94f9e684f16"
+    }
+  ],
+  "items": [
+    {
+      "type": 1,
+      "favorite": false,
+      "reprompt": 0,
+      "id": "89630a3c-a293-4c64-8bea-4e3dae622407",
+      "collectionIds": null,
+      "folderId": "e07ae865-99d7-4eff-aa49-a94f9e684f16",
+      "name": "db/prod",
+      "fields": [],
+      "login": {
+        "uris": [],
+        "fido2Credentials": [],
+        "username": "svc",
+        "password": "VW-LIVE-PW-db"
+      },
+      "passwordHistory": [],
+      "creationDate": "2026-12-04T22:01:47.714Z",
+      "revisionDate": "2026-12-04T22:01:47.714Z"
+    },
+    {
+      "type": 1,
+      "favorite": false,
+      "reprompt": 0,
+      "id": "b15b37f6-a172-4312-8f71-dfbb2c413341",
+      "collectionIds": null,
+      "name": "Loose login",
+      "fields": [],
+      "login": {
+        "uris": [],
+        "fido2Credentials": [],
+        "username": "u",
+        "password": "VW-LIVE-PW-loose"
+      },
+      "passwordHistory": [],
+      "creationDate": "2026-12-04T22:01:47.716Z",
+      "revisionDate": "2026-12-04T22:01:47.716Z"
+    },
+    {
+      "type": 2,
+      "favorite": false,
+      "reprompt": 0,
+      "id": "be34707c-7570-41c4-881e-0fe84fee8bec",
+      "collectionIds": null,
+      "folderId": "9775e258-402a-4def-be7b-c3e7b23b5ff3",
+      "name": "Recovery codes",
+      "notes": "VW-NOTE-codes",
+      "fields": [],
+      "secureNote": {
+        "type": 0
+      },
+      "passwordHistory": [],
+      "creationDate": "2026-12-04T22:01:47.717Z",
+      "revisionDate": "2026-12-04T22:01:47.717Z"
+    },
+    {
+      "type": 1,
+      "favorite": false,
+      "reprompt": 0,
+      "id": "7a0fae0e-52bc-481e-aade-492dca0c29ff",
+      "collectionIds": null,
+      "folderId": "9775e258-402a-4def-be7b-c3e7b23b5ff3",
+      "name": "Router admin",
+      "notes": "VW-NOTE-router",
+      "fields": [
+        {
+          "type": 1,
+          "name": "API Token",
+          "value": "VW-LIVE-FIELD-token"
+        },
+        {
+          "type": 0,
+          "name": "Region",
+          "value": "eu-west-1"
+        }
+      ],
+      "login": {
+        "uris": [],
+        "fido2Credentials": [],
+        "username": "admin",
+        "password": "VW-LIVE-PW-router",
+        "totp": "otpauth://totp/router?secret=VWTOTPJBSWY3DPEHPK3PXP"
+      },
+      "passwordHistory": [],
+      "creationDate": "2026-12-04T22:01:47.712Z",
+      "revisionDate": "2026-12-04T22:01:47.712Z"
+    }
+  ]
+}

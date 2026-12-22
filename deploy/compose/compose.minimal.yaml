@@ -1,0 +1,128 @@
+# Tailvault quick start: one Docker host, no host Tailscale, no TPM.
+#
+#   vault : embedded tsnet node (no sidecar, no /dev/net/tun, no NET_ADMIN)
+#   keyd  : second tailnet node (tag:tailvault-keyd) behind a small Tailscale sidecar,
+#           KEK sealed under a passphrase (software-sealed, "age" backend)
+#
+# NOT the production shape: keyd shares a host with the vault and holds its KEK under a
+# passphrase file, not a TPM. Anyone with root on this host gets both. Use it to try Tailvault
+# out or for a low-stakes install; see compose.yaml and docs/deploy.md for the production shape.
+#
+# Steps (details in deploy/compose/README.md):
+#   cp .env.example .env && $EDITOR .env
+#   mkdir -p secrets && chmod 755 secrets
+#   (umask 022; head -c 32 /dev/urandom | base64 > secrets/kek-passphrase)   # keep an offline copy
+#   docker compose -f compose.minimal.yaml up -d keyd-ts
+#   docker compose -f compose.minimal.yaml run --rm keyd keyd init --kek-backend age --passphrase-file /run/secrets/kek-passphrase --data /data
+#   docker compose -f compose.minimal.yaml up -d keyd
+#   docker compose -f compose.minimal.yaml run --rm vault server --init   # joins the tailnet, prints the recovery kit once
+#   docker compose -f compose.minimal.yaml up -d
+services:
+  keyd-ts:
+    image: tailscale/tailscale:v1.106.3@sha256:c5566a976f36ba480daa74c8cb059eba6004e902c9998c08ab876a643ce050b4
+    hostname: tailvault-keyd
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY_KEYD:-}
+      TS_EXTRA_ARGS: --advertise-tags=${TAILVAULT_TAG_KEYD:-tag:tailvault-keyd}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: 127.0.0.1:9002
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - keyd-ts-state:/var/lib/tailscale
+      - keyd-ts-sock:/var/run/tailscale
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9002/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    ulimits:
+      core: 0
+    restart: unless-stopped
+
+  keyd:
+    image: ${TAILVAULT_IMAGE:?set TAILVAULT_IMAGE, see .env.example}
+    command: ["keyd", "--kek-backend", "age", "--passphrase-file", "/run/secrets/kek-passphrase", "--data", "/data"]
+    network_mode: service:keyd-ts
+    depends_on:
+      keyd-ts:
+        condition: service_healthy
+    environment:
+      TAILVAULT_TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TAILVAULT_TAG_SERVER: ${TAILVAULT_TAG_SERVER:-tag:tailvault}
+      TAILVAULT_TAG_KEYD: ${TAILVAULT_TAG_KEYD:-tag:tailvault-keyd}
+      TAILVAULT_CAP_PREFIX: ${TAILVAULT_CAP_PREFIX:-tailvault.local/cap}
+    secrets:
+      - kek-passphrase
+    volumes:
+      - keyd-data:/data
+      - keyd-ts-sock:/var/run/tailscale
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    ulimits:
+      core: 0
+    restart: unless-stopped
+
+  vault:
+    image: ${TAILVAULT_IMAGE:?set TAILVAULT_IMAGE, see .env.example}
+    command: ["server", "--listen", "${TAILVAULT_LISTEN:-:8443}", "--broker-http", "${TAILVAULT_BROKER_HTTP:-:8080}"]
+    depends_on:
+      - keyd
+    environment:
+      TAILVAULT_DATA: /data
+      TAILVAULT_TAILNET_MODE: tsnet
+      TAILVAULT_TS_HOSTNAME: ${TAILVAULT_TS_HOSTNAME:-tailvault}
+      TAILVAULT_TS_TAGS: ${TAILVAULT_TAG_SERVER:-tag:tailvault}
+      # First start only; remove TS_AUTHKEY_VAULT from .env afterwards (node state lives in the volume).
+      TAILVAULT_TS_AUTHKEY: ${TS_AUTHKEY_VAULT:-}
+      TAILVAULT_TS_CONTROL_URL: ${TAILVAULT_TS_CONTROL_URL:-}
+      TAILVAULT_KEYD_URL: ${TAILVAULT_KEYD_URL:?set TAILVAULT_KEYD_URL, see .env.example}
+      TAILVAULT_OPERATORS: ${TAILVAULT_OPERATORS:?set TAILVAULT_OPERATORS, see .env.example}
+      # Optional approval alerts (docs/configuration.md); empty = off.
+      TAILVAULT_TELEGRAM_BOT_TOKEN: ${TAILVAULT_TELEGRAM_BOT_TOKEN:-}
+      TAILVAULT_TELEGRAM_CHAT_ID: ${TAILVAULT_TELEGRAM_CHAT_ID:-}
+      TAILVAULT_NTFY_SERVER: ${TAILVAULT_NTFY_SERVER:-}
+      TAILVAULT_NTFY_TOPIC: ${TAILVAULT_NTFY_TOPIC:-}
+      TAILVAULT_NTFY_TOKEN: ${TAILVAULT_NTFY_TOKEN:-}
+      TAILVAULT_WEBHOOK_URL: ${TAILVAULT_WEBHOOK_URL:-}
+      TAILVAULT_WEBHOOK_SECRET: ${TAILVAULT_WEBHOOK_SECRET:-}
+      TAILVAULT_TAG_SERVER: ${TAILVAULT_TAG_SERVER:-tag:tailvault}
+      TAILVAULT_TAG_KEYD: ${TAILVAULT_TAG_KEYD:-tag:tailvault-keyd}
+      TAILVAULT_CAP_PREFIX: ${TAILVAULT_CAP_PREFIX:-tailvault.local/cap}
+    # No ports: the vault listens on the tailnet only (embedded node). Publishing nothing is intended.
+    volumes:
+      - vault-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    # No core dumps: a core file would contain the master key.
+    ulimits:
+      core: 0
+    restart: unless-stopped
+
+secrets:
+  kek-passphrase:
+    file: ./secrets/kek-passphrase
+
+volumes:
+  keyd-ts-state: {}
+  keyd-ts-sock: {}
+  keyd-data: {}
+  vault-data: {}

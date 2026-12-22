@@ -1,0 +1,17 @@
+# Presents swtpm as a character device for keyd (--tpm-device /run/tv-vtpm-dev/tpmrm0).
+[Unit]
+Description=Tailvault node-B emulation: swtpm socket -> char device bridge
+Requires=tv-vtpm-swtpm.service
+After=tv-vtpm-swtpm.service
+PartOf=tv-vtpm-swtpm.service
+
+[Service]
+Type=simple
+RuntimeDirectory=tv-vtpm-dev
+RuntimeDirectoryMode=0755
+ExecStart=/usr/bin/python3 /usr/local/lib/tailvault-nodeb/vtpm-bridge.py /run/tv-vtpm/swtpm.sock /run/tv-vtpm-dev/tpmrm0 tailvault-keyd
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

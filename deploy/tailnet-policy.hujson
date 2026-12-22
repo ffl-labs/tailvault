@@ -1,0 +1,44 @@
+// Tailnet policy snippet for Tailvault (SPEC §11). MERGE into your existing policy file
+// (Admin console -> Access controls); do not replace it. HuJSON: comments allowed.
+//
+// Notes
+//  - Tailscale tags do not support wildcards: SPEC's `tag:agent-*` is expressed by listing
+//    each agent tag in "src". Add a tag (and tagOwners entry) per agent host.
+//  - Per-agent profile grants live in the capability value; `profiles` is what the vault
+//    enforces (see contract.CapAgentGrant). keyd checks `tag:tailvault` + cap/keyd.
+//  - MagicDNS and HTTPS certificates must be enabled for the tailnet (server fetches its
+//    cert via tailscaled). Turn on tailnet lock.
+{
+	"tagOwners": {
+		"tag:tailvault":      ["autogroup:admin"], // the vault server (sidecar)
+		"tag:tailvault-keyd": ["autogroup:admin"], // keyd on node B
+		"tag:agent-example":  ["autogroup:admin"], // one per agent host; copy this line
+	},
+
+	"grants": [
+		// Agents -> vault broker + API.
+		{
+			"src": ["tag:agent-example"],
+			"dst": ["tag:tailvault"],
+			"ip":  ["tcp:8443", "tcp:8080"],
+			"app": {
+				"tailvault.local/cap/agent": [{"profiles": ["example-profile"]}],
+			},
+		},
+		// You (any member device) -> operator console.
+		{
+			"src": ["autogroup:member"],
+			"dst": ["tag:tailvault"],
+			"ip":  ["tcp:8443"],
+		},
+		// Vault -> keyd: the only path allowed to unwrap the master key.
+		{
+			"src": ["tag:tailvault"],
+			"dst": ["tag:tailvault-keyd"],
+			"ip":  ["tcp:8443"],
+			"app": {
+				"tailvault.local/cap/keyd": [{"unwrap": true}],
+			},
+		},
+	],
+}

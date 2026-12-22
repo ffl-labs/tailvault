@@ -1,0 +1,54 @@
+[Unit]
+Description=Tailvault scheduled backup (encrypted snapshots)
+Documentation=https://example.com/tailvault/docs/backup
+# This job reaches keyd and verifies it through the HOST tailscaled LocalAPI socket, so it needs
+# tailscaled on this host (even when the vault itself uses the embedded tsnet node).
+Wants=network-online.target tailscaled.service
+After=network-online.target tailscaled.service tailvault.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=tailvault
+Group=tailvault
+# Shares tailvault.env (keyd URL, tags). Put S3 or restic credentials (AWS_ACCESS_KEY_ID, ...,
+# RESTIC_PASSWORD_FILE) in a separate root-only backup.env; never on the command line (docs/backup.md).
+EnvironmentFile=/etc/tailvault/tailvault.env
+EnvironmentFile=-/etc/tailvault/backup.env
+Environment=TAILVAULT_TS_SOCKET=/var/run/tailscale/tailscaled.sock
+# Edit --target for an S3-compatible (s3://bucket/prefix?endpoint=...) or restic:<repo> target.
+ExecStart=/usr/local/bin/tailvault backup --db /var/lib/tailvault/vault.db --target dir:/var/backups/tailvault --every 1h
+Restart=always
+RestartSec=60
+
+# Read-only view of the vault data; one writable directory for local-dir targets.
+ReadOnlyPaths=/var/lib/tailvault
+ReadWritePaths=/var/backups/tailvault
+UMask=0077
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

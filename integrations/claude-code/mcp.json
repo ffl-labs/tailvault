@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "tailvault": {
+      "command": "tailvault",
+      "args": ["mcp"]
+    }
+  }
+}

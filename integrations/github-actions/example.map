@@ -1,0 +1,3 @@
+# Replace with ENV_NAME=path lines for the secrets this job needs.
+# Format: ENV_NAME=project/env/folder/NAME. Names and paths only, never values.
+EXAMPLE_TOKEN=example-project/prod/app/EXAMPLE_TOKEN

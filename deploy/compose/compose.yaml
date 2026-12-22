@@ -1,0 +1,89 @@
+# Tailvault, production-shaped, embedded tsnet: ONE container for the vault, keyd elsewhere.
+#
+#   - The vault joins the tailnet itself (tsnet). No sidecar, no tun device, no NET_ADMIN, no ports.
+#   - keyd runs on a SEPARATE machine (a tailnet node tagged tag:tailvault-keyd): the systemd unit
+#     with a TPM (deploy/systemd/), or compose.keyd.yaml on another host for software sealing.
+#     Separating them means a compromise of this host yields ciphertext plus a sealed vault.
+#   - Optional `backup` profile: see the note on the backup service.
+#
+# Run:  cp .env.example .env && $EDITOR .env
+#       docker compose config -q                       # validate
+#       docker compose run --rm vault server --init    # first boot only: joins the tailnet, prints the recovery kit once
+#       docker compose up -d
+# Prefer the kernel-mode Tailscale sidecar to the embedded node? Use compose.sidecar.yaml instead.
+services:
+  vault:
+    image: ${TAILVAULT_IMAGE:?set TAILVAULT_IMAGE, see .env.example}
+    command: ["server", "--listen", "${TAILVAULT_LISTEN:-:8443}", "--broker-http", "${TAILVAULT_BROKER_HTTP:-:8080}"]
+    environment:
+      TAILVAULT_DATA: /data
+      TAILVAULT_TAILNET_MODE: tsnet
+      TAILVAULT_TS_HOSTNAME: ${TAILVAULT_TS_HOSTNAME:-tailvault}
+      TAILVAULT_TS_TAGS: ${TAILVAULT_TAG_SERVER:-tag:tailvault}
+      # First start only; remove TS_AUTHKEY_VAULT from .env afterwards (node state lives in the volume).
+      TAILVAULT_TS_AUTHKEY: ${TS_AUTHKEY_VAULT:-}
+      TAILVAULT_TS_CONTROL_URL: ${TAILVAULT_TS_CONTROL_URL:-}
+      TAILVAULT_KEYD_URL: ${TAILVAULT_KEYD_URL:?set TAILVAULT_KEYD_URL, see .env.example}
+      TAILVAULT_OPERATORS: ${TAILVAULT_OPERATORS:?set TAILVAULT_OPERATORS, see .env.example}
+      # Optional approval alerts (docs/configuration.md); empty = off.
+      TAILVAULT_TELEGRAM_BOT_TOKEN: ${TAILVAULT_TELEGRAM_BOT_TOKEN:-}
+      TAILVAULT_TELEGRAM_CHAT_ID: ${TAILVAULT_TELEGRAM_CHAT_ID:-}
+      TAILVAULT_NTFY_SERVER: ${TAILVAULT_NTFY_SERVER:-}
+      TAILVAULT_NTFY_TOPIC: ${TAILVAULT_NTFY_TOPIC:-}
+      TAILVAULT_NTFY_TOKEN: ${TAILVAULT_NTFY_TOKEN:-}
+      TAILVAULT_WEBHOOK_URL: ${TAILVAULT_WEBHOOK_URL:-}
+      TAILVAULT_WEBHOOK_SECRET: ${TAILVAULT_WEBHOOK_SECRET:-}
+      TAILVAULT_TAG_SERVER: ${TAILVAULT_TAG_SERVER:-tag:tailvault}
+      TAILVAULT_TAG_KEYD: ${TAILVAULT_TAG_KEYD:-tag:tailvault-keyd}
+      TAILVAULT_CAP_PREFIX: ${TAILVAULT_CAP_PREFIX:-tailvault.local/cap}
+    volumes:
+      - vault-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    ulimits:
+      core: 0
+    restart: unless-stopped
+
+  # Scheduled encrypted snapshots (`tailvault backup`). Not available in pure tsnet mode as
+  # shipped: the job reaches keyd and verifies it through a tailscaled LocalAPI socket, and the
+  # embedded node offers neither. This profile therefore runs on the host network and needs
+  # tailscaled on the HOST (with a route to keyd); its socket is mounted read-only.
+  #   docker compose --profile backup up -d backup
+  # No host tailscaled? Use compose.sidecar.yaml (backup job wired to its sidecar) or take offline
+  # backups (`tailvault backup --db`, docs/backup.md). This profile has not run on a live host.
+  backup:
+    profiles: ["backup"]
+    image: ${TAILVAULT_IMAGE:?set TAILVAULT_IMAGE, see .env.example}
+    command: ["backup", "--db", "/data/vault.db", "--target", "${TAILVAULT_BACKUP_TARGET:-dir:/backups}", "--every", "1h"]
+    network_mode: host
+    depends_on:
+      - vault
+    environment:
+      TAILVAULT_KEYD_URL: ${TAILVAULT_KEYD_URL:?set TAILVAULT_KEYD_URL, see .env.example}
+      TAILVAULT_TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TAILVAULT_TAG_KEYD: ${TAILVAULT_TAG_KEYD:-tag:tailvault-keyd}
+    volumes:
+      - vault-data:/data:ro
+      - vault-backups:/backups
+      - /var/run/tailscale:/var/run/tailscale:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    ulimits:
+      core: 0
+    restart: unless-stopped
+
+volumes:
+  vault-data: {}
+  vault-backups: {}

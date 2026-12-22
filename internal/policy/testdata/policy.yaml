@@ -1,0 +1,59 @@
+version: 1
+profiles:
+  claude-code-builder:
+    tailnet: { tags: ["tag:agent-claude"] }
+    enrollment: approve
+    services:
+      github:
+        allow:
+          - { methods: [GET], paths: ["/repos/acme/**", "/user"] }
+          - { methods: [POST, PATCH], paths: ["/repos/acme/*/pulls/**", "/repos/acme/*/issues/**"] }
+        approve: [{ methods: [DELETE], paths: ["/**"] }]
+        rate: 600/h
+      anthropic: { allow: [{ methods: [POST], paths: ["/v1/messages"] }], rate: 3000/h }
+    leases:
+      pg-analytics: { mode: dynamic, role: readonly, ttl: 30m, max_ttl: 4h }
+      ssh-prod: { mode: ssh_cert, principals: [deploy], ttl: 10m, approve: true }
+      legacy-smtp: { mode: static, ttl: 15m, approve: true }
+  ci-bot:
+    tailnet: { tags: ["tag:ci"] }
+    enrollment: auto
+    key_ttl: 24h
+    allow_reveal: true
+    services:
+      github:
+        allow:
+          - { methods: [GET], paths: ["/repos/acme/*/actions/**", "/repos/*/releases/*"] }
+          - { methods: [GET], paths: ["/repos/acme/web-*/contents/**"] }
+        approve:
+          - { methods: [POST], paths: ["/repos/acme/*/releases"] }
+          - { methods: [GET], paths: ["/repos/acme/*/actions/secrets/**"] }
+    leases:
+      pg-analytics: { mode: dynamic, role: ci_reader, ttl: 15m }
+      legacy-smtp: { mode: static, ttl: 5m, approve: true }
+  reader:
+    tailnet: { tags: ["tag:ro", "tag:ro-extra"] }
+    services:
+      github:
+        allow: [{ methods: [GET, HEAD], paths: ["/**"] }]
+        rate: 2/s
+      wiki:
+        allow: [{ methods: [GET], paths: ["/pages/*", "/search"] }]
+  idle:
+    tailnet: { tags: ["tag:idle"] }
+    services: {}
+services:
+  github:
+    upstream: https://api.github.com
+    hosts: [api.github.com]
+    inject: { header: Authorization, format: "Bearer {{secret}}" }
+    secret: github/pat-acme
+  anthropic:
+    upstream: https://api.anthropic.com
+    inject: { header: x-api-key, format: "{{secret}}" }
+    secret: llm/anthropic
+  wiki:
+    upstream: http://wiki.tailnet.internal:8080
+    internal: true
+    inject: { query: token, format: "{{secret}}" }
+    secret: wiki/token

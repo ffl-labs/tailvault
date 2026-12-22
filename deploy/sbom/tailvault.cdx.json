@@ -1,0 +1,1107 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:490fc82b-3e69-47a8-b418-f696f2d456b4",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-04T04:31:43Z",
+    "tools": [
+      {
+        "vendor": "CycloneDX",
+        "name": "cyclonedx-gomod",
+        "version": "v1.12.0",
+        "hashes": [
+          {
+            "alg": "MD5",
+            "content": "ebd5b1f0c48a4d8eabdd01cf6fa4e4af"
+          },
+          {
+            "alg": "SHA-1",
+            "content": "9d153389289f66330f4503c8831e1fa6849d82fa"
+          },
+          {
+            "alg": "SHA-256",
+            "content": "e26c7d0abc69535f68c0ac10ccf1b10c96f4f33b890d8055073f9d03431052b6"
+          },
+          {
+            "alg": "SHA-384",
+            "content": "d175481d6ef60b921e8aef30316b3e4696411c88d157fbdee24328a24eacbaf386736ce77520ea43b699f5cb2b93dafb"
+          },
+          {
+            "alg": "SHA-512",
+            "content": "2b4f6df7d2f2f406facb0d01c11b69a419371b7a046e7e09888bc501eed40defb6851ed9d42a39e2755bfe431d1bd4db450a954770f2ae1d2555b057024dd7e8"
+          }
+        ],
+        "externalReferences": [
+          {
+            "url": "https://github.com/CycloneDX/cyclonedx-gomod",
+            "type": "vcs"
+          },
+          {
+            "url": "https://cyclonedx.org",
+            "type": "website"
+          }
+        ]
+      }
+    ],
+    "component": {
+      "bom-ref": "pkg:golang/github.com/ffl-labs/tailvault@0.0.0-dev?type=module#cmd/tailvault",
+      "type": "application",
+      "name": "github.com/ffl-labs/tailvault",
+      "version": "0.0.0-dev",
+      "purl": "pkg:golang/github.com/ffl-labs/tailvault@0.0.0-dev?goarch=amd64\u0026goos=linux\u0026type=module#cmd/tailvault",
+      "externalReferences": [
+        {
+          "url": "https://github.com/ffl-labs/tailvault",
+          "type": "vcs"
+        }
+      ]
+    },
+    "properties": [
+      {
+        "name": "cdx:gomod:binary:hash:MD5",
+        "value": "ecd9f4d6370e3c22344f7e2c7f738569"
+      },
+      {
+        "name": "cdx:gomod:binary:hash:SHA-1",
+        "value": "4917350388df3fac045e4aa66eda576eeb614c61"
+      },
+      {
+        "name": "cdx:gomod:binary:hash:SHA-256",
+        "value": "efbf90b8a5734c6681c2b59b355c73be3870b70fc55fb0c4e00a2fb5da7772a6"
+      },
+      {
+        "name": "cdx:gomod:binary:hash:SHA-384",
+        "value": "2591076b49350130be61ac743ef9a75168e5fb23271a0b456e41feefed603a3f3e179a44af6592cc2f64cdd8814d4911"
+      },
+      {
+        "name": "cdx:gomod:binary:hash:SHA-512",
+        "value": "73cdf4c70b8a9edc8d4db294362e7b677c12a0a7d6b17f87efc836e8d942d96552ca49a456c1ab64a062d88feff008ec5ab866c22a8dbdb7f9c3fc6d8888f7f3"
+      },
+      {
+        "name": "cdx:gomod:binary:name",
+        "value": "tmp.I8F1AwhaHZ"
+      },
+      {
+        "name": "cdx:gomod:build:compiler",
+        "value": "gc"
+      },
+      {
+        "name": "cdx:gomod:build:env:CGO_ENABLED",
+        "value": "0"
+      },
+      {
+        "name": "cdx:gomod:build:env:GOARCH",
+        "value": "amd64"
+      },
+      {
+        "name": "cdx:gomod:build:env:GOOS",
+        "value": "linux"
+      },
+      {
+        "name": "cdx:gomod:build:env:GOVERSION",
+        "value": "go1.27.4"
+      },
+      {
+        "name": "cdx:gomod:build:vcs",
+        "value": "git"
+      },
+      {
+        "name": "cdx:gomod:build:vcs:modified",
+        "value": "true"
+      },
+      {
+        "name": "cdx:gomod:build:vcs:revision",
+        "value": "e66d54c0fd2a526d41be8e6baecadefeed3a2d3c"
+      },
+      {
+        "name": "cdx:gomod:build:vcs:time",
+        "value": "2026-12-04T04:24:15Z"
+      }
+    ]
+  },
+  "components": [
+    {
+      "bom-ref": "pkg:golang/filippo.io/age@v1.4.0?type=module",
+      "type": "library",
+      "name": "filippo.io/age",
+      "version": "v1.4.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d568a894f4cfad4a911c9127a8806452cdf5a26c260c94cb1705659fb307a2b2"
+        }
+      ],
+      "purl": "pkg:golang/filippo.io/age@v1.4.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/filippo.io/edwards25519@v1.2.0?type=module",
+      "type": "library",
+      "name": "filippo.io/edwards25519",
+      "version": "v1.2.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "72b9d5a8e892e23a9895e1ddf6f68a67e1cab477e59678092223a9369a09b23a"
+        }
+      ],
+      "purl": "pkg:golang/filippo.io/edwards25519@v1.2.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/filippo.io/hpke@v0.4.0?type=module",
+      "type": "library",
+      "name": "filippo.io/hpke",
+      "version": "v0.4.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a79ef955543ab5e778a4bfa2b7a334d15fdfdaa4d92133b4ce099d28291de7e0"
+        }
+      ],
+      "purl": "pkg:golang/filippo.io/hpke@v0.4.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/coder/websocket@v1.8.15?type=module",
+      "type": "library",
+      "name": "github.com/coder/websocket",
+      "version": "v1.8.15",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e81d893de3869697dfd94cfabce107d55ce98b4894cf6d00fa53d584f1ed3540"
+        }
+      ],
+      "purl": "pkg:golang/github.com/coder/websocket@v1.8.15?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/coder/websocket",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/dustin/go-humanize@v1.1.0?type=module",
+      "type": "library",
+      "name": "github.com/dustin/go-humanize",
+      "version": "v1.1.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "75b293aef0f492571b055fe1e0058974cb99a202400a8325bd62166796f6c568"
+        }
+      ],
+      "purl": "pkg:golang/github.com/dustin/go-humanize@v1.1.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/dustin/go-humanize",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/fxamacker/cbor/v2@v2.9.4?type=module",
+      "type": "library",
+      "name": "github.com/fxamacker/cbor/v2",
+      "version": "v2.9.4",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c708d597110c4774bad39a1496006328b4d378615c8983c6602b45ff7e4b286a"
+        }
+      ],
+      "purl": "pkg:golang/github.com/fxamacker/cbor/v2@v2.9.4?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/fxamacker/cbor",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/go-json-experiment/json@v0.0.0-20260820222146-c27c302e5fc3?type=module",
+      "type": "library",
+      "name": "github.com/go-json-experiment/json",
+      "version": "v0.0.0-20260820222146-c27c302e5fc3",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5000c41260ca81f5dbb6718967dedb798e572e8f5979c846d67954e0a9d1ae41"
+        }
+      ],
+      "purl": "pkg:golang/github.com/go-json-experiment/json@v0.0.0-20260820222146-c27c302e5fc3?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/go-json-experiment/json",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/go-viper/mapstructure/v2@v2.5.0?type=module",
+      "type": "library",
+      "name": "github.com/go-viper/mapstructure/v2",
+      "version": "v2.5.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bcce48268500cb777bcd1495b48c108018fb0625ad30f7e63c48005e7be3d51a"
+        }
+      ],
+      "purl": "pkg:golang/github.com/go-viper/mapstructure/v2@v2.5.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/go-viper/mapstructure",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/go-webauthn/webauthn@v0.18.2?type=module",
+      "type": "library",
+      "name": "github.com/go-webauthn/webauthn",
+      "version": "v0.18.2",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d0179fb6610753b8b70efd1517006d89dcbf6dadfb55c763beab2df4462ef129"
+        }
+      ],
+      "purl": "pkg:golang/github.com/go-webauthn/webauthn@v0.18.2?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/go-webauthn/webauthn",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/go-webauthn/x@v0.3.1?type=module",
+      "type": "library",
+      "name": "github.com/go-webauthn/x",
+      "version": "v0.3.1",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d5f7f7ef3dd77e64d3a269219544601a2ccb203c8ebcf813b76b7d9e5cca2d1a"
+        }
+      ],
+      "purl": "pkg:golang/github.com/go-webauthn/x@v0.3.1?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/go-webauthn/x",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/golang-jwt/jwt/v5@v5.3.1?type=module",
+      "type": "library",
+      "name": "github.com/golang-jwt/jwt/v5",
+      "version": "v5.3.1",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9187fcd434d615eeedfb556f2fb792fa32855566949caf5c075a9bc27eb76026"
+        }
+      ],
+      "purl": "pkg:golang/github.com/golang-jwt/jwt/v5@v5.3.1?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/golang-jwt/jwt",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/google/go-tpm@v0.9.8?type=module",
+      "type": "library",
+      "name": "github.com/google/go-tpm",
+      "version": "v0.9.8",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b2502b011f45b7ed726d9bb4941c294a6a708515da6bce615ad3229ccc91016a"
+        }
+      ],
+      "purl": "pkg:golang/github.com/google/go-tpm@v0.9.8?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/google/go-tpm",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
+      "type": "library",
+      "name": "github.com/google/uuid",
+      "version": "v1.6.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "348bda24330eb231c0f27d630212d2833ac0cf2d4782bfa136b6f9edefbde05d"
+        }
+      ],
+      "purl": "pkg:golang/github.com/google/uuid@v1.6.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/google/uuid",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/hdevalence/ed25519consensus@v0.2.0?type=module",
+      "type": "library",
+      "name": "github.com/hdevalence/ed25519consensus",
+      "version": "v0.2.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dfb202c99a9dca3d25019f0fe03d5dd627771ea6db1b53778816f54dbe2b75c5"
+        }
+      ],
+      "purl": "pkg:golang/github.com/hdevalence/ed25519consensus@v0.2.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/hdevalence/ed25519consensus",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/jackc/pgpassfile@v1.0.0?type=module",
+      "type": "library",
+      "name": "github.com/jackc/pgpassfile",
+      "version": "v1.0.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ffa1e6ab2d774acdb30aaeb655d346f2d335c1c867f338d218e049ea2729b083"
+        }
+      ],
+      "purl": "pkg:golang/github.com/jackc/pgpassfile@v1.0.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/jackc/pgpassfile",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/jackc/pgservicefile@v0.0.0-20240606120523-5a60cdf6a761?type=module",
+      "type": "library",
+      "name": "github.com/jackc/pgservicefile",
+      "version": "v0.0.0-20240606120523-5a60cdf6a761",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "882127a287bb525c0e418a4a16105a6cf322e1a3407e83833c414d8809c2971a"
+        }
+      ],
+      "purl": "pkg:golang/github.com/jackc/pgservicefile@v0.0.0-20240606120523-5a60cdf6a761?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/jackc/pgservicefile",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/jackc/pgx/v5@v5.13.0?type=module",
+      "type": "library",
+      "name": "github.com/jackc/pgx/v5",
+      "version": "v5.13.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1e5d3c93ae26694d27ad1c955046f00a72bafe04f412132bb40a811f3f7f800e"
+        }
+      ],
+      "purl": "pkg:golang/github.com/jackc/pgx/v5@v5.13.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/jackc/pgx",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/jsimonetti/rtnetlink@v1.4.2?type=module",
+      "type": "library",
+      "name": "github.com/jsimonetti/rtnetlink",
+      "version": "v1.4.2",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0dff70f536779e91d3c839f412ff5ed6ece6376a1d997774417f89e464c49fdd"
+        }
+      ],
+      "purl": "pkg:golang/github.com/jsimonetti/rtnetlink@v1.4.2?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/jsimonetti/rtnetlink",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/mdlayher/netlink@v1.11.2?type=module",
+      "type": "library",
+      "name": "github.com/mdlayher/netlink",
+      "version": "v1.11.2",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1ca8768ea7bea2675259c43cf27ad3ec8344eb50743577e248f15d80be186cd2"
+        }
+      ],
+      "purl": "pkg:golang/github.com/mdlayher/netlink@v1.11.2?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/mdlayher/netlink",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/mdlayher/socket@v0.7.0?type=module",
+      "type": "library",
+      "name": "github.com/mdlayher/socket",
+      "version": "v0.7.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a954443d5c2d50c835ee9c2fbde431a6eaead0f562b0cc62dc51a0a6ca2b3184"
+        }
+      ],
+      "purl": "pkg:golang/github.com/mdlayher/socket@v0.7.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/mdlayher/socket",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/mfridman/interpolate@v0.2.0?type=module",
+      "type": "library",
+      "name": "github.com/mfridman/interpolate",
+      "version": "v0.2.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1ccf480fca7a094c683095fe7c408eb4643632eed35bf18830fcaee3c9e7bd48"
+        }
+      ],
+      "purl": "pkg:golang/github.com/mfridman/interpolate@v0.2.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/mfridman/interpolate",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/mitchellh/go-ps@v1.0.0?type=module",
+      "type": "library",
+      "name": "github.com/mitchellh/go-ps",
+      "version": "v1.0.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8ba6a6a55104178c10145f9b9187f062063e17fb9824392d9af2cf7fba888237"
+        }
+      ],
+      "purl": "pkg:golang/github.com/mitchellh/go-ps@v1.0.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/mitchellh/go-ps",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/philhofer/fwd@v1.2.0?type=module",
+      "type": "library",
+      "name": "github.com/philhofer/fwd",
+      "version": "v1.2.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7ba0e705397bbc663e1b3df6dbf0122f81b2a7516ca5e32fc7544d0e84e866e3"
+        }
+      ],
+      "purl": "pkg:golang/github.com/philhofer/fwd@v1.2.0?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/philhofer/fwd",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/pressly/goose/v3@v3.30.2?type=module",
+      "type": "library",
+      "name": "github.com/pressly/goose/v3",
+      "version": "v3.30.2",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0726cbcfea1439215973211ae49f0c9fc08269fc7dffda46ee06bd6c01c280ce"
+        }
+      ],
+      "purl": "pkg:golang/github.com/pressly/goose/v3@v3.30.2?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/pressly/goose",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module",
+      "type": "library",
+      "name": "github.com/remyoudompheng/bigfft",
+      "version": "v0.0.0-20230129092748-24d4a6f8daec",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5b4f4854973de2272ae0d8d8ddc95becb93c3b5a89f01741105f33d226d4d2b1"
+        }
+      ],
+      "purl": "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/remyoudompheng/bigfft",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/tinylib/msgp@v1.6.4?type=module",
+      "type": "library",
+      "name": "github.com/tinylib/msgp",
+      "version": "v1.6.4",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "98ec186f26032cf8f7e66900d818e361e8e0264f41b87c4376f4676fabf665c4"
+        }
+      ],
+      "purl": "pkg:golang/github.com/tinylib/msgp@v1.6.4?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/tinylib/msgp",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/github.com/x448/float16@v0.8.4?type=module",
+      "type": "library",
+      "name": "github.com/x448/float16",
+      "version": "v0.8.4",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a8bc08d48ef4f8d8d1154477cecd493d40a06825d2877496eb6b80293d664813"
+        }
+      ],
+      "purl": "pkg:golang/github.com/x448/float16@v0.8.4?goarch=amd64\u0026goos=linux\u0026type=module",
+      "externalReferences": [
+        {
+          "url": "https://github.com/x448/float16",
+          "type": "vcs"
+        }
+      ]
+    },
+    {
+      "bom-ref": "pkg:golang/go.uber.org/multierr@v1.11.0?type=module",
+      "type": "library",
+      "name": "go.uber.org/multierr",
+      "version": "v1.11.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6e55d72644b14927c1541942efaa71a9e3be2cddda0df2d0a3edf4f7126cb4ed"
+        }
+      ],
+      "purl": "pkg:golang/go.uber.org/multierr@v1.11.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/go.yaml.in/yaml/v3@v3.0.6?type=module",
+      "type": "library",
+      "name": "go.yaml.in/yaml/v3",
+      "version": "v3.0.6",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cdc0dfbe35c4a93426a639e25012dcf75c5824c07673840e171105fcb0847243"
+        }
+      ],
+      "purl": "pkg:golang/go.yaml.in/yaml/v3@v3.0.6?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/go4.org/mem@v0.0.0-20240501181205-ae6ca9944745?type=module",
+      "type": "library",
+      "name": "go4.org/mem",
+      "version": "v0.0.0-20240501181205-ae6ca9944745",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4e5fbe24b5027b8b311aef1c4e90f344b777b4ded44b884ec46e58a4a0b391e9"
+        }
+      ],
+      "purl": "pkg:golang/go4.org/mem@v0.0.0-20240501181205-ae6ca9944745?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/go4.org/netipx@v0.0.0-20260823151212-3075585bcbeb?type=module",
+      "type": "library",
+      "name": "go4.org/netipx",
+      "version": "v0.0.0-20260823151212-3075585bcbeb",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5c133886f7f0180b6d9248932057de8a075f70bd7121f74a5ea15d8221c6b43b"
+        }
+      ],
+      "purl": "pkg:golang/go4.org/netipx@v0.0.0-20260823151212-3075585bcbeb?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/golang.org/x/crypto@v0.59.0?type=module",
+      "type": "library",
+      "name": "golang.org/x/crypto",
+      "version": "v0.59.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c52da386a61bccdae9be458fd984c37f84c9c01cb7ca4474de2f2f143c4473b7"
+        }
+      ],
+      "purl": "pkg:golang/golang.org/x/crypto@v0.59.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/golang.org/x/exp@v0.0.0-20261109185158-a52e3aef5920?type=module",
+      "type": "library",
+      "name": "golang.org/x/exp",
+      "version": "v0.0.0-20261109185158-a52e3aef5920",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aabfad9383f9eabb5b5550090f202be4b00e89a0ff5e1642a114ebe127cbc409"
+        }
+      ],
+      "purl": "pkg:golang/golang.org/x/exp@v0.0.0-20261109185158-a52e3aef5920?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/golang.org/x/net@v0.62.0?type=module",
+      "type": "library",
+      "name": "golang.org/x/net",
+      "version": "v0.62.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d7c10b6a57cce7e5cd470cccda762a5ec650f41c92d6e863d8efd4efee63a916"
+        }
+      ],
+      "purl": "pkg:golang/golang.org/x/net@v0.62.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+      "type": "library",
+      "name": "golang.org/x/sync",
+      "version": "v0.25.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7499e27ebd27315f3f4819c1bdda387921869eb7373b8145c7a22abed2dc991b"
+        }
+      ],
+      "purl": "pkg:golang/golang.org/x/sync@v0.25.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
+      "type": "library",
+      "name": "golang.org/x/sys",
+      "version": "v0.50.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7642991054c429a2ebd6c8e1b345a22aaa22f098f99c76d2dcd8e6c75528309b"
+        }
+      ],
+      "purl": "pkg:golang/golang.org/x/sys@v0.50.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/golang.org/x/text@v0.44.0?type=module",
+      "type": "library",
+      "name": "golang.org/x/text",
+      "version": "v0.44.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "608b5da7f9903469ec9ab82971d039c90ddb9d1c427e8fd38ff881c865bd186a"
+        }
+      ],
+      "purl": "pkg:golang/golang.org/x/text@v0.44.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/modernc.org/libc@v1.80.2?type=module",
+      "type": "library",
+      "name": "modernc.org/libc",
+      "version": "v1.80.2",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dfe6b87c966fbf383ddb4642d2639ea6728f1a7edca82695783c66fd49eb3350"
+        }
+      ],
+      "purl": "pkg:golang/modernc.org/libc@v1.80.2?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/modernc.org/mathutil@v1.7.1?type=module",
+      "type": "library",
+      "name": "modernc.org/mathutil",
+      "version": "v1.7.1",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "18265519775a37c813a81d4c7ffbaca7563f852aa0236bc01863f88d9302c4e5"
+        }
+      ],
+      "purl": "pkg:golang/modernc.org/mathutil@v1.7.1?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/modernc.org/memory@v1.12.1?type=module",
+      "type": "library",
+      "name": "modernc.org/memory",
+      "version": "v1.12.1",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9c53225aba52b6065cccd97a5c8f469c893fad68582321c651a474e2919ba7d8"
+        }
+      ],
+      "purl": "pkg:golang/modernc.org/memory@v1.12.1?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/modernc.org/sqlite@v1.64.0?type=module",
+      "type": "library",
+      "name": "modernc.org/sqlite",
+      "version": "v1.64.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c42a0b711736837de02e499a46b72c24b8adaf84d13101866f71f81d8b3799b3"
+        }
+      ],
+      "purl": "pkg:golang/modernc.org/sqlite@v1.64.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/rsc.io/qr@v0.2.0?type=module",
+      "type": "library",
+      "name": "rsc.io/qr",
+      "version": "v0.2.0",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "eaf04b79ae7f3513154f3f15eba822a5e2f2719325ffe52516693c0efa90e966"
+        }
+      ],
+      "purl": "pkg:golang/rsc.io/qr@v0.2.0?goarch=amd64\u0026goos=linux\u0026type=module"
+    },
+    {
+      "bom-ref": "pkg:golang/tailscale.com@v1.106.3?type=module",
+      "type": "library",
+      "name": "tailscale.com",
+      "version": "v1.106.3",
+      "scope": "required",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "61dcf1f133d9bc0fe96abd58a150d70d862f9a36fecc70b00e061c5f80edd0cf"
+        }
+      ],
+      "purl": "pkg:golang/tailscale.com@v1.106.3?goarch=amd64\u0026goos=linux\u0026type=module"
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:golang/github.com/ffl-labs/tailvault@0.0.0-dev?type=module#cmd/tailvault",
+      "dependsOn": [
+        "pkg:golang/filippo.io/age@v1.4.0?type=module",
+        "pkg:golang/filippo.io/edwards25519@v1.2.0?type=module",
+        "pkg:golang/filippo.io/hpke@v0.4.0?type=module",
+        "pkg:golang/github.com/coder/websocket@v1.8.15?type=module",
+        "pkg:golang/github.com/dustin/go-humanize@v1.1.0?type=module",
+        "pkg:golang/github.com/fxamacker/cbor/v2@v2.9.4?type=module",
+        "pkg:golang/github.com/go-json-experiment/json@v0.0.0-20260820222146-c27c302e5fc3?type=module",
+        "pkg:golang/github.com/go-viper/mapstructure/v2@v2.5.0?type=module",
+        "pkg:golang/github.com/go-webauthn/webauthn@v0.18.2?type=module",
+        "pkg:golang/github.com/go-webauthn/x@v0.3.1?type=module",
+        "pkg:golang/github.com/golang-jwt/jwt/v5@v5.3.1?type=module",
+        "pkg:golang/github.com/google/go-tpm@v0.9.8?type=module",
+        "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
+        "pkg:golang/github.com/hdevalence/ed25519consensus@v0.2.0?type=module",
+        "pkg:golang/github.com/jackc/pgpassfile@v1.0.0?type=module",
+        "pkg:golang/github.com/jackc/pgservicefile@v0.0.0-20240606120523-5a60cdf6a761?type=module",
+        "pkg:golang/github.com/jackc/pgx/v5@v5.13.0?type=module",
+        "pkg:golang/github.com/jsimonetti/rtnetlink@v1.4.2?type=module",
+        "pkg:golang/github.com/mdlayher/netlink@v1.11.2?type=module",
+        "pkg:golang/github.com/mdlayher/socket@v0.7.0?type=module",
+        "pkg:golang/github.com/mfridman/interpolate@v0.2.0?type=module",
+        "pkg:golang/github.com/mitchellh/go-ps@v1.0.0?type=module",
+        "pkg:golang/github.com/philhofer/fwd@v1.2.0?type=module",
+        "pkg:golang/github.com/pressly/goose/v3@v3.30.2?type=module",
+        "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module",
+        "pkg:golang/github.com/tinylib/msgp@v1.6.4?type=module",
+        "pkg:golang/github.com/x448/float16@v0.8.4?type=module",
+        "pkg:golang/go.uber.org/multierr@v1.11.0?type=module",
+        "pkg:golang/go.yaml.in/yaml/v3@v3.0.6?type=module",
+        "pkg:golang/go4.org/mem@v0.0.0-20240501181205-ae6ca9944745?type=module",
+        "pkg:golang/go4.org/netipx@v0.0.0-20260823151212-3075585bcbeb?type=module",
+        "pkg:golang/golang.org/x/crypto@v0.59.0?type=module",
+        "pkg:golang/golang.org/x/exp@v0.0.0-20261109185158-a52e3aef5920?type=module",
+        "pkg:golang/golang.org/x/net@v0.62.0?type=module",
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module",
+        "pkg:golang/modernc.org/libc@v1.80.2?type=module",
+        "pkg:golang/modernc.org/mathutil@v1.7.1?type=module",
+        "pkg:golang/modernc.org/memory@v1.12.1?type=module",
+        "pkg:golang/modernc.org/sqlite@v1.64.0?type=module",
+        "pkg:golang/rsc.io/qr@v0.2.0?type=module",
+        "pkg:golang/tailscale.com@v1.106.3?type=module"
+      ]
+    },
+    {
+      "ref": "pkg:golang/filippo.io/age@v1.4.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/filippo.io/edwards25519@v1.2.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/filippo.io/hpke@v0.4.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/coder/websocket@v1.8.15?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/dustin/go-humanize@v1.1.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/fxamacker/cbor/v2@v2.9.4?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/go-json-experiment/json@v0.0.0-20260820222146-c27c302e5fc3?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/go-viper/mapstructure/v2@v2.5.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/go-webauthn/webauthn@v0.18.2?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/go-webauthn/x@v0.3.1?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/golang-jwt/jwt/v5@v5.3.1?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/google/go-tpm@v0.9.8?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/google/uuid@v1.6.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/hdevalence/ed25519consensus@v0.2.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/jackc/pgpassfile@v1.0.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/jackc/pgservicefile@v0.0.0-20240606120523-5a60cdf6a761?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/jackc/pgx/v5@v5.13.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/jsimonetti/rtnetlink@v1.4.2?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/mdlayher/netlink@v1.11.2?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/mdlayher/socket@v0.7.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/mfridman/interpolate@v0.2.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/mitchellh/go-ps@v1.0.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/philhofer/fwd@v1.2.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/pressly/goose/v3@v3.30.2?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/tinylib/msgp@v1.6.4?type=module"
+    },
+    {
+      "ref": "pkg:golang/github.com/x448/float16@v0.8.4?type=module"
+    },
+    {
+      "ref": "pkg:golang/go.uber.org/multierr@v1.11.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/go.yaml.in/yaml/v3@v3.0.6?type=module"
+    },
+    {
+      "ref": "pkg:golang/go4.org/mem@v0.0.0-20240501181205-ae6ca9944745?type=module"
+    },
+    {
+      "ref": "pkg:golang/go4.org/netipx@v0.0.0-20260823151212-3075585bcbeb?type=module"
+    },
+    {
+      "ref": "pkg:golang/golang.org/x/crypto@v0.59.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/golang.org/x/exp@v0.0.0-20261109185158-a52e3aef5920?type=module"
+    },
+    {
+      "ref": "pkg:golang/golang.org/x/net@v0.62.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/golang.org/x/sync@v0.25.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/golang.org/x/sys@v0.50.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/golang.org/x/text@v0.44.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/modernc.org/libc@v1.80.2?type=module"
+    },
+    {
+      "ref": "pkg:golang/modernc.org/mathutil@v1.7.1?type=module"
+    },
+    {
+      "ref": "pkg:golang/modernc.org/memory@v1.12.1?type=module"
+    },
+    {
+      "ref": "pkg:golang/modernc.org/sqlite@v1.64.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/rsc.io/qr@v0.2.0?type=module"
+    },
+    {
+      "ref": "pkg:golang/tailscale.com@v1.106.3?type=module"
+    }
+  ],
+  "compositions": [
+    {
+      "aggregate": "complete",
+      "dependencies": [
+        "pkg:golang/github.com/ffl-labs/tailvault@0.0.0-dev?type=module#cmd/tailvault"
+      ]
+    },
+    {
+      "aggregate": "unknown",
+      "dependencies": [
+        "pkg:golang/filippo.io/age@v1.4.0?type=module",
+        "pkg:golang/filippo.io/edwards25519@v1.2.0?type=module",
+        "pkg:golang/filippo.io/hpke@v0.4.0?type=module",
+        "pkg:golang/github.com/coder/websocket@v1.8.15?type=module",
+        "pkg:golang/github.com/dustin/go-humanize@v1.1.0?type=module",
+        "pkg:golang/github.com/fxamacker/cbor/v2@v2.9.4?type=module",
+        "pkg:golang/github.com/go-json-experiment/json@v0.0.0-20260820222146-c27c302e5fc3?type=module",
+        "pkg:golang/github.com/go-viper/mapstructure/v2@v2.5.0?type=module",
+        "pkg:golang/github.com/go-webauthn/webauthn@v0.18.2?type=module",
+        "pkg:golang/github.com/go-webauthn/x@v0.3.1?type=module",
+        "pkg:golang/github.com/golang-jwt/jwt/v5@v5.3.1?type=module",
+        "pkg:golang/github.com/google/go-tpm@v0.9.8?type=module",
+        "pkg:golang/github.com/google/uuid@v1.6.0?type=module",
+        "pkg:golang/github.com/hdevalence/ed25519consensus@v0.2.0?type=module",
+        "pkg:golang/github.com/jackc/pgpassfile@v1.0.0?type=module",
+        "pkg:golang/github.com/jackc/pgservicefile@v0.0.0-20240606120523-5a60cdf6a761?type=module",
+        "pkg:golang/github.com/jackc/pgx/v5@v5.13.0?type=module",
+        "pkg:golang/github.com/jsimonetti/rtnetlink@v1.4.2?type=module",
+        "pkg:golang/github.com/mdlayher/netlink@v1.11.2?type=module",
+        "pkg:golang/github.com/mdlayher/socket@v0.7.0?type=module",
+        "pkg:golang/github.com/mfridman/interpolate@v0.2.0?type=module",
+        "pkg:golang/github.com/mitchellh/go-ps@v1.0.0?type=module",
+        "pkg:golang/github.com/philhofer/fwd@v1.2.0?type=module",
+        "pkg:golang/github.com/pressly/goose/v3@v3.30.2?type=module",
+        "pkg:golang/github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec?type=module",
+        "pkg:golang/github.com/tinylib/msgp@v1.6.4?type=module",
+        "pkg:golang/github.com/x448/float16@v0.8.4?type=module",
+        "pkg:golang/go.uber.org/multierr@v1.11.0?type=module",
+        "pkg:golang/go.yaml.in/yaml/v3@v3.0.6?type=module",
+        "pkg:golang/go4.org/mem@v0.0.0-20240501181205-ae6ca9944745?type=module",
+        "pkg:golang/go4.org/netipx@v0.0.0-20260823151212-3075585bcbeb?type=module",
+        "pkg:golang/golang.org/x/crypto@v0.59.0?type=module",
+        "pkg:golang/golang.org/x/exp@v0.0.0-20261109185158-a52e3aef5920?type=module",
+        "pkg:golang/golang.org/x/net@v0.62.0?type=module",
+        "pkg:golang/golang.org/x/sync@v0.25.0?type=module",
+        "pkg:golang/golang.org/x/sys@v0.50.0?type=module",
+        "pkg:golang/golang.org/x/text@v0.44.0?type=module",
+        "pkg:golang/modernc.org/libc@v1.80.2?type=module",
+        "pkg:golang/modernc.org/mathutil@v1.7.1?type=module",
+        "pkg:golang/modernc.org/memory@v1.12.1?type=module",
+        "pkg:golang/modernc.org/sqlite@v1.64.0?type=module",
+        "pkg:golang/rsc.io/qr@v0.2.0?type=module",
+        "pkg:golang/tailscale.com@v1.106.3?type=module"
+      ]
+    }
+  ]
+}

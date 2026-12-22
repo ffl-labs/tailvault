@@ -1,0 +1,67 @@
+name: Bug report
+description: Report a non-security bug
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security vulnerabilities must not be reported here.** Follow [SECURITY.md](https://github.com/ffl-labs/tailvault/blob/main/SECURITY.md) and use "Report a vulnerability" on the Security tab.
+
+        **Do not paste secrets, tokens, private keys, real hostnames, tailnet names or IP addresses.** Redact them or replace them with placeholders such as `example-host` before submitting.
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Before submitting
+      options:
+        - label: This is not a security vulnerability.
+          required: true
+        - label: I removed secrets, hostnames, tailnet names and IP addresses from everything below.
+          required: true
+  - type: input
+    id: version
+    attributes:
+      label: Tailvault version
+      description: Output of `tailvault version`, or the commit SHA if built from source.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and architecture
+      placeholder: "Debian 13, amd64"
+    validations:
+      required: true
+  - type: input
+    id: tailscale-version
+    attributes:
+      label: Tailscale version
+      description: Output of `tailscale version`.
+      placeholder: "1.xx.x"
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or output
+      description: Redact first. Never include secret values or tokens.
+      render: shell
+    validations:
+      required: false

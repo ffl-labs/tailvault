@@ -1,0 +1,2 @@
+-- Applied right after migration 0006 (agent access requests).
+INSERT INTO access_requests(id,status,agent_id,paths_key,created_at,expires_at,updated_at,data_json) VALUES ('acr_fixture01','pending','agt_fixture0004','fixture-paths-key',1700005000000000000,1700005900000000000,1700005000000000000,'{"id":"acr_fixture01","status":"pending","agent_id":"agt_fixture0004","agent_name":"fixture-enrolled","profile":"fixture","paths":[{"path":"shared/example/TOKEN"}],"reason":"fixture reason for the example job"}');

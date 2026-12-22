@@ -1,0 +1,139 @@
+# Tailvault with a kernel-mode Tailscale sidecar (the alternative to embedded tsnet).
+#
+# Use this when you want tailscaled managed separately (a custom tailscaled config, the `backup`
+# job wired to its socket) or must keep the sidecar topology. The embedded-node variants
+# (compose.yaml, compose.minimal.yaml) need none of the tun/NET_ADMIN plumbing below.
+# keyd runs elsewhere: the systemd unit (deploy/systemd/) or compose.keyd.yaml.
+#
+#   - Publish NO ports and add no reverse-proxy labels or proxy networks: the vault is reachable
+#     over the tailnet only, and `network_mode: service:ts` conflicts with them.
+#   - Environment (.env, see .env.example): TS_AUTHKEY (first join only), TAILVAULT_IMAGE,
+#     TAILVAULT_KEYD_URL, TAILVAULT_OPERATORS.
+#   - Platforms that manage compose for you (for example Dokploy): docs/examples/dokploy.md.
+#
+# Images are pinned by digest. To bump: deploy/RUNBOOK.md "Updating pins".
+services:
+  ts:
+    image: tailscale/tailscale:v1.106.3@sha256:c5566a976f36ba480daa74c8cb059eba6004e902c9998c08ab876a643ce050b4
+    hostname: tailvault
+    environment:
+      # OAuth client secret: tskey-client-...?ephemeral=false&preauthorized=true
+      # Only needed for the first join; delete it afterwards (state persists in ts-state).
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_EXTRA_ARGS: --advertise-tags=${TAILVAULT_TAG_SERVER:-tag:tailvault}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false" # kernel mode: real 100.x source IPs for WhoIs
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      # The vault runs as uid 65532 and fetches its HTTPS cert over the LocalAPI socket;
+      # tailscaled only allows that for this uid (must equal the tailvault service user).
+      TS_PERMIT_CERT_UID: "65532"
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: 127.0.0.1:9002
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - ts-state:/var/lib/tailscale
+      - ts-sock:/var/run/tailscale
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9002/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    # CRYPTO-7: no core dumps (a core file would contain the master key or the KEK).
+    ulimits:
+      core: 0
+    restart: unless-stopped
+
+  tailvault:
+    # Build from the repo Dockerfile and push to your registry, then pin the digest.
+    image: ${TAILVAULT_IMAGE:?set TAILVAULT_IMAGE to ghcr.io/<you>/tailvault:<version>@sha256:<digest>}
+    command: ["server", "--listen", "${TAILVAULT_LISTEN:-:8443}", "--broker-http", "${TAILVAULT_BROKER_HTTP:-:8080}"]
+    network_mode: service:ts
+    depends_on:
+      ts:
+        condition: service_healthy
+    environment:
+      TAILVAULT_DATA: /data
+      TAILVAULT_TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TAILVAULT_TAILNET_MODE: sidecar
+      # keyd (plain HTTP over the tailnet unless keyd runs with --tls-cert).
+      TAILVAULT_KEYD_URL: ${TAILVAULT_KEYD_URL:?set TAILVAULT_KEYD_URL, e.g. http://100.64.0.7:8443 (keyd tailnet IP)}
+      TAILVAULT_OPERATORS: ${TAILVAULT_OPERATORS:?set TAILVAULT_OPERATORS to your tailnet login(s)}
+      # Optional approval alerts (docs/configuration.md); empty = off.
+      TAILVAULT_TELEGRAM_BOT_TOKEN: ${TAILVAULT_TELEGRAM_BOT_TOKEN:-}
+      TAILVAULT_TELEGRAM_CHAT_ID: ${TAILVAULT_TELEGRAM_CHAT_ID:-}
+      TAILVAULT_NTFY_SERVER: ${TAILVAULT_NTFY_SERVER:-}
+      TAILVAULT_NTFY_TOPIC: ${TAILVAULT_NTFY_TOPIC:-}
+      TAILVAULT_NTFY_TOKEN: ${TAILVAULT_NTFY_TOKEN:-}
+      TAILVAULT_WEBHOOK_URL: ${TAILVAULT_WEBHOOK_URL:-}
+      TAILVAULT_WEBHOOK_SECRET: ${TAILVAULT_WEBHOOK_SECRET:-}
+      # Tailnet names; defaults match deploy/tailnet-policy.hujson. See docs/configuration.md.
+      TAILVAULT_CAP_PREFIX: ${TAILVAULT_CAP_PREFIX:-tailvault.local/cap}
+      TAILVAULT_TAG_SERVER: ${TAILVAULT_TAG_SERVER:-tag:tailvault}
+      TAILVAULT_TAG_KEYD: ${TAILVAULT_TAG_KEYD:-tag:tailvault-keyd}
+    volumes:
+      - tailvault-data:/data
+      - ts-sock:/var/run/tailscale
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    # CRYPTO-7: no core dumps (a core file would contain the master key or the KEK).
+    ulimits:
+      core: 0
+    restart: unless-stopped
+
+  # Scheduled app-consistent snapshots (docs/backup.md): `tailvault backup --every 1h` takes a
+  # VACUUM INTO copy of vault.db, encrypts it (.tvbk, keys via keyd) and writes it to the target
+  # (default: the tailvault-backups volume), pruning old snapshots (the newest is always kept).
+  # Set TAILVAULT_BACKUP_TARGET to an S3-compatible bucket, a restic repository or a mounted
+  # directory (NFS, a backup-server datastore, ...) to keep snapshots off this host. /data is
+  # mounted READ-ONLY: the job opens vault.db with store.OpenReadOnly (no migration, no WAL
+  # conversion; the server owns the -wal/-shm files), so a compromised backup container cannot
+  # alter secret rows. It needs the server running (and migrated) first; a stopped server means a
+  # failed cycle that retries an hour later. Back up a stopped server with the offline
+  # `tailvault backup --db` on the host. No listeners.
+  backup:
+    image: ${TAILVAULT_IMAGE:?set TAILVAULT_IMAGE to ghcr.io/<you>/tailvault:<version>@sha256:<digest>}
+    command: ["backup", "--db", "/data/vault.db", "--target", "${TAILVAULT_BACKUP_TARGET:-dir:/backups}", "--every", "1h"]
+    network_mode: service:ts
+    depends_on:
+      ts:
+        condition: service_healthy
+      tailvault:
+        condition: service_started
+    environment:
+      TAILVAULT_KEYD_URL: ${TAILVAULT_KEYD_URL:?set TAILVAULT_KEYD_URL, e.g. http://100.64.0.7:8443 (keyd tailnet IP)}
+      # The backup job authenticates keyd via tailscaled WhoIs (tag:tailvault-keyd), so it
+      # needs the LocalAPI socket (read-only). Without it (and without TAILVAULT_KEYD_PIN) it refuses to run.
+      TAILVAULT_TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TAILVAULT_TAG_KEYD: ${TAILVAULT_TAG_KEYD:-tag:tailvault-keyd}
+    volumes:
+      - tailvault-data:/data:ro
+      - tailvault-backups:/backups
+      - ts-sock:/var/run/tailscale:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    # CRYPTO-7: no core dumps (a core file would contain the master key or the KEK).
+    ulimits:
+      core: 0
+    restart: unless-stopped
+
+volumes:
+  ts-state: {}
+  ts-sock: {}
+  tailvault-data: {}
+  tailvault-backups: {}

@@ -1,0 +1,29 @@
+{
+  "encrypted": false,
+  "folders": [
+    {"id": "f1111111-0000-0000-0000-000000000001", "name": "Infra"},
+    {"id": "f1111111-0000-0000-0000-000000000002", "name": "Work/Team A"}
+  ],
+  "items": [
+    {"id": "aaaaaaaa-0000-0000-0000-000000000001", "folderId": "f1111111-0000-0000-0000-000000000001", "type": 1, "name": "Router admin",
+     "notes": "NOTE-CANARY-router",
+     "login": {"username": "admin", "password": "PW-CANARY-router-9f3a", "totp": "otpauth://totp/router?secret=TOTPCANARYJBSWY3DPEHPK3PXP"},
+     "fields": [
+       {"name": "API Token", "value": "FIELD-CANARY-token-77c1", "type": 1},
+       {"name": "Region", "value": "eu-west-1", "type": 0},
+       {"name": "Enabled", "value": "true", "type": 2}
+     ]},
+    {"id": "aaaaaaaa-0000-0000-0000-000000000002", "folderId": "f1111111-0000-0000-0000-000000000002", "type": 1, "name": "db/prod",
+     "login": {"username": "svc", "password": "PW-CANARY-db-1b2c"}},
+    {"id": "aaaaaaaa-0000-0000-0000-000000000003", "folderId": null, "type": 1, "name": "Router admin",
+     "login": {"username": "x", "password": "PW-CANARY-nofolder-5d6e"}},
+    {"id": "bbbbbbbb-0000-0000-0000-000000000004", "folderId": null, "type": 1, "name": "Router admin",
+     "login": {"username": "y", "password": "PW-CANARY-nofolder-dup-8h9i"}},
+    {"id": "aaaaaaaa-0000-0000-0000-000000000005", "folderId": "f1111111-0000-0000-0000-000000000001", "type": 2, "name": "Recovery codes",
+     "notes": "NOTE-CANARY-codes-4k5l"},
+    {"id": "aaaaaaaa-0000-0000-0000-000000000006", "folderId": null, "type": 3, "name": "Visa",
+     "card": {"number": "4111111111111111", "code": "CARD-CANARY-123"}},
+    {"id": "aaaaaaaa-0000-0000-0000-000000000007", "folderId": null, "type": 1, "name": "..",
+     "login": {"username": "t", "password": "PW-CANARY-dotdot-2m3n"}}
+  ]
+}

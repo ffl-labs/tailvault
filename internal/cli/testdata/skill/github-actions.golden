@@ -1,0 +1,81 @@
+# Example workflow: inject Tailvault secrets into one job step.
+# Copy to .github/workflows/ in your repository, then replace every <PLACEHOLDER>.
+# Read README.md in this directory first. The runner joins your tailnet as
+# tag:agent-ci and enrols itself in the job (enrollment: auto). No Tailvault key,
+# token or config is stored in GitHub: agent keys are bound to the node that
+# enrolled them, so a key copied to an ephemeral runner could never work.
+name: deploy-with-tailvault
+
+on:
+  workflow_dispatch:
+
+# Least privilege for GITHUB_TOKEN. id-token: write is needed only for the
+# OIDC variant of the tailnet step below; remove it if you use an OAuth client.
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  TAILVAULT_URL: https://vault.example.ts.net:8443 # <TAILVAULT_URL>
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Gate the job behind a protected environment (required reviewers, branch
+    # rules) so a pull request workflow cannot reach the vault.
+    environment: <GITHUB_ENVIRONMENT>
+    steps:
+      # Pin every third-party action by full commit SHA. The SHAs below are
+      # placeholders: look up the current release commit of each action.
+      - uses: actions/checkout@<COMMIT_SHA> # <VERSION>
+        with:
+          persist-credentials: false
+
+      # 1. Join the tailnet as an ephemeral node tagged tag:agent-ci. The tailnet
+      #    policy grants that tag the tailvault.local/cap/agent capability for
+      #    <CI_PROFILE> (see README.md). OIDC federation: no stored secret.
+      #    OAuth client alternative: replace `audience` with
+      #      oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+      - uses: tailscale/github-action@<COMMIT_SHA> # <VERSION>
+        with:
+          oauth-client-id: ${{ vars.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ vars.TS_AUDIENCE }}
+          tags: tag:agent-ci
+
+      # 2. Install tailvault from the vault itself. GET /download/<name> needs no
+      #    authentication and the runner is already on the tailnet. The checksum
+      #    proves the download is intact, not who built it: only use a vault URL
+      #    your operator gave you. A vault built without the binary matrix answers
+      #    not_found; install a release or build from source then.
+      - name: Install tailvault
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          cd "${RUNNER_TEMP}/bin"
+          curl -fsS -O "${TAILVAULT_URL}/download/tailvault-linux-amd64" -O "${TAILVAULT_URL}/download/SHA256SUMS"
+          sha256sum -c --ignore-missing SHA256SUMS
+          install -m 0755 tailvault-linux-amd64 tailvault
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+
+      # 3. Enrol this runner. The profile has enrollment: auto, a tailnet.tags
+      #    pin and a key_ttl, so the key is active at once and expires on its
+      #    own. The key is written under the runner's config dir and dies with
+      #    the runner. Keep this the legacy form: do not add --reason, --template
+      #    or --same-as and do not pass the URL positionally (see README.md).
+      - name: Enrol agent
+        run: |
+          tailvault enroll --profile "${CI_PROFILE}" --url "${TAILVAULT_URL}"
+        env:
+          CI_PROFILE: <CI_PROFILE>
+
+      # 4. Inject secrets into this step only. The map file holds ENV_NAME=path
+      #    lines (names and paths, never values). Without --lease, tailvault
+      #    execs the command, so the secrets live in that process alone.
+      - name: Deploy
+        run: >-
+          tailvault run
+          --secrets-from <PATH_TO_REPO_MAP_FILE>
+          --reason "ci ${GITHUB_WORKFLOW} ${GITHUB_RUN_ID}"
+          --retry-for 2m
+          -- <COMMAND> <ARGS>

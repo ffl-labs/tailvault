@@ -1,0 +1,120 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "tailvault.fullname" . }}
+  labels:
+    {{- include "tailvault.labels" . | nindent 4 }}
+spec:
+  # 0 while running the first-boot init Job (initJob.enabled), otherwise 1. Never more than 1:
+  # one writer on the SQLite database and one node identity.
+  replicas: {{ .Values.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "tailvault.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tailvault.selector" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "tailvault.podSecurity" . | nindent 6 }}
+      containers:
+        - name: tailvault
+          image: {{ include "tailvault.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - server
+            - --listen
+            - ":{{ .Values.ports.https }}"
+            - --broker-http
+            {{- if or (eq (toString .Values.ports.broker) "0") (eq (toString .Values.ports.broker) "off") }}
+            - "off"
+            {{- else }}
+            - ":{{ .Values.ports.broker }}"
+            {{- end }}
+          env:
+            {{- include "tailvault.serverEnv" . | nindent 12 }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraEnvFrom }}
+          envFrom:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          # No Service, no Ingress: the vault listens on the tailnet only (embedded node).
+          # The port is declared for documentation; nothing in the cluster reaches it.
+          ports:
+            - {name: https, containerPort: {{ .Values.ports.https }}, protocol: TCP}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            {{- include "tailvault.serverMounts" . | nindent 12 }}
+        {{- if .Values.backup.enabled }}
+        - name: backup
+          image: {{ include "tailvault.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - backup
+            - --db
+            - /data/vault.db
+            - --target
+            - {{ .Values.backup.target | quote }}
+            - --every
+            - {{ .Values.backup.interval | quote }}
+          env:
+            - name: TAILVAULT_TS_SOCKET
+              value: /var/run/tailscale/tailscaled.sock
+            {{- include "tailvault.commonEnv" . | nindent 12 }}
+          {{- with .Values.backup.credentialsSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ . | quote }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - {name: data, mountPath: /data, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+            - {name: ts-socket, mountPath: /var/run/tailscale, readOnly: true}
+            {{- if hasPrefix "dir:" .Values.backup.target }}
+            - {name: backups, mountPath: {{ trimPrefix "dir:" .Values.backup.target | quote }}}
+            {{- end }}
+        {{- end }}
+      volumes:
+        {{- include "tailvault.serverVolumes" . | nindent 8 }}
+        {{- if .Values.backup.enabled }}
+        - name: ts-socket
+          hostPath:
+            path: {{ .Values.backup.tailscaleSocketHostPath | quote }}
+            type: Directory
+        {{- if hasPrefix "dir:" .Values.backup.target }}
+        - name: backups
+          persistentVolumeClaim:
+            claimName: {{ include "tailvault.fullname" . }}-backups
+        {{- end }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

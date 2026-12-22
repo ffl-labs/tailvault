@@ -1,0 +1,49 @@
+{
+  "accounts": [{
+    "attrs": {"accountName": "Test", "name": "Test", "email": "test@example.com"},
+    "vaults": [
+      {"attrs": {"uuid": "vault0000000000000000000001", "name": "Private", "type": "P"},
+       "items": [
+        {"item": {"uuid": "item00000000000000000000001", "favIndex": 0, "state": "active", "categoryUuid": "001",
+          "details": {
+            "loginFields": [
+              {"value": "admin@example.com", "name": "username", "fieldType": "T", "designation": "username"},
+              {"value": "OPW-CANARY-router-1a2b", "name": "password", "fieldType": "P", "designation": "password"}
+            ],
+            "notesPlain": "ONOTE-CANARY-router",
+            "sections": [
+              {"title": "API", "name": "Section_1", "fields": [
+                {"title": "API key", "id": "k1", "value": {"concealed": "OFIELD-CANARY-apikey-3c4d"}},
+                {"title": "Region", "id": "k2", "value": {"string": "eu-west-1"}},
+                {"title": "one-time password", "id": "TOTP_1", "value": {"totp": "otpauth://totp/x?secret=OTOTPCANARYJBSWY3DPEHPK3PXP"}},
+                {"title": "Empty", "id": "k3", "value": {"concealed": ""}},
+                {"title": "Created", "id": "k4", "value": {"date": 1700000000}}
+              ]},
+              {"title": "More", "name": "Section_2", "fields": [
+                {"title": "API key", "id": "k5", "value": {"concealed": "OFIELD-CANARY-apikey2-5e6f"}}
+              ]}
+            ]
+          },
+          "overview": {"title": "Router", "url": "https://router.example.com"}}},
+        {"item": {"uuid": "item00000000000000000000002", "state": "active", "categoryUuid": "005",
+          "details": {"loginFields": [], "password": "OPW-CANARY-pwcat-7g8h", "sections": []},
+          "overview": {"title": "db/prod"}}},
+        {"item": {"uuid": "item00000000000000000000003", "state": "archived", "categoryUuid": "001",
+          "details": {"loginFields": [{"value": "OPW-CANARY-archived", "designation": "password", "fieldType": "P"}]},
+          "overview": {"title": "Old thing"}}},
+        {"item": {"uuid": "item00000000000000000000004", "state": "active", "categoryUuid": "003",
+          "details": {"notesPlain": "ONOTE-CANARY-securenote", "sections": []},
+          "overview": {"title": "Secure note"}}}
+       ]},
+      {"attrs": {"uuid": "vault0000000000000000000002", "name": "Shared/Ops", "type": "U"},
+       "items": [
+        {"item": {"uuid": "a1dup000000000000000000000", "state": "active", "categoryUuid": "001",
+          "details": {"loginFields": [{"value": "OPW-CANARY-dup-a", "designation": "password", "fieldType": "P"}]},
+          "overview": {"title": ".."}}},
+        {"item": {"uuid": "b2dup000000000000000000000", "state": "active", "categoryUuid": "001",
+          "details": {"loginFields": [{"value": "OPW-CANARY-dup-b", "designation": "password", "fieldType": "P"}]},
+          "overview": {"title": ".."}}}
+       ]}
+    ]
+  }]
+}

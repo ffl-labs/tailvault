@@ -1,0 +1,3 @@
+FIRST=generic-one
+this line is prose
+SECOND = generic two

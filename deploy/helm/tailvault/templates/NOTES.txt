@@ -1,0 +1,18 @@
+Tailvault {{ .Chart.Version }} (EXPERIMENTAL chart) installed as "{{ include "tailvault.fullname" . }}".
+
+The vault is a tailnet node named "{{ .Values.tsnet.hostname }}". There is no Service or Ingress, by design.
+keyd must be reachable from the pod at {{ .Values.keyd.url }}.
+
+{{- if .Values.initJob.enabled }}
+
+FIRST BOOT: the init Job prints the recovery kit once. Read it, store it offline, then delete the Job:
+  kubectl -n {{ .Release.Namespace }} logs job/{{ include "tailvault.fullname" . }}-init
+  kubectl -n {{ .Release.Namespace }} delete job/{{ include "tailvault.fullname" . }}-init
+  helm upgrade {{ .Release.Name }} <chart> --reuse-values --set initJob.enabled=false --set replicas=1
+{{- else }}
+
+Check from a tailnet device (sealed=false once keyd has answered):
+  curl -s https://{{ .Values.tsnet.hostname }}.<your-tailnet>.ts.net:{{ .Values.ports.https }}/v1/system/status
+
+Once the node shows up in the admin console, upgrade with tsnet.mountAuthKey=false and delete the auth key Secret.
+{{- end }}

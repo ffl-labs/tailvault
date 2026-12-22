@@ -1,0 +1,4 @@
+# One ENV_NAME=path per line. Names and paths only, never values.
+# Keep this minimal: only what the process needs to boot.
+# Fetch everything else on demand through the broker or a separate tailvault run.
+EXAMPLE_TOKEN=example-project/prod/app/EXAMPLE_TOKEN

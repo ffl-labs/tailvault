@@ -1,0 +1,84 @@
+# EXPERIMENTAL chart: it renders and passes `helm lint`/`helm template`, and has NOT been run on a
+# real cluster. Treat it as a starting point and report problems.
+
+image:
+  # Build from the repo Dockerfile, push to your registry, then pin the digest.
+  repository: registry.example.com/tailvault
+  tag: "1.0.0"
+  # Strongly recommended: "sha256:<digest>". When set, it is used instead of the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Tailnet names and ports. Keep them in step with the tailnet policy:
+# `tailvault policy generate` takes the same values (docs/configuration.md).
+tags:
+  server: tag:tailvault
+  keyd: tag:tailvault-keyd
+capPrefix: tailvault.local/cap
+ports:
+  https: 8443
+  broker: 8080        # plain-HTTP broker; 0 or "off" disables it
+operators:            # tailnet logins allowed into the operator console (required)
+  - you@example.com
+
+tsnet:
+  hostname: tailvault
+  # Headscale or another control server; empty = Tailscale.
+  controlURL: ""
+  # Reference to an existing Secret holding the first-join auth key (tag:tailvault, preauthorized,
+  # not ephemeral). The key is mounted as a file; the chart never creates or prints it.
+  authKeySecret:
+    name: tailvault-ts-authkey
+    key: authkey
+  # false once the node has joined: the Secret is then no longer needed.
+  mountAuthKey: true
+  ephemeral: false
+
+keyd:
+  # How the vault reaches keyd (a tailnet name or tailnet IPv4; keyd runs outside the cluster).
+  url: http://tailvault-keyd:8443    # placeholder; required
+  # Optional: SHA-256 SPKI pin of an https keyd (hex/base64). Empty = verify by WhoIs tag.
+  pin: ""
+
+persistence:
+  size: 1Gi
+  storageClass: ""
+  existingClaim: ""
+
+# 1 in normal operation. Set 0 while the first-boot init Job runs (never more than 1 pod).
+replicas: 1
+
+# First-boot setup Job (`tailvault server --init`): creates the master key, wraps it under keyd
+# and prints the recovery kit ONCE to the Job log. See deploy/helm/README.md.
+initJob:
+  enabled: false
+
+# Scheduled encrypted snapshots (docs/backup.md). Off by default. The job verifies keyd through
+# a tailscaled LocalAPI socket and reaches keyd over the tailnet, neither of which the embedded node
+# offers; this therefore needs tailscaled on the cluster NODES (pod egress to 100.64.0.0/10 is
+# routed through the node) and mounts that socket from the node. Not exercised on a live cluster.
+backup:
+  enabled: false
+  target: "dir:/backups"       # dir:/path | s3://bucket/prefix?endpoint=...&region=... | restic:<repo>
+  interval: 1h
+  # Existing Secret whose keys are exposed as environment variables to the job, for S3 or restic
+  # credentials (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, RESTIC_PASSWORD, ...). Empty = none.
+  credentialsSecret: ""
+  # Size of the PVC used when the target is a local directory.
+  size: 5Gi
+  tailscaleSocketHostPath: /var/run/tailscale
+
+# Extra environment for the server container (names starting with TAILVAULT_ ...), for example
+# TAILVAULT_LOG_LEVEL. Do not put secrets here; use extraEnvFrom.
+extraEnv: []
+extraEnvFrom: []
+
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 512Mi}
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

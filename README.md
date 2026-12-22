@@ -1,0 +1,265 @@
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/tailvault-wordmark-dark.svg">
+    <img src="docs/assets/tailvault-wordmark-light.svg" alt="Tailvault" width="320">
+  </picture>
+</h1>
+
+![status: alpha](https://img.shields.io/badge/status-alpha-orange) ![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
+
+Tailvault is a broker-first secrets vault for AI agents, for people who run agents on a
+[Tailscale](https://tailscale.com) network and do not want those agents to hold API keys. The
+agent calls an upstream API *through* Tailvault. Tailvault checks policy, injects the real
+credential on the way out, redacts it from the response and audits the call. The agent proves who
+it is with its Tailscale node identity plus an Ed25519 key that stays on its own host, so there is
+no bootstrap secret to leak. Raw credentials are the exception: short-lived Postgres roles, SSH
+certificates and audited static secrets, delivered only into a child process. It exists because
+the usual alternative, a bearer token in each agent's environment, is exactly what a
+prompt-injected agent leaks. One Go binary (`tailvault`) is the server, the key daemon (`keyd`)
+and the CLI.
+
+## Status: alpha
+
+> **Alpha software. Do not rely on it for production secrets yet.**
+>
+> - There is no tagged release. Until 1.0, minor releases may contain breaking changes to the CLI,
+>   `--json` output, HTTP API, MCP tools, policy schema, configuration and on-disk format.
+> - Surfaces marked *experimental* in [`docs/stability.md`](docs/stability.md) can change in any
+>   release without a deprecation window. Pin an exact version if you build on one.
+> - The design has had internal security review only. No independent audit has been done.
+> - Single operator, single vault: one human (several passkeys and devices allowed) plus agent
+>   profiles. No multi-user roles, approver groups, two-person rule, SSO or HA clustering. A team
+>   shares one operator identity at its own risk; see
+>   [`docs/threat-model.md` §5.9](docs/threat-model.md#59-multi-operator-and-multi-tenant-use) and the
+>   [roadmap](docs/roadmap.md). Approvals can be announced by webhook, ntfy, Telegram or email
+>   ([`docs/notifications.md`](docs/notifications.md)) and the audit log streamed to syslog
+>   ([`docs/audit-forwarding.md`](docs/audit-forwarding.md)).
+
+## Threat model
+
+Full write-up: [`docs/threat-model.md`](docs/threat-model.md) (assets, adversaries, what is and is
+not protected, operator duties). Summary of [`docs/SPEC.md` §1](docs/SPEC.md#1-threat-model); the
+spec is authoritative.
+
+- **Protects against a prompt-injected or compromised agent leaking credentials.** In broker mode
+  the agent never holds the value, and responses are scanned and redacted. Raw secrets reach only
+  a child process started by `tailvault run`, never MCP or `--json` output.
+- **Limits, but does not remove, misuse of access an agent was granted.** Per-service method and
+  path allow-lists, rate limits, approvals for destructive verbs and a full audit log bound what
+  an injected agent can do. The spec accepts and documents that residual risk.
+- **Protects secrets at rest and in backups.** Stored data is ciphertext under a master key that
+  exists only wrapped by `keyd`'s key (TPM-backed where available) and by the offline recovery
+  kit. A stolen database file or backup is not enough on its own, and neither is a compromise of
+  `keyd` alone.
+- **Trusts your tailnet, Tailscale and the vault host.** Node identity (WhoIs) and your tailnet
+  access policy decide which nodes may reach the vault; the spec recommends tailnet lock and
+  protecting the Tailscale admin console, and it relies on a passkey-authenticated operator on
+  one of their own devices and on host disk encryption.
+- **Out of scope:** root compromise of the vault host (as with any vault), a compromised Tailscale
+  account or control plane, a public-internet listener (there is none), and multi-tenant or HA
+  deployments. Short leases and rotation runbooks limit the blast radius.
+
+## Quickstart (about 10 minutes)
+
+A real deployment has two tailnet nodes (the vault and `keyd`) plus an agent host.
+[`docs/deploy.md`](docs/deploy.md) helps you pick a layout; [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md) is the full
+sidecar procedure. Hostnames and addresses below are
+placeholders; substitute your own.
+
+> **What was tested.** Install, `keyd init`, starting `keyd` and CLI parsing were run from a
+> clean temporary directory. Steps 4 to 6 (including the tsnet auth-key setup in step 4) need a tailnet with the policy below and tagged nodes,
+> which a bare machine lacks, so they were not run end to end for this README; they follow the
+> procedure in [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md). Please report anything
+> that does not match.
+
+**Prerequisites**
+
+- A Tailscale account with MagicDNS and HTTPS certificates enabled, and permission to edit the
+  access policy and create tags.
+- Two Linux hosts on the tailnet, one for the vault and one for `keyd` (a different machine, so
+  that compromising one yields only ciphertext or a sealed vault), plus an agent host.
+- Go (version in [`go.mod`](go.mod)) to build from source.
+
+**1. Install** (on each host)
+
+```sh
+# Once the module is published at this path:
+go install github.com/ffl-labs/tailvault/cmd/tailvault@latest
+
+# Today, from a checkout (there is no tagged release yet):
+git clone https://github.com/ffl-labs/tailvault && cd tailvault
+CGO_ENABLED=0 go build -trimpath -o tailvault ./cmd/tailvault
+./tailvault version
+```
+
+**2. Tailnet policy.** Merge into your access policy (full file:
+[`deploy/tailnet-policy.hujson`](deploy/tailnet-policy.hujson)). Tags do not support wildcards, so
+add one tag and one `tagOwners` line per agent host.
+
+```hujson
+{
+  "tagOwners": {
+    "tag:tailvault":      ["autogroup:admin"],
+    "tag:tailvault-keyd": ["autogroup:admin"],
+    "tag:agent-example":  ["autogroup:admin"],
+  },
+  "grants": [
+    // agent -> vault
+    {"src": ["tag:agent-example"], "dst": ["tag:tailvault"], "ip": ["tcp:8443", "tcp:8080"],
+     "app": {"tailvault.local/cap/agent": [{"profiles": ["example-profile"]}]}},
+    // you -> operator console
+    {"src": ["autogroup:member"], "dst": ["tag:tailvault"], "ip": ["tcp:8443"]},
+    // vault -> keyd: the only path allowed to unwrap the master key
+    {"src": ["tag:tailvault"], "dst": ["tag:tailvault-keyd"], "ip": ["tcp:8443"],
+     "app": {"tailvault.local/cap/keyd": [{"unwrap": true}]}},
+  ],
+}
+```
+
+**3. Start keyd** (key host, joined as `tag:tailvault-keyd`). This uses the passphrase-file KEK
+backend. With a TPM, drop `--kek-backend` and `--passphrase-file`
+([`deploy/KEYD-INSTALL.md`](deploy/KEYD-INSTALL.md)). Use your own passphrase.
+
+```sh
+umask 077
+printf '%s\n' 'example-passphrase-change-me' > keyd-passphrase
+./tailvault keyd init --kek-backend age --passphrase-file keyd-passphrase --data ./keyd-data
+./tailvault keyd --kek-backend age --passphrase-file keyd-passphrase --data ./keyd-data \
+  --listen <keyd-tailnet-ip>:8443
+```
+
+**4. Start the server** (vault host). The default tailnet mode is `tsnet`: the vault joins the tailnet
+itself as its own node, so it needs a tag-scoped Tailscale auth key (a tagged, reusable-or-one-off key
+for `tag:tailvault`; delete it from the environment once the node appears). For an existing host
+`tailscaled` use `--tailnet-mode sidecar --ts-socket <path>` instead ([`docs/deploy.md`](docs/deploy.md#tsnet-or-sidecar)).
+Run `--init` once: it creates the master key and prints the **recovery kit once**. Store it offline.
+
+```sh
+umask 077; printf '%s\n' '<your-tag-scoped-auth-key>' > ts-authkey
+export TAILVAULT_KEYD_URL=http://<keyd-tailnet-ip>:8443 TAILVAULT_OPERATORS=you@example.com
+export TAILVAULT_TS_AUTHKEY_FILE=$PWD/ts-authkey TAILVAULT_TS_TAGS=tag:tailvault
+./tailvault server --data ./vault-data --init
+./tailvault server --data ./vault-data --listen :8443
+```
+
+Then open `https://vault.example.ts.net:8443/ui/` from a tailnet device and register two
+passkeys. For a container deployment, systemd units or Helm, see [`docs/deploy.md`](docs/deploy.md)
+(reference files in [`deploy/compose/`](deploy/compose/README.md), [`deploy/systemd/`](deploy/systemd/README.md),
+[`deploy/helm/`](deploy/helm/README.md)).
+
+**5. Let an agent write secrets.** In the console, open **Agents**, pick the agent and choose **Let it
+write in its own folder** on its **Access** section. The dialog previews the change in plain words and
+asks for one passkey touch; to let the agent use secrets you already stored, use **Add access** on the
+same section or **Who can use this** on a secret ([operator guide §4](docs/guide/operator.md#4-control-who-can-use-what)).
+(An agent that is refused a secret can also ask you for it; the request waits under **Approvals**.)
+
+The same result as a document, for scripts and review (**Advanced** in the console, or the CLI
+below; every policy write needs the `ETag` of the policy you read as `If-Match`, or `428
+precondition_required`, which the console and `tailvault policy apply` handle for you). To use the CLI, run it on your own device, not on the vault
+host: operator commands borrow your console session, so sign in to the console, save the
+`__Host-tailvault_session` cookie value to a mode-0600 file, and do a step-up in the console less
+than 5 minutes before `apply` ([operator guide](docs/guide/operator.md#appendix-a-policy-as-yaml-advanced)).
+
+```yaml
+# policy.yaml
+version: 1
+profiles:
+  example-profile:
+    tailnet: { tags: ["tag:agent-example"] }
+    enrollment: approve
+    secrets:
+      create: { paths: ["agents/example-profile/**"], activate: auto }
+      use:    { paths: ["agents/example-profile/**"] }
+      kinds:  [api_key, password, generic]
+```
+
+```sh
+export TAILVAULT_URL=https://vault.example.ts.net:8443
+tailvault policy diff -f policy.yaml --cookie-file ~/.tailvault-cookie
+tailvault policy apply -f policy.yaml --cookie-file ~/.tailvault-cookie
+```
+
+**5b. One-step enrollment (recommended; replaces the profile and tag per agent of step 5).** Once per
+tailnet, merge the output of `tailvault policy generate --enrollment` into your tailnet policy (see the
+[operator guide](docs/guide/operator.md#2-onboard-an-agent-host)). Then, per agent, tell it the vault URL
+and approve one request in the console with one passkey touch. The agent's side is one command
+([instructions for the agent](docs/guide/agent-enrollment.md)):
+
+```sh
+tailvault enroll https://vault.example.ts.net:8443 --template builder-namespace-only --name example-profile --reason "quickstart"
+```
+
+**6. Store and use a secret** (agent host). Secrets are write-only:
+the CLI never prints a value. You store one, then hand it to a child process.
+
+```sh
+# LEGACY enrollment (needs step 5's tag, tailnet grant and profile):
+# tailvault enroll --profile example-profile --url https://vault.example.ts.net:8443
+# an operator approves the key in the console, then:
+tailvault whoami --json
+
+tailvault secret create agents/example-profile/db-password --generate --reason "quickstart"
+tailvault secret ls agents/example-profile --json
+
+# the value exists only in the child's environment; this prints "set" and nothing else
+tailvault run --secret agents/example-profile/db-password=DB_PASSWORD -- \
+  sh -c 'test -n "$DB_PASSWORD" && echo set'
+```
+
+Next: broker an upstream API with `tailvault curl` (see the
+[agent guide](docs/guide/agent-quickstart.md)), import existing secrets, and set up backups (targets: [`docs/backup.md`](docs/backup.md); see
+the [operator guide](docs/guide/operator.md)).
+
+## Documentation by role
+
+| If you are… | Read |
+|---|---|
+| the human operator running the vault day to day | [`docs/guide/operator.md`](docs/guide/operator.md) |
+| writing or running an agent that uses the vault | [`docs/guide/agent-quickstart.md`](docs/guide/agent-quickstart.md) |
+| an agent enrolling itself with one command (the instructions to give it, and what each error means) | [`docs/guide/agent-enrollment.md`](docs/guide/agent-enrollment.md) |
+| moving secrets out of Infisical | [`docs/guide/migrate-from-infisical.md`](docs/guide/migrate-from-infisical.md) |
+| importing `.env`/JSON/YAML/compose/k8s/tfvars files, finding forgotten secrets | [`docs/guide/import-files.md`](docs/guide/import-files.md) |
+| importing from vault tools, shared options and flags | [`docs/guide/import-from-vaults.md`](docs/guide/import-from-vaults.md) |
+| upgrading, downgrade refusal, cutting a release (schema fixtures) | [`docs/upgrading.md`](docs/upgrading.md), [`docs/RELEASING.md`](docs/RELEASING.md) |
+| moving secrets out of Vaultwarden/Bitwarden, 1Password, Vault/OpenBao or KeePass | [`vaultwarden`](docs/guide/migrate-from-vaultwarden.md), [`1password`](docs/guide/migrate-from-1password.md), [`vault`](docs/guide/migrate-from-vault.md), [`keepass`](docs/guide/migrate-from-keepass.md) |
+| cleaning an agent host of plaintext credentials (`import scan --import --rewrite`) | [`docs/guide/import-files.md`](docs/guide/import-files.md#walkthrough-clean-an-agent-host) |
+| letting agents create and rotate secrets | [`operator.md` §12](docs/guide/operator.md#12-let-agents-create-and-rotate-secrets), [`agent-quickstart.md`](docs/guide/agent-quickstart.md#writing-secrets-create-rotate-and-run---secret) |
+| deploying it (picking a layout; compose, systemd, Helm; tailnet policy; first boot; backups) | [`docs/deploy.md`](docs/deploy.md), runbook: [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md) |
+| installing keyd on the second node | [`deploy/KEYD-INSTALL.md`](deploy/KEYD-INSTALL.md) |
+| choosing how keyd protects its key (TPM vs software), or trying Tailvault on one machine (`keyd --eval`, not for production) | [`docs/keyd.md`](docs/keyd.md) |
+| curious about the design and trust model | [`docs/SPEC.md`](docs/SPEC.md), plus the addenda: [agent writes](docs/SPEC-addendum-agent-writes.md), [on-demand use](docs/SPEC-addendum-on-demand-use.md), [security hardening](docs/SPEC-addendum-security-hardening.md) |
+| building on Tailvault: what is stable, what is experimental | [`docs/stability.md`](docs/stability.md) |
+| reviewing the security posture and known findings | [`docs/security-review-2026.md`](docs/security-review-2026.md) |
+| locked out (lost every passkey) | [`operator.md`](docs/guide/operator.md#lost-every-passkey-recovery) |
+
+A running vault also serves `GET /llms.txt` (an operating manual for agents), `GET /openapi.json`
+(OpenAPI 3.1, source in [`api/openapi.yaml`](api/openapi.yaml)) and the operator console at `/ui/`.
+
+## Building
+
+```sh
+make ci          # fmt, license headers, leak check, build, vet, staticcheck, govulncheck, tests, p95 check, OpenAPI lint
+make ui          # rebuild the embedded UI (internal/ui/dist is committed)
+make ui-test     # UI typecheck, vitest, Playwright e2e and the passkey journey (needs Chromium)
+```
+
+Go version as in `go.mod`, no CGO. See [`CONTRIBUTING.md`](CONTRIBUTING.md) and
+[`AGENTS.md`](AGENTS.md) for conventions and the repo layout.
+
+## Project documents
+
+- [`docs/SPEC.md`](docs/SPEC.md): design, trust model and threat model
+- [`CONTRIBUTING.md`](CONTRIBUTING.md): how to contribute
+- [`SECURITY.md`](SECURITY.md): how to report a vulnerability (privately, never in a public issue)
+- [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md): community standards
+- [`CHANGELOG.md`](CHANGELOG.md): release notes
+
+## License
+
+Apache License 2.0 (`Apache-2.0`); see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+## Disclaimer
+
+Tailvault is an independent open-source project. It is not affiliated with, endorsed by, or
+sponsored by Tailscale Inc. "Tailscale" is a registered trademark of Tailscale Inc., and is used
+here only to describe compatibility.

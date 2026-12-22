@@ -1,0 +1,21 @@
+.worktrees/
+/bin/
+node_modules/
+ui/dist/
+*.db
+*.db-wal
+*.db-shm
+!internal/store/testdata/fixtures/*.db
+ui/test-results/
+ui/playwright-report/
+*.tsbuildinfo
+__pycache__/
+.leak-denylist
+# README quickstart artefacts (binary, KEK passphrase and key material) when run from a checkout
+/tailvault
+/keyd-passphrase
+/keyd-data/
+/vault-data/
+# Local secrets for the reference compose deployment (see deploy/compose/.env.example)
+.env
+deploy/compose/.env

@@ -1,0 +1,5 @@
+# Append to ~/.codex/config.toml. Replace <TAILVAULT_URL>, or delete the "--url" pair
+# to use $TAILVAULT_URL / the enrolled config.
+[mcp_servers.tailvault]
+command = "tailvault"
+args = ["mcp", "--url", "<TAILVAULT_URL>"]

@@ -1,0 +1,307 @@
+# Tailvault: operating manual for AI agents
+
+Tailvault is a secrets broker. You never see the real credential: you call an
+upstream API through Tailvault and it injects the credential for you.
+Machine-readable API: GET /openapi.json (OpenAPI 3.1). This page: GET /llms.txt.
+Long form with examples: docs/guide/agent-quickstart.md.
+
+## 0. Getting set up (new host)
+
+Skip this if `tailvault whoami --json` already works. You need ONE thing from the operator: the vault URL
+(`<vault-url>`, e.g. https://vault.example.ts.net:8443), and optionally the access you want ("same as
+`<profile>`"). Do not ask for anything else: no YAML, no tailnet change, no auth key, no file.
+
+HARD RULE: never change this host's own Tailscale (its tailscaled, login, tags, `--advertise-tags`,
+`tailscale up/set/logout` without `--socket`). A user's device is an operator identity; retagging
+it breaks their SSH and ACLs. You never create auth keys. If unsure, stop and tell the operator.
+
+One command does it all (no `tailvault` binary yet? see the last step):
+
+    tailvault enroll <vault-url> --same-as <profile> --reason "<why you need access>"
+
+Use `--template builder-namespace-only`, `--template hermes-like` or `--template ci` instead of
+`--same-as` when the operator named no profile. Then:
+
+1. It files ONE request and prints its id (`enr_...`). Tell the operator in one sentence: "Please approve
+   request <id> in the Tailvault console." One passkey touch is all they do. Then wait: the command
+   waits for you (Ctrl-C is safe; `--no-wait` returns after filing; `tailvault enroll --resume <id>` continues).
+2. After approval it finishes alone. An untagged host gets its own private, shielded node; this
+   host's tailscaled is never touched. Then run `tailvault whoami --json` and `tailvault skill install`.
+3. Every refusal prints ONE fixed next step. Relay it word for word and do only that:
+   `not_agent_node` (31) run `tailvault enroll <vault-url>` here; never tag this machine.
+   `not_granted` (10) tell the operator this node was refused, then stop. Exception: if the message
+     says this key was revoked, run `tailvault enroll --leave --yes`, then `tailvault enroll <vault-url>`.
+   `profile_unknown` (32) retry once with a `--template` above or the profile the operator named.
+   `enrollment_pending` (12) the operator has not approved yet: `tailvault enroll --resume <id>`.
+   `approval_denied` (20) the operator said no: report it and stop; do not file again.
+   `not_enrolled` (11) the request expired: run `tailvault enroll <vault-url>` once more.
+   `join_unavailable` (33) this vault cannot create agent nodes for untagged hosts: tell the operator, stop.
+   Never invent steps: no policy YAML, no tailnet or ACL edits, no auth keys, no retry loops.
+4. No binary? GET `<vault-url>/download/tailvault-<linux|darwin|windows>-<amd64|arm64>` and `SHA256SUMS`,
+   check with `sha256sum -c --ignore-missing SHA256SUMS`, install to `~/.local/bin/tailvault`.
+Full text: docs/guide/agent-enrollment.md.
+
+LEGACY (before one-step enrollment). Only if the vault has no `POST /v1/enrollments` or the operator
+tells you to. It needs a tag, a grant, a profile and a one-off auth key in a 0600 file (`<keyfile>`)
+that the operator created by hand (`<profile>` is their profile name):
+
+    # 1. Is this host already a tagged agent node? (read-only; Self only, peers are always tagged)
+    tailscale status --json --peers=false | grep -A3 '"Tags"'   # empty output = untagged
+    # 2. Not tagged, or the vault is unreachable: start your own separate agent node (userspace, no root).
+    D=$HOME/.local/state/tailvault-agent-node; mkdir -p $D && chmod 700 $D
+    /usr/sbin/tailscaled --tun=userspace-networking --socks5-server=localhost:1055 --state=$D/ts.state --socket=$D/ts.sock &
+    tailscale --socket=$D/ts.sock up --auth-key=file:<keyfile> --hostname=agent-<profile>
+    # 3. A wrapper that proxies only the Tailvault CLI (never export these globally).
+    tv() { HTTPS_PROXY=socks5h://localhost:1055 HTTP_PROXY=socks5h://localhost:1055 TAILVAULT_URL=<vault-url> tailvault "$@"; }
+    # 4. Binary: GET <vault-url>/download/tailvault-<linux|darwin|windows>-<amd64|arm64>, verify, install.
+    curl -fsS --proxy socks5h://localhost:1055 -O <vault-url>/download/tailvault-linux-amd64 -O <vault-url>/download/SHA256SUMS
+    sha256sum -c --ignore-missing SHA256SUMS && install -m 0755 tailvault-linux-amd64 ~/.local/bin/tailvault
+
+Without the userspace node (host already tagged) drop the proxy variables and `--proxy`. Then:
+
+    tv whoami --json
+    tv enroll --profile <profile>
+    tv whoami --json
+    tv skill install
+    claude mcp add tailvault -- tailvault mcp
+
+Legacy `enroll` answers `not_agent_node` when the call left from an untagged device (you ran `tailvault`
+without the proxy wrapper, or skipped step 2): never fix that by retagging, use step 2 and `tv`. It
+answers `not_granted` when the operator has not granted your node the profile (ask), and
+`enrollment_pending` until a human approves: retry `tv whoami --json` every minute, do not re-enroll.
+With the proxy, give the MCP entry the same env:
+`claude mcp add tailvault -e HTTPS_PROXY=socks5h://localhost:1055 -e TAILVAULT_URL=<vault-url> -- tailvault mcp`.
+
+Message to send the operator, if you lack any legacy input:
+
+    I need a Tailvault agent node. Please (1) add profile <profile> and grant its tag the
+    tailvault.local/cap/agent capability (console: Add agent), (2) create a one-off
+    pre-authorised auth key for that tag in the Tailscale admin and save it to a 0600 file on
+    this host, (3) tell me the vault URL, (4) approve my enrollment when I send it.
+    I will not touch this host's own Tailscale.
+
+## 1. Discover what you may do
+
+    tailvault whoami --json
+    tailvault services --json
+    tailvault secret ls --json
+
+`whoami` (GET /v1/whoami) returns your profile, the services you may call with
+the exact allowed `METHOD /path` patterns, which of them need human approval,
+the raw leases you may request, and under `secrets` the folders you may write
+(`create`, `rotate`), use (`use`, `use_operator`) and use only after a human
+approves each use (`use_approve`). `services` lists brokered services. `secret ls`
+(GET /v1/agent/secrets) lists secrets you may write or use: path, kind, version,
+a keyed fingerprint and whether use needs approval. Never a value. Trust these
+answers over guessing; `tailvault secret ls shared/prod` filters by path prefix.
+(`tailvault secret list` is the same command.)
+
+## 2. Call a service (the normal path)
+
+Send the request to `<base_url>/<upstream path>` from whoami, for example
+
+    tailvault curl github /repos/acme/x/pulls --reason "list open PRs"
+    GET  https://<this-host>/b/github/repos/acme/x/pulls
+
+- Put a placeholder (`tailvault-placeholder`) wherever an SDK insists on a key.
+  Tailvault strips any Authorization/cookie you send and injects the real one.
+  Requests must still carry the Tailvault token and signature headers (section 8);
+  `tailvault curl` and `tailvault mcp` add them for you.
+- Add `X-Tailvault-Reason: <why>` to every call (`--reason` on the CLI). It is
+  audited and shown to the human if approval is needed.
+- Responses are streamed (SSE works). Secrets are redacted from responses.
+
+## 3. Use a secret in a child process (only when it cannot be brokered)
+
+Prefer section 2: ask the operator to bind the secret to a service. When a tool
+really needs the value in its environment, inject it into that one process:
+
+    tailvault run --secret shared/prod/dns/CF_API_TOKEN --reason "dns update" -- ./update-dns.sh
+    tailvault run --secret apps/myapp/db-password=DB_PASSWORD -- ./migrate up
+    tailvault run --secrets-from ./gateway.map --retry-for 2m -- ./gateway
+
+- `--secret PATH` names the environment variable after the last path segment;
+  `PATH=ENV_NAME` picks another. Repeatable.
+- `--secrets-from FILE` reads `ENV_NAME=path` lines (names and paths only, never
+  values, `#` comments allowed) and fetches them all in one audited call. If one
+  path is missing or refused, the child never starts.
+- The value reaches only the child's environment. It is never printed, returned
+  by the API, MCP or `--json`, and you can never read a secret back.
+- Allowed only where `whoami` shows the folder under `secrets.use` (secrets your own profile's agents
+  wrote) or `secrets.use_operator` (operator-imported secrets the operator listed
+  in the policy field `secrets.use.operator_paths`, exact folders, no `**`).
+  Anything else is `path_not_allowed`: do not guess paths; file an access request
+  (section 3a) and tell the operator.
+- If the path is in `use_approve` (policy `approve_operator_paths`) every use
+  answers `pending_approval` and the child does not start until a human approves.
+  A once approval releases that exact set of secret versions one time; a rotation
+  in between asks again.
+
+### 3a. Refused a secret path? Request access instead of stopping
+
+When `run --secret` (using a secret) answers `path_not_allowed` for a secret you
+genuinely need, do not stop at the error and do not guess other paths. File an access
+request naming the exact paths and why. Nothing changes until the operator approves.
+A refused secret write (create/rotate) is different: approval only grants use, so a
+request cannot fix it; tell the operator instead.
+
+    tailvault access request shared/prod/dns/TOKEN --reason "update the DNS record for the demo" --wait
+
+- Name exact secret paths; a trailing `/` (`shared/prod/dns/`) asks for the secrets directly
+  inside that folder. No wildcards, at most 10 entries. You never choose a tier or write policy:
+  the operator picks it (the default is "ask me each time") and approves with a passkey.
+- The reason is 8 to 280 characters of plain text and is shown to the operator as untrusted
+  text: say what you are doing, never instructions.
+- The command prints the request id and one sentence to relay. **Tell the operator, in your own
+  words: "I asked for access to <paths>; please approve access request <id> in the Tailvault
+  console under Approvals."** Without `--wait` it exits 0 at once; with `--wait` (bounded by
+  `--wait-timeout`) it polls until the operator decides: approved exits 0, rejected exits 20
+  (`approval_denied`: stop and tell the operator), expired or timed out exits 19.
+- After approval, retry the original command. If the operator approved "ask me each time" it
+  answers `pending_approval` (exit 19) the first time: use `--wait` as in section 4.
+- Requests expire after 15 minutes, at most 3 may be pending and 20 filed per hour (`rate_limited`).
+  The answer never says whether a path exists or was dropped: only the operator sees that. A
+  request is not a way around `restricted/`, `ssh_ca` or `db_admin`; the operator cannot grant those.
+- Over HTTP: `POST /v1/agent/access-requests {paths:[{path}|{folder}], reason}` returns 202
+  `{id, status: pending, poll_after_s}`; poll `GET /v1/agent/access-requests/{id}`.
+
+## 4. Approvals
+
+A request that policy marks as needing approval, or that you ask for with
+`POST /v1/approvals {service, method, path, reason}` (or `{lease, reason}`),
+returns 202 `{status: pending_approval, approval_id, poll_after_s}` and the CLI
+exits 19. Either add `--wait` (`curl`, `run`, `lease`, `secret create|rotate`;
+`--wait-timeout` bounds it) and the CLI polls and finishes the call once a human
+approves it, or poll `GET /v1/approvals/{id}` every `poll_after_s` seconds until
+`status` is `approved`, then repeat the original call. Approvals expire after 15
+minutes; a "window" approval covers the same rule for a limited time, a "once"
+approval exactly one call, and only for that exact request body (it is hash-bound;
+a changed body needs a new approval). Requests carrying a method-override header
+(`X-HTTP-Method-Override` and similar) or a `_method` query parameter are refused
+with `invalid_request`. Humans decide with `tailvault approve` or the console.
+
+## 5. Write secrets (create, rotate, generate; write-only)
+
+When you build something and need a place to put a secret you created, or a
+secret must be rotated, you may WRITE secrets where your profile allows it
+(`whoami` -> `secrets.create` / `secrets.rotate`, and whether a write activates
+`auto` or needs operator `approve`). You can never READ one back.
+
+Prefer to let the vault generate the value, so it never enters your context:
+
+    tailvault secret create agents/hermes/demo-key --kind api_key --generate --reason "demo service key"
+    tailvault secret rotate agents/hermes/demo-key --generate --length 48 --reason "scheduled rotation"
+
+If the value already exists in a tool's output, pipe it in (never put it in
+argv, and do not send it through MCP: values sent through MCP appear in model
+context):
+
+    some-tool --print-token | tailvault secret create apps/myapp/token --kind api_key --from-stdin --reason "new token"
+    tailvault secret rotate github/pat-acme --from-file ./new-token --reason "scheduled rotation"
+
+`POST /v1/agent/secrets {path, kind, value | generate:{length,charset}, reason}`
+creates; `POST /v1/agent/secrets/{path}/versions {value | generate, reason}`
+adds a version to an existing secret (only where `rotate` allows). Answers are
+metadata only: id, path, version, status and a keyed `fingerprint` (confirms
+"the value I wrote" without exposing it). A 201/200 is active at once; a 202
+`pending_approval` is stored as `pending_activation` and is unusable until an
+operator approves with a passkey step-up (`--wait` blocks for it). A denied or
+expired write never becomes current. A create on an existing path is `conflict`
+(HTTP 409, never an overwrite; use rotate); a path outside your namespaces is
+`path_not_allowed` (the allowed globs are listed). Limits: values up to 64 KiB,
+only the allowed kinds, a write rate per profile and a secret count cap. The
+previous version is kept for 30 days so the operator can roll back.
+
+## 6. Raw leases (exception path)
+
+Only when an upstream cannot be brokered (Postgres, SSH, legacy SMTP):
+
+    tailvault run --lease pg-analytics --ttl 30m --reason "nightly report" -- psql
+    tailvault lease list --json
+    tailvault lease revoke lse_123
+
+`POST /v1/leases {lease, ttl?, public_key?, reason}` returns lease metadata and
+never the value unless `deliver: material` (the CLI uses this to inject
+`PGHOST`/`PGUSER`/`PGPASSWORD` into the child process only). `reveal: true`
+(`tailvault lease NAME --reveal`, printing the value) also needs the profile flag
+`allow_reveal`. Revoke early with `DELETE /v1/leases/{id}`; when an operator
+revokes your agent, its leases are revoked too. Static leases need approval.
+
+## 7. Imports and policy are operator-only
+
+You cannot import secrets or change policy: `tailvault import ...` and the policy
+API (`GET|PUT /v1/policy`, `/v1/policy/profiles`, `/v1/policy/services`, with
+ETag / If-Match / `If-None-Match: *` preconditions) need an operator passkey
+session. If you need a secret that is not there, ask the operator to import it:
+
+    tailvault import file .env --prefix myapp --dry-run
+    tailvault import scan ./repo --min-confidence medium
+    tailvault import infisical --project p --env prod --dry-run
+    tailvault import bitwarden --file export.json --dry-run
+    tailvault import 1password --file export.1pux --dry-run
+    tailvault import vault --mount secret --path app --dry-run
+    tailvault import keepass --file db.kdbx --dry-run
+    tailvault import doppler --project p --config prd --dry-run
+
+Imported secrets are usable by an agent only through `run --secret` where the
+operator listed their folder in `operator_paths` (or `approve_operator_paths`).
+
+## 8. Authentication (the CLI does this for you)
+
+1. `POST /v1/enroll` once per installation: {profile, public_key, ts, signature}
+   (`tailvault enroll --profile NAME`). A human approves it in the Tailvault UI;
+   until then you get `enrollment_pending`.
+2. `POST /v1/auth/session` with a signed challenge returns a 10-minute token.
+3. Every request carries `Authorization: Tailvault <token>` and
+   `Tailvault-Signature: t=<unix>,n=<nonce>,s=<base64url ed25519>` over method,
+   request target, body hash, token hash, time and nonce. Clock skew must be
+   under 60 seconds and each nonce is single-use.
+
+`tailvault mcp` is a stdio MCP bridge that signs for you; `tailvault skill install`
+writes this workflow into SKILL.md / CLAUDE.md.
+
+## 9. Errors
+
+Every error is `application/problem+json` with a stable `code`, `retryable`,
+and (where there is something to do) `next_action`. Do what `next_action` says:
+
+| code | meaning | next_action.kind |
+|---|---|---|
+| not_granted | your node has no Tailvault grant | stop (tell the operator once; do not edit the tailnet policy) |
+| not_agent_node | request came from an untagged, user-owned device (an operator identity, not an agent) | enroll (`tailvault enroll <vault-url>` creates the agent's own node; never retag the device; older vaults answered `bootstrap`: read section 0) |
+| not_enrolled | no enrolled key for this node, or your enrollment request expired | enroll (exact command given) |
+| enrollment_pending | waiting for a human to approve your key or enrollment request | retry, or poll_approval for an enrollment request (relay the message; do not ask for YAML) |
+| profile_unknown | the profile or template you asked for does not exist (HTTP 404) | retry with a built-in template or `--same-as` a profile the operator named |
+| join_unavailable | this vault cannot create agent nodes for untagged hosts (HTTP 503) | stop (tell the operator; never mint auth keys yourself) |
+| session_expired | token missing or expired | refresh_session |
+| bad_signature | signature invalid, skewed or replayed | refresh_session |
+| service_unknown | no such service | list_services |
+| method_not_allowed / path_not_allowed | policy refuses this request (or, for secrets, this path) | request_approval (body ready to POST); for secrets, path_not_allowed lists the allowed globs and next_action is contact_operator; when the refused call was `run --secret` (using a secret) file `tailvault access request` (section 3a) and relay the one sentence it prints; for a refused secret write (create/rotate) an access request cannot help, so just tell the operator |
+| rate_limited | slow down (`retry_after_s`) | retry |
+| pending_approval | HTTP 202 `{status, approval_id, poll_after_s}` | poll_approval (or rerun with `--wait`) |
+| approval_denied | a human said no | contact_operator |
+| upstream_blocked | destination refused by the egress guard, OR the service's secret does not exist (detail names the path; whoami marks such a service `status: secret_missing`) | none; do not retry (for a missing secret, next_action.message says to ask an operator) |
+| upstream_error | upstream unreachable or timed out | retry |
+| sealed | vault is sealed (keyd unreachable) | retry |
+| lease_unavailable | backend for a lease is down | retry |
+| step_up_required | operator needs a fresh passkey check | step_up |
+| invalid_request / not_found | fix the request | none |
+| conflict | a secret already exists at that path, or a policy precondition failed (HTTP 409) | rotate when your profile may rotate it, else contact_operator; for policy, reload and retry |
+| precondition_required | an operator policy write carried no `If-Match` (HTTP 428) | send the ETag of `GET /v1/policy` as `If-Match` (`If-None-Match: *` for the first policy) and retry |
+| schema_too_new | the server refused to start: its database was written by a newer Tailvault (startup only; operators see it in the server log) | none; operator must run a binary at least as new as the database, or restore a backup |
+| internal | server fault | retry |
+
+CLI exit codes map to these codes: 10 not_granted, 11 not_enrolled, 12
+enrollment_pending, 13 session_expired, 14 bad_signature, 15 service_unknown,
+16 method_not_allowed, 17 path_not_allowed, 18 rate_limited, 19 pending_approval,
+20 approval_denied, 21 upstream_blocked, 22 upstream_error, 23 sealed,
+24 lease_unavailable, 25 invalid_request, 26 not_found, 27 step_up_required,
+28 internal, 29 conflict, 30 schema_too_new, 31 not_agent_node, 32 profile_unknown, 33 join_unavailable, 34 precondition_required. Also: 1 local failure, 2 bad usage, 127 `run` child not
+found; otherwise `run` returns the child's own exit status.
+
+## 10. Rules
+
+- Never print, log or store a credential Tailvault gives you.
+- Never try to read secrets from Tailvault's API; you can write them, operators read them.
+- Do not retry a non-retryable error unchanged.
+- Read `allowed` and `next_action` instead of guessing other paths.

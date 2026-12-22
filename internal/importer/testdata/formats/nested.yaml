@@ -1,0 +1,15 @@
+db:
+  host: db.internal
+  password: pw-from-yaml
+  pool:
+    max: 10
+api_key: key-from-yaml
+base: &base
+  token: anchored-token
+child:
+  <<: *base
+  extra: extra-value
+list:
+  - first
+  - deep: inside-yaml-list
+nothing: null

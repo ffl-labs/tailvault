@@ -1,0 +1,70 @@
+# Template unit: run <COMMAND> with Tailvault secrets in its environment.
+# Install as /etc/systemd/system/tailvault-app@.service, then:
+#   systemctl enable --now tailvault-app@<SERVICE_NAME>.service
+# Replace the <PLACEHOLDER> tokens. %i is the instance name (<SERVICE_NAME>).
+# Per instance, provide:
+#   /etc/tailvault/%i.map            ENV_NAME=path lines (names and paths only)
+#   /etc/tailvault/%i/config.json    enrolled agent config   (root:root 0600)
+#   /etc/tailvault/%i/agent.key      enrolled agent key      (root:root 0600)
+[Unit]
+Description=%i wrapped by tailvault run
+Documentation=https://github.com/ffl-labs/tailvault
+Wants=network-online.target tailscaled.service
+After=network-online.target tailscaled.service
+# Stop retrying after 5 failed starts in 5 minutes instead of looping forever.
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+DynamicUser=yes
+
+# Credentials are copied into a private tmpfs readable only by this service.
+# %d expands to that directory, so tailvault finds config.json and agent.key.
+LoadCredential=config.json:/etc/tailvault/%i/config.json
+LoadCredential=agent.key:/etc/tailvault/%i/agent.key
+Environment=TAILVAULT_CONFIG=%d
+
+# --retry-for waits through a sealed or unreachable vault and never starts the
+# command with a partial environment. Without --lease, tailvault execs the
+# command, so MainPID is the service itself.
+ExecStart=/path/to/tailvault run --secrets-from /etc/tailvault/%i.map \
+  --reason "%i start" --retry-for 10m \
+  -- /path/to/<SERVICE_BINARY> <ARGS>
+
+# Keep RestartSec modest. systemd's RestartSteps counter does not reset after a
+# healthy run, so a long RestartSec grows with every self-restart.
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=11min
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+UMask=0077
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

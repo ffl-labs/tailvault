@@ -1,0 +1,9 @@
+{"id": "ab12cd34ef56gh78ij90kl12mn", "title": "Router", "version": 3, "vault": {"id": "vaultid0000000000000000001", "name": "Private"}, "category": "LOGIN",
+ "fields": [
+  {"id": "username", "type": "STRING", "purpose": "USERNAME", "label": "username", "value": "admin@example.com"},
+  {"id": "password", "type": "CONCEALED", "purpose": "PASSWORD", "label": "password", "value": "OPW-CANARY-live-router-9i0j", "entropy": 80.5},
+  {"id": "notesPlain", "type": "STRING", "purpose": "NOTES", "label": "notesPlain", "value": "ONOTE-CANARY-live"},
+  {"id": "k1", "section": {"id": "Section_1", "label": "API"}, "type": "CONCEALED", "label": "API key", "value": "OFIELD-CANARY-live-key-1k2l"},
+  {"id": "k2", "section": {"id": "Section_1", "label": "API"}, "type": "STRING", "label": "Region", "value": "eu-west-1"},
+  {"id": "TOTP_1", "section": {"id": "Section_1", "label": "API"}, "type": "OTP", "label": "one-time password", "value": "otpauth://totp/x?secret=OLIVETOTPCANARY", "totp": "123456"}
+ ]}

@@ -1,0 +1,28 @@
+- ci-bot loses --reveal
+- ci-bot auto-enrolled key lifetime 24h → 12h
++ ci-bot now accepts nodes tagged tag:ci-fleet
+- ci-bot loses GET on github with approval: /repos/acme/*/actions/secrets/**
+- claude-code-builder loses lease legacy-smtp
++ claude-code-builder lease pg-analytics: ttl 30m → 1h
++ claude-code-builder gains lease pg-write (dynamic, ttl 5m, needs approval)
++ claude-code-builder lease ssh-prod: no longer requires approval
++ claude-code-builder lease ssh-prod: gains principal root
++ claude-code-builder on anthropic: rate limit 3000/h removed (now unlimited)
++ claude-code-builder gains DELETE on github: /orgs/acme/**, /repos/acme/**, /user
+- claude-code-builder loses DELETE on github with approval: /**
++ claude-code-builder gains GET on github: /orgs/acme/**
++ claude-code-builder gains PUT on github with approval: /repos/acme/*/contents/**
++ claude-code-builder on github: rate limit 600/h → 1200/h
+- profile idle removed
++ profile newbie added (tags tag:new, enrollment approve)
++ newbie gains lease pg-analytics (dynamic, ttl 5m)
++ newbie gains POST on anthropic: /v1/messages
++ reader enrollment approve → auto
++ reader auto-enrolled key lifetime none → 1h
++ reader on github: rate limit 2/s removed (now unlimited)
+- reader loses GET on wiki: /pages/*, /search
+~ service anthropic: log_bodies false → true
+~ service anthropic: upstream https://api.anthropic.com → https://api.anthropic.example
+~ service github: secret github/pat-acme → github/pat-acme-2
+~ service search added (https://search.example.com)
+~ service wiki removed

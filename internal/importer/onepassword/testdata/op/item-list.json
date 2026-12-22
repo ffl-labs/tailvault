@@ -1,0 +1,4 @@
+[
+  {"id": "ab12cd34ef56gh78ij90kl12mn", "title": "Router", "version": 3, "vault": {"id": "vaultid0000000000000000001", "name": "Private"}, "category": "LOGIN"},
+  {"id": "op0000000000000000000000002", "title": "Deploy token", "version": 1, "vault": {"id": "vaultid0000000000000000002", "name": "Shared/Ops"}, "category": "API_CREDENTIAL"}
+]

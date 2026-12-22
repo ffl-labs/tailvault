@@ -1,0 +1,36 @@
+{{- if .Values.initJob.enabled }}
+# First boot only: `tailvault server --init` creates the master key, wraps it under keyd and prints
+# the recovery kit ONCE to this Job's log. Run it with replicas=0 (see deploy/helm/README.md), copy
+# the kit offline, then delete the Job (its log holds the kit) and set initJob.enabled=false.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "tailvault.fullname" . }}-init
+  labels:
+    {{- include "tailvault.labels" . | nindent 4 }}
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        {{- include "tailvault.selector" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      {{- include "tailvault.podSecurity" . | nindent 6 }}
+      containers:
+        - name: init
+          image: {{ include "tailvault.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [server, --init]
+          env:
+            {{- include "tailvault.serverEnv" . | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            {{- include "tailvault.serverMounts" . | nindent 12 }}
+      volumes:
+        {{- include "tailvault.serverVolumes" . | nindent 8 }}
+{{- end }}

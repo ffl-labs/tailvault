@@ -1,0 +1,24 @@
+# Throwaway Headscale for manual experiments (docs/headscale.md, "Try it locally").
+# The automated harness (test/headscale/run.sh) does not use this file: it runs the pinned
+# release binary directly. This compose file has NOT been exercised on the machine that
+# wrote it (no container runtime there); the config it mounts mirrors the one the harness
+# generates, which is tested.
+#
+#   docker compose -f test/headscale/compose.yaml up -d
+#   docker compose -f test/headscale/compose.yaml exec headscale headscale users create demo
+#   docker compose -f test/headscale/compose.yaml down -v      # throws everything away
+#
+# Pin the image by digest before relying on it anywhere real.
+services:
+  headscale:
+    image: headscale/headscale:v0.29.8
+    command: serve
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ./config.yaml:/etc/headscale/config.yaml:ro
+      - hs-data:/var/lib/headscale
+      - hs-run:/var/run/headscale
+volumes:
+  hs-data:
+  hs-run:

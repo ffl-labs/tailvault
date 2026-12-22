@@ -1,0 +1,14 @@
+{
+  "action": "DELETE github /repos/example/x",
+  "agent_id": "agent-1",
+  "approval_id": "ap_1",
+  "event": "approval.requested",
+  "expires_at": "2026-12-03T12:15:00Z",
+  "kind": "http",
+  "node_id": "node-1",
+  "reason": "cleanup",
+  "rule_id": "r1",
+  "schema": "tailvault.notification/1",
+  "service": "github",
+  "url": "https://vault.example.ts.net/ui/approvals?id=ap_1"
+}

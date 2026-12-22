@@ -1,0 +1,37 @@
+# Policy management review: structured API, form editor, YAML advanced mode
+
+Scope: `internal/api/policy_crud.go` (structured CRUD API),
+`ui/src/routes/policy*.ts(x)` and `form-kit.tsx` (form editor),
+`ui/src/routes/policy-advanced.tsx` / `policy-yaml.ts` (YAML import/export).
+Baseline: `docs/policy-audit.md`. Reviewed at main `b827e6a`.
+
+How it was checked: read all three layers; npm ci, tsc, vitest, Playwright (37
+specs + journey), go build/vet/test -race; a scripted keyboard and visual
+walkthrough of the policy screen against the mock (screenshots); throwaway Go
+probes against the real `api.Server` and policy engine; a vitest probe of the
+form round trip. Every fix below has a test that fails when the fix is reverted.
+
+## Findings
+
+| # | Severity | Finding | File | Outcome |
+|---|---|---|---|---|
+| 1 | **High** | The profile form dropped `secrets.use.approve_operator_paths` (added by MIG-4 after the form was built). Saving any profile that has it, even to change a tag, deleted the list. A path under both `operator_paths` and `approve_operator_paths` (the documented Hermes T0 setup) then went from `needs_approval` to `allow`. Reproduced against the real server: `DecideSecret` before = `needs_approval`, after the old form's PUT = `allow`. | `ui/src/routes/policy-model.ts` (`profileFromServer`/`profileToBody`), `policy-form.tsx` | **Fixed.** The field is in the draft, the form ("Operator secrets that need approval each time"), client validation and the API type. A new schema-coverage test walks every leaf of `api/policy.schema.json` (profile and service) and fails if the form round trip loses one. |
+| 2 | **Medium** | `policy diff` called removing an `approve_operator_paths` entry "narrowed" even when `operator_paths` still covers the path, so the release now happens without approval. Adding approval to an already-released path was called "widened". This mislabels the console's save summary (a green "narrowed" badge on finding 1), the CLI diff, and the `widened` count in the `policy.apply` audit event. | `internal/policy/diff.go` (`diffSecrets`) | **Fixed.** The new kinds `secret_use_approve_lifted` (widened) and `secret_use_approve_required` (narrowed) are emitted when the path is covered by `operator_paths`. The existing kinds are kept for uncovered paths. Test: `TestApproveOperatorPathsDiffDirection`. |
+| 3 | Medium | The structured round-trip regression test had no fixture with `approve_operator_paths`, `deny_query` or `log_bodies`, so server-side loss of those fields would not have been caught. | `internal/api/policy_crud_test.go` | **Fixed.** Added an `all_fields` fixture: the compiled policy is identical after GET then PUT of every entry. |
+| 4 | Medium (a11y) | Picker and tag picker: after choosing an option, focus fell to `<body>`, so a keyboard user restarted from the top of the page. The listbox ignored arrow keys. | `ui/src/routes/form-kit.tsx` | **Fixed.** Focus returns to the trigger on pick or Escape. Arrow keys move between the search box and the options. Test: "pickers work from the keyboard". |
+| 5 | Low (a11y) | Method and kind chips use a visually hidden checkbox, so keyboard focus was invisible: the computed outline was `none`. | `ui/src/routes/form-kit.tsx` (`CheckGroup`) | **Fixed.** The chip shows the focus outline when its checkbox has `:focus-visible` (checked in a real browser: `solid 2px`). |
+| 6 | Low | The empty state on the agent page still told operators to edit `profiles.<p>.secrets in policy` (YAML wording). | `ui/src/routes/agents.tsx` | **Fixed.** It now points to the profile's "Agent secret writes" section on the Policy page. |
+| 7 | Low (docs) | `docs/policy-audit.md` still said that `use.operator_paths` is missing from the schema, and it did not mention `approve_operator_paths`. | `docs/policy-audit.md` §4.6, §4.9, §7 | **Fixed.** |
+| 8 | Medium (UX) | One link is still typed by hand: node → profile. A profile is only usable once the Tailscale ACL has a `tailvault.local/cap/agent` grant naming it, and the UI neither shows nor generates that grant. A mismatch appears only as `not_granted` at enrol time. | `ui/src/routes/policy.tsx`, `internal/authn/agent.go` `resolveGranted` | **Follow-up.** |
+| 9 | Medium (UX) | There are two "service" surfaces. Services created on the Services page (stored services) never appear in the profile's service picker and cannot be granted to any profile (audit §5). The new Policy → Services tab is the one that works, but nothing tells the user that. | `ui/src/routes/services.tsx`, `ui/src/nav.ts` | **Follow-up.** |
+| 10 | Low | YAML import computes `If-Match` by hashing the GET body on the client, where the server ETag would be more robust. It sends no precondition when no policy exists yet, so a concurrent first apply can be overwritten (`If-None-Match: *` would fix that). The Playwright config and specs hard-code port 8787, so concurrent runs collide. | `ui/src/routes/policy-advanced.tsx`, `ui/playwright.config.ts` | **Follow-up.** |
+| 11 | Info | "Add service access" pre-fills an allow rule `GET /**`, a broad default for a least-privilege vault. It is visible and the save summary shows it as widened. | `ui/src/routes/policy-model.ts` `emptyRule` | Noted. |
+| 12 | Info | Profile delete is guarded by live agents only, not by pending approvals or active leases. Rule IDs are positional, so removing rule 1 renumbers the audit IDs of later rules (audit §7 #8). | `internal/api/policy_crud.go` | Noted (pre-existing). |
+
+## Checklist
+
+1. **UX walkthrough.** Create, edit, link (service picker, secret picker, tag picker), unlink (Remove) and delete all work from the forms, and Playwright `policy-form.spec.ts` covers them with passkey step-up. No step needs YAML. The only raw identifiers you type are glob paths and lease and role names, which are values rather than IDs. The exception is node → profile (finding 8). Errors appear inline per field; server errors land on the same inputs, and orphan errors appear in a summary. Delete dialogs list dependents. The problems were keyboard focus (findings 4 and 5) and the two Services surfaces (finding 9).
+2. **Correctness.** Every schema field is now editable (finding 1; the coverage test enforces it). Existing policies load and save without loss: the server round trip is covered for 5 fixtures, including `all_fields`, and the form round trip is covered against the schema. Links resolve: profile → service is by name and dangling links are flagged; secret links carry `exists`.
+3. **Safety.** A service granted by a profile cannot be deleted (409 plus dependents, no force). A profile with live agents needs an explicit force. Validation runs on the server: every structured write goes through `policy.CompileDoc` via `applyPolicyDoc`, and `TestPolicyValidationErrorsPerField` posts invalid bodies directly. Import is all-or-nothing: one `PUT /v1/policy`, with an audit-first, single-transaction insert and profile sync, then activation.
+4. **Code quality.** The code reuses react-query, the kit components and the problem+json/`fields` error shape. Test coverage is good (vitest 165, Playwright 37). Accessibility gaps are covered by findings 4 and 5. Labels are present on every input.
+5. **Regressions.** Enforcement for existing policies is unchanged: the compiled policy is DeepEqual after a structured round trip. The only behaviour change in this card is the diff direction labels (finding 2), which are informational.

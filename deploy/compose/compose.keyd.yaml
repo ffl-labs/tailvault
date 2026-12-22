@@ -1,0 +1,81 @@
+# keyd on its own host (software-sealed KEK), for the production-shaped layout.
+#
+# Run this on a DIFFERENT machine from the vault. It gives you keyd with a kernel-mode Tailscale
+# sidecar and an age-sealed KEK. For a hardware-bound KEK use the systemd unit with a TPM
+# (deploy/systemd/, docs/examples/proxmox-vtpm-keyd.md) instead: containers cannot reach a TPM
+# without extra device plumbing, and this file does not attempt it.
+#
+# Software sealing means anyone with root on this host can read the passphrase file and unseal
+# the KEK. Read docs/keyd.md for the threat-model downgrade before choosing it.
+#
+#   mkdir -p secrets && chmod 755 secrets
+#   (umask 022; head -c 32 /dev/urandom | base64 > secrets/kek-passphrase)   # keep an offline copy
+#   docker compose -f compose.keyd.yaml up -d keyd-ts
+#   docker compose -f compose.keyd.yaml run --rm keyd keyd init --kek-backend age --passphrase-file /run/secrets/kek-passphrase --data /data
+#   docker compose -f compose.keyd.yaml up -d
+services:
+  keyd-ts:
+    image: tailscale/tailscale:v1.106.3@sha256:c5566a976f36ba480daa74c8cb059eba6004e902c9998c08ab876a643ce050b4
+    hostname: tailvault-keyd
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY_KEYD:-}
+      TS_EXTRA_ARGS: --advertise-tags=${TAILVAULT_TAG_KEYD:-tag:tailvault-keyd}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "false"
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: 127.0.0.1:9002
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - keyd-ts-state:/var/lib/tailscale
+      - keyd-ts-sock:/var/run/tailscale
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9002/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+    ulimits:
+      core: 0
+    restart: unless-stopped
+
+  keyd:
+    image: ${TAILVAULT_IMAGE:?set TAILVAULT_IMAGE, see .env.example}
+    command: ["keyd", "--kek-backend", "age", "--passphrase-file", "/run/secrets/kek-passphrase", "--data", "/data"]
+    network_mode: service:keyd-ts
+    depends_on:
+      keyd-ts:
+        condition: service_healthy
+    environment:
+      TAILVAULT_TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TAILVAULT_TAG_SERVER: ${TAILVAULT_TAG_SERVER:-tag:tailvault}
+      TAILVAULT_TAG_KEYD: ${TAILVAULT_TAG_KEYD:-tag:tailvault-keyd}
+      TAILVAULT_CAP_PREFIX: ${TAILVAULT_CAP_PREFIX:-tailvault.local/cap}
+    secrets:
+      - kek-passphrase
+    volumes:
+      - keyd-data:/data
+      - keyd-ts-sock:/var/run/tailscale
+    read_only: true
+    tmpfs:
+      - /tmp
+    user: "65532:65532"
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    ulimits:
+      core: 0
+    restart: unless-stopped
+
+secrets:
+  kek-passphrase:
+    file: ./secrets/kek-passphrase
+
+volumes:
+  keyd-ts-state: {}
+  keyd-ts-sock: {}
+  keyd-data: {}

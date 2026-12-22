@@ -1,0 +1,18 @@
+services:
+  web:
+    image: nginx
+    environment:
+      DB_PASSWORD: compose-db-password
+      API_TOKEN: compose-api-token
+      LOG_LEVEL: debug
+      FROM_HOST: ${HOST_SECRET}
+      DEFAULTED_SECRET: ${X:-fallback}
+    env_file:
+      - compose.env
+      - ../outside.env
+  worker:
+    environment:
+      - QUEUE_SECRET=queue-secret-value
+      - REGION=eu-west-1
+      - PASSTHROUGH
+      - DATABASE_URL=postgres://app:urlpass-1234@db/app

@@ -1,0 +1,3668 @@
+openapi: 3.1.0
+info:
+  title: Tailvault API
+  version: 0.1.0
+  summary: Tailscale-native, broker-first secrets vault for AI agents.
+  description: |
+    Skeleton of the Tailvault HTTP surface (docs/SPEC.md §7, §12). Source of truth
+    for `/v1/*`; `internal/contract/dto.go` mirrors the schemas here.
+
+    Authentication: every request arrives over the tailnet and is first
+    identified by Tailscale WhoIs (never by Serve headers). Agents then send
+    `Authorization: Tailvault <token>` plus a `Tailvault-Signature` header
+    (Ed25519 over method, request target, body hash, token hash, timestamp and
+    nonce; see `contract.RequestSigningString`). Operators use a passkey cookie.
+
+    Errors are RFC 9457 `application/problem+json` with a closed set of `code`s.
+
+    Stability: every operation carries `x-stability` = `stable` (additive-only,
+    deprecation policy applies), `experimental` (may change in any release) or
+    `internal` (server-to-keyd wire, version-locked). See `docs/stability.md`.
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: https://tailvault.example.ts.net:8443
+    description: Vault server (HTTPS; replace with your MagicDNS name)
+tags:
+  - name: discovery
+    description: Self-description for agents.
+  - name: auth
+    description: Enrollment and sessions.
+  - name: approvals
+    description: Human-in-the-loop approvals.
+  - name: leases
+    description: Raw, short-lived credentials (exception path).
+  - name: secrets
+    description: Agent-written secrets (write-only; values are never returned).
+  - name: admin
+    description: Operator-only management.
+  - name: broker
+    description: Credential-injecting gateway.
+  - name: mcp
+    description: Model Context Protocol endpoint.
+  - name: keyd
+    description: Key daemon surface (separate server, `tailvault keyd`).
+security:
+  - agentToken: []
+    agentSignature: []
+paths:
+  /llms.txt:
+    get:
+      tags: [discovery]
+      operationId: getLlmsTxt
+      x-stability: stable
+      summary: One-page operating manual for LLM agents
+      security: []
+      responses:
+        '200':
+          description: Plain-text manual.
+          content:
+            text/plain:
+              schema: { type: string }
+        '503': { $ref: '#/components/responses/Problem' }
+  /download/{name}:
+    get:
+      tags: [discovery]
+      operationId: getDownload
+      x-stability: stable
+      summary: Download a prebuilt CLI binary or SHA256SUMS
+      description: |
+        Unauthenticated, read-only. `name` is `tailvault-{linux,darwin,windows}-{amd64,arm64}` or
+        `SHA256SUMS` (a `sha256sum` list of the binaries). 404 when this vault does not ship the file.
+        Each file is capped at 128 MiB. Verify with `sha256sum -c --ignore-missing SHA256SUMS`.
+      security: []
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [tailvault-linux-amd64, tailvault-linux-arm64, tailvault-darwin-amd64, tailvault-darwin-arm64, tailvault-windows-amd64, tailvault-windows-arm64, SHA256SUMS]
+      responses:
+        '200':
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+            text/plain:
+              schema: { type: string }
+        default: { $ref: '#/components/responses/Problem' }
+  /openapi.json:
+    get:
+      tags: [discovery]
+      operationId: getOpenAPI
+      x-stability: stable
+      summary: This document as JSON
+      security: []
+      responses:
+        '200':
+          description: OpenAPI 3.1 document.
+          content:
+            application/json:
+              schema: { type: object }
+        '503': { $ref: '#/components/responses/Problem' }
+  /v1/system/status:
+    get:
+      tags: [discovery]
+      operationId: getSystemStatus
+      x-stability: stable
+      summary: Seal and keyd status
+      description: Answers even while sealed.
+      security: []
+      responses:
+        '200':
+          description: Status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemStatus' }
+        '500': { $ref: '#/components/responses/Problem' }
+  /v1/system/unseal:
+    post:
+      tags: [discovery]
+      operationId: unsealWithRecoveryKit
+      x-stability: experimental
+      summary: Break-glass unseal with the recovery kit
+      description: |
+        Answers while sealed; the recovery kit is the credential. Used when keyd
+        is unreachable. Limited to 5 attempts per minute server-wide (429 rate_limited).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recovery_kit]
+              properties:
+                recovery_kit: { type: string, description: Full kit text or the bare AGE-SECRET-KEY identity. }
+      responses:
+        '200':
+          description: Unsealed; current status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SystemStatus' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/whoami:
+    get:
+      tags: [discovery]
+      operationId: whoami
+      x-stability: stable
+      summary: Everything the caller can do
+      responses:
+        '200':
+          description: Caller capabilities.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WhoAmI' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/enroll:
+    post:
+      tags: [auth]
+      operationId: enroll
+      x-stability: stable
+      summary: Enroll an agent public key
+      description: Requires only tailnet identity (no session); proof of key possession is in the body.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnrollRequest' }
+      responses:
+        '200':
+          description: Enrollment recorded (pending or active).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrollResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/auth/session:
+    post:
+      tags: [auth]
+      operationId: createSession
+      x-stability: stable
+      summary: Exchange a signed challenge for a 10-minute session token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionRequest' }
+      responses:
+        '200':
+          description: Session token bound to agent, key and node.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/auth/passkey/register/begin:
+    post:
+      tags: [auth]
+      operationId: passkeyRegisterBegin
+      x-stability: experimental
+      summary: Start a passkey registration ceremony (operator console)
+      description: |
+        Open until the required number of passkeys exist (first-run setup); after that
+        requires an operator session. Added by S17 for the UI; S6 implements.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasskeyRegisterBeginRequest' }
+      responses:
+        '200':
+          description: WebAuthn creation options.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyBeginResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/auth/passkey/register/finish:
+    post:
+      tags: [auth]
+      operationId: passkeyRegisterFinish
+      x-stability: experimental
+      summary: Finish a passkey registration ceremony
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasskeyFinishRequest' }
+      responses:
+        '200':
+          description: Passkey stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyRegisterFinishResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/auth/passkey/login/begin:
+    post:
+      tags: [auth]
+      operationId: passkeyLoginBegin
+      x-stability: experimental
+      summary: Start a discoverable-credential passkey login
+      description: 400 `invalid_request` until the required passkeys are registered.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: WebAuthn request options.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyBeginResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/auth/passkey/login/finish:
+    post:
+      tags: [auth]
+      operationId: passkeyLoginFinish
+      x-stability: experimental
+      summary: Finish passkey login and set the operator session cookie
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasskeyFinishRequest' }
+      responses:
+        '204':
+          description: Signed in. Sets `__Host-tailvault_session` (HttpOnly; Secure; SameSite=Strict; Path=/).
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/auth/passkey/stepup/begin:
+    post:
+      tags: [auth]
+      operationId: passkeyStepUpBegin
+      x-stability: experimental
+      summary: Start a step-up assertion (fresh passkey check, valid 5 min)
+      description: Added by S6. Restricted to the session operator's own passkeys.
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                exclude_passkey_id: { type: string, description: Leave this passkey out of the prompt (used to step up with a different key before removing it). }
+      responses:
+        '200':
+          description: WebAuthn request options.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyBeginResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/auth/passkey/stepup/finish:
+    post:
+      tags: [auth]
+      operationId: passkeyStepUpFinish
+      x-stability: experimental
+      summary: Finish step-up; stamps the session with a fresh assertion time
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PasskeyFinishRequest' }
+      responses:
+        '204':
+          description: Step-up recorded.
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      operationId: logout
+      x-stability: experimental
+      summary: End the operator session
+      security:
+        - operatorSession: []
+      responses:
+        '204':
+          description: Session ended and cookie cleared.
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/operator/passkeys:
+    get:
+      tags: [auth]
+      operationId: listOperatorPasskeys
+      x-stability: experimental
+      summary: List the operator's passkeys (metadata only)
+      description: |
+        SEC-7. Returns id, name, AAGUID with the authenticator model name when known,
+        created/last-used times, a short fingerprint and whether the passkey is the one
+        behind the current session. Never returns a public key or credential ID.
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: The operator's passkeys.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyList' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/operator/passkeys/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [auth]
+      operationId: renameOperatorPasskey
+      x-stability: experimental
+      summary: Rename a passkey (step-up)
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        '200':
+          description: The renamed passkey.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyInfo' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [auth]
+      operationId: removeOperatorPasskey
+      x-stability: experimental
+      summary: Remove a passkey (step-up with a different passkey)
+      description: |
+        Needs a fresh step-up made with a passkey other than the one being removed
+        (`step_up_required` otherwise; `POST /v1/auth/passkey/stepup/begin` accepts
+        `exclude_passkey_id` so the prompt offers only other keys). Refuses to remove the
+        last passkey (`invalid_request`). Every operator session created or stepped up with the
+        removed credential is revoked. `warning` is set when fewer than 2 passkeys remain.
+        Writes audit event `operator.passkey.removed` and notifies.
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PasskeyRemoved' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/operator/sessions/revoke-others:
+    post:
+      tags: [auth]
+      operationId: signOutEverywhere
+      x-stability: experimental
+      summary: Sign out everywhere (step-up)
+      description: Revokes all of the operator's sessions except the current one.
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, additionalProperties: false }
+      responses:
+        '200':
+          description: Number of sessions revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/operator/alerts:
+    get:
+      tags: [auth]
+      operationId: listOperatorAlerts
+      x-stability: experimental
+      summary: Unacknowledged security alerts (console inbox)
+      description: |
+        SEC-7. Operator security events (`operator.passkey.removed`,
+        `operator.sessions.revoked_others`, `operator.recovery`) taken from the audit log
+        that this operator has not acknowledged, newest first. A successful recovery is
+        `persistent`: it stays until acknowledged.
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Unacknowledged alerts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alerts, ack_through]
+                properties:
+                  ack_through:
+                    type: integer
+                    description: Highest seq an ack may cover; -1 when the feed is not truncated.
+                  alerts:
+                    type: array
+                    items:
+                      type: object
+                      required: [seq, ts, action, summary, persistent]
+                      properties:
+                        seq: { type: integer }
+                        ts: { type: string, format: date-time }
+                        action: { type: string }
+                        decision: { type: string }
+                        node_id: { type: string }
+                        target: { type: string }
+                        summary: { type: string }
+                        persistent: { type: boolean }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/operator/alerts/ack:
+    post:
+      tags: [auth]
+      operationId: ackOperatorAlerts
+      x-stability: experimental
+      summary: Acknowledge security alerts up to a sequence number
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [seq]
+              additionalProperties: false
+              properties:
+                seq: { type: integer, minimum: 0 }
+      responses:
+        '200':
+          description: Acknowledged.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/system/operator-recovery:
+    post:
+      tags: [auth]
+      operationId: operatorRecovery
+      x-stability: experimental
+      summary: Break-glass operator recovery with the recovery kit
+      description: |
+        For an operator who lost every passkey. Accepted only from a user-owned node whose
+        login is in `operators` (others get `not_granted`) and only while unsealed. Limited to
+        5 attempts per minute per peer (429 `rate_limited`). The kit is unwrapped and compared
+        with the vault key in constant time. On success all of that operator's passkeys and
+        sessions are revoked and a one-time 15-minute registration window opens for that login
+        and node, requiring 2 new passkeys. Audit event `operator.recovery`; ntfy/webhook alert.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [recovery_kit]
+              additionalProperties: false
+              properties:
+                recovery_kit: { type: string, description: Full kit text or the bare AGE-SECRET-KEY identity. }
+      responses:
+        '200':
+          description: Recovery done; registration window open.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OperatorRecoveryResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/services:
+    get:
+      tags: [discovery]
+      operationId: listServices
+      x-stability: stable
+      summary: Services visible to the caller
+      responses:
+        '200':
+          description: Service capabilities.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ServiceCapability' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/services/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[a-z0-9][a-z0-9_-]{0,62}$' }
+    put:
+      tags: [admin]
+      operationId: putService
+      x-stability: experimental
+      summary: Create or replace a stored service definition (operator, step-up)
+      description: |
+        Services defined in the policy document cannot be shadowed. The referenced
+        secret must already exist.
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ServiceInput' }
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServiceSpec' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [admin]
+      operationId: deleteService
+      x-stability: experimental
+      summary: Delete a stored service definition (operator, step-up)
+      security:
+        - operatorSession: []
+      responses:
+        '204': { description: Deleted }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets:
+    get:
+      tags: [admin]
+      operationId: listSecrets
+      x-stability: experimental
+      summary: List secret metadata (never values)
+      security:
+        - operatorSession: []
+      parameters:
+        - name: prefix
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Secrets.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SecretSummary' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [admin]
+      operationId: createSecret
+      x-stability: experimental
+      summary: Store a new secret (operator; step-up for db_admin and ssh_ca kinds and for paths a service or lease uses)
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretCreate' }
+      responses:
+        '201':
+          description: Created. The value is not echoed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Secret' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/move:
+    post:
+      tags: [admin]
+      operationId: moveSecrets
+      x-stability: experimental
+      summary: Rename a batch of secrets and rewrite the policy that names them, in one transaction (operator; step-up for a real run)
+      description: |
+        A secret's path is its name, not its identity: the secret id, every version, rotation state and audit history
+        stay. Versions sealed under AAD v2 bind the path, so each is re-sealed in the same transaction. The policy
+        (operator_paths, approve_operator_paths, secret sets, use/rotate globs, service and lease `secret:` references,
+        the protected-paths list, stored services) is rewritten in that transaction, the policy version is bumped and the
+        move is audited. The server proves every profile can still obtain exactly the secrets it could (same tier) and
+        refuses the batch otherwise. A move never leaves or enters `restricted/`, and agent-written secrets are not moved.
+
+        `dry_run=true` needs only an operator session and writes nothing: it returns every old -> new path, the
+        collisions and other problems, the policy diff and a `plan_digest`. A real run needs a fresh passkey assertion
+        (one for the whole batch), `If-Match` with the policy ETag (428 when missing, 409 when the policy changed) and
+        the `plan_digest` of the preview (409 when anything changed since).
+
+        The old paths keep working for `grace_days` (default 7): `tailvault run --secret <old>` resolves to the moved
+        secret, is authorised against its new path, and is audited as `secret.alias_use` with the caller. After that
+        the old path is `not_found` (the attempt is still audited).
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/PolicyIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretMoveRequest' }
+      responses:
+        '200':
+          description: The plan (dry run; `ok` false lists the problems) or the applied move.
+          headers:
+            ETag: { schema: { type: string }, description: The policy ETag (the new one after a real run). }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretMoveResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/aliases:
+    get:
+      tags: [admin]
+      operationId: listSecretAliases
+      x-stability: experimental
+      summary: List the grace aliases left by secret moves (paths only)
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Aliases, oldest path first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SecretAlias' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/{id}:
+    get:
+      tags: [admin]
+      operationId: getSecret
+      x-stability: experimental
+      summary: Secret metadata
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Secret.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Secret' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [admin]
+      operationId: deleteSecret
+      x-stability: experimental
+      summary: Delete a secret (operator, step-up; refused while referenced)
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '204': { description: Deleted }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/{id}/versions:
+    post:
+      tags: [admin]
+      operationId: rotateSecret
+      x-stability: experimental
+      summary: Add a new version (rotate) (operator, step-up)
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretRotate' }
+      responses:
+        '200':
+          description: Rotated; metadata with the new current_version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Secret' }
+        default: { $ref: '#/components/responses/Problem' }
+    get:
+      tags: [admin]
+      operationId: listSecretVersions
+      x-stability: experimental
+      summary: Version history of a secret (metadata only; newest first)
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Versions with status, author, fingerprint and rollback eligibility.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SecretVersionInfo' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/{id}/rollback:
+    post:
+      tags: [admin]
+      operationId: rollbackSecret
+      x-stability: experimental
+      summary: Restore a previous version as current (operator, step-up; within 30 days of the last rotation)
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretRollback' }
+      responses:
+        '200':
+          description: Rolled back; metadata with the restored current_version.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Secret' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/{id}/reveal:
+    post:
+      tags: [admin]
+      operationId: revealSecret
+      x-stability: experimental
+      summary: Reveal the current value (operator, step-up, audited first)
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: The plaintext. Never cached.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretValue' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/imports/check:
+    post:
+      tags: [admin]
+      operationId: checkImport
+      x-stability: experimental
+      summary: Compare import fingerprints with stored values (operator, step-up; nothing is revealed)
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImportCheck' }
+      responses:
+        '200':
+          description: 'Per path: same, different, or absent.'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportCheckResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/imports/events:
+    post:
+      tags: [admin]
+      operationId: recordImport
+      x-stability: experimental
+      summary: Record an import in the audit log (one summary, one event per secret; no values)
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ImportEvents' }
+      responses:
+        '204': { description: Recorded }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/agent/secrets:
+    get:
+      tags: [secrets]
+      operationId: listAgentSecrets
+      x-stability: experimental
+      summary: List the secrets in your namespaces (metadata only, never values)
+      responses:
+        '200':
+          description: Secrets under the profile's create, rotate and use paths.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AgentSecret' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [secrets]
+      operationId: createAgentSecret
+      x-stability: experimental
+      summary: Create a secret (write-only)
+      description: |
+        Creates a secret at `path` under a `secrets.create` rule of your profile.
+        Prefer `generate`: the vault creates the value and it never enters your
+        context. The response is metadata only (id, path, version, status and a
+        keyed fingerprint). A create on an existing path is a `conflict`, never
+        an overwrite. With `activate: approve` the version is stored as
+        `pending_activation` (never usable) and the response is 202 with an
+        `approval_id`; an operator must approve with step-up. Values can never be
+        read back through the API, MCP or `--json` output.
+      parameters:
+        - $ref: '#/components/parameters/Reason'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretWriteRequest' }
+      responses:
+        '201':
+          description: Created and active.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretWriteResponse' }
+        '202':
+          description: Stored as pending_activation; awaiting operator approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretWriteResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/agent/secrets/{path}/versions:
+    post:
+      tags: [secrets]
+      operationId: rotateAgentSecret
+      x-stability: experimental
+      summary: Add a new version to an existing secret (write-only)
+      description: |
+        `path` is the secret path (slashes literal or percent-encoded). Allowed
+        only under a `secrets.rotate` rule of your profile; operator secrets
+        outside it cannot be overwritten. The previous version stays available
+        to the operator for rollback for 30 days. Same activation rules and
+        metadata-only response as create.
+      parameters:
+        - name: path
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: '#/components/parameters/Reason'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretWriteRequest' }
+      responses:
+        '200':
+          description: New version created and active.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretWriteResponse' }
+        '202':
+          description: Stored as pending_activation; awaiting operator approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretWriteResponse' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/agent/secret-env:
+    post:
+      tags: [secrets]
+      operationId: getAgentSecretEnv
+      x-stability: experimental
+      summary: Resolve secrets into child-process environment (`tailvault run --secret` / `--secrets-from`)
+      description: |
+        The ONLY agent-facing response that contains a secret value, like a lease
+        with `deliver=material`: for `tailvault run --secret path=ENV -- cmd`,
+        which puts the value into the child's environment and nowhere else.
+        Allowed for agent-written secrets under a `secrets.use.paths` rule (only values written by the caller's own profile, plus profiles listed under `secrets.use.from_profiles`) and for
+        operator-imported secrets under `secrets.use.operator_paths`; audited
+        before release; never exposed through MCP. Up to 256 items per call; if
+        any item is missing or refused the whole call fails and nothing is released.
+
+        Paths matched by `secrets.use.approve_operator_paths` answer `202` with an
+        `approval_id` (a `reason` is required) instead of values. A human approves
+        in the console (once scope, bound to the exact set of paths and versions);
+        repeating the same call then releases the values once. The CLI's `--wait`
+        does exactly this: poll `GET /v1/approvals/{id}` every `poll_after_s`, then
+        repeat the call; `denied` ends with `approval_denied`.
+      parameters:
+        - $ref: '#/components/parameters/Reason'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretEnvRequest' }
+      responses:
+        '200':
+          description: Material for the child process. Never cached.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretEnvResponse' }
+        '202':
+          description: Operator approval required before release (`pending_approval`). No value is returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingApproval' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/agent/access-requests:
+    post:
+      tags: [secrets]
+      operationId: createAgentAccessRequest
+      x-stability: experimental
+      summary: Ask an operator for access to exact secret paths (never policy text)
+      description: |
+        Names exact secret `path`s (or a `folder`, expanded by the operator's approval to the literal children that exist then) and a
+        `reason`. You choose no tier; the operator picks it and approves with a passkey, and only then does the policy change.
+        **The answer never depends on the vault.** The endpoint checks the path grammar and nothing else, so a path that exists,
+        one that does not, one that cannot be granted (`restricted/`, `ssh_ca`, `db_admin`) and one you already have all get the
+        same `202`. Poll the request to learn `approved`, `rejected` or `expired`; the poll never says which paths were dropped.
+        At most 3 requests may be pending and 20 filed per hour per agent (`rate_limited`); filing the same paths again returns the
+        pending request. A malformed path is `invalid_request`.
+      parameters:
+        - $ref: '#/components/parameters/Reason'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessRequestCreate' }
+      responses:
+        '202':
+          description: Request pending (or the identical pending request).
+          headers:
+            Retry-After: { schema: { type: integer }, description: Seconds before the first poll. }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/agent/access-requests/{id}:
+    get:
+      tags: [secrets]
+      operationId: getAgentAccessRequest
+      x-stability: experimental
+      summary: Poll one of your own access requests
+      description: An id that does not exist and an id that belongs to another agent are the same `not_found`. Never a plan, never a value.
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Request state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessRequest' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/approvals:
+    get:
+      tags: [approvals]
+      operationId: listApprovals
+      x-stability: stable
+      summary: 'List approvals (operators: all; agents: own)'
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ApprovalStatus' }
+      responses:
+        '200':
+          description: Approvals, newest first.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Approval' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [approvals]
+      operationId: requestApproval
+      x-stability: stable
+      summary: Ask a human to approve an action ahead of time
+      parameters:
+        - $ref: '#/components/parameters/Reason'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalRequest' }
+      responses:
+        '202':
+          description: Pending.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingApproval' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/approvals/{id}:
+    get:
+      tags: [approvals]
+      operationId: getApproval
+      x-stability: stable
+      summary: Poll an approval
+      description: |
+        Poll every `poll_after_s` (the CLI's `--wait` does this, capped at 15 s)
+        until `status` leaves `pending`. `approved` (or `consumed`): repeat the
+        original call. `denied`: `approval_denied`. `expired`: ask again.
+        Approvals expire after 15 minutes.
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Approval' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/approvals/{id}/decide:
+    post:
+      tags: [approvals, admin]
+      operationId: decideApproval
+      x-stability: experimental
+      summary: Approve or deny (operator, passkey step-up)
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ApprovalDecision' }
+      responses:
+        '204': { description: Recorded }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/leases:
+    get:
+      tags: [leases]
+      operationId: listLeases
+      x-stability: stable
+      summary: List the caller's leases (metadata only)
+      responses:
+        '200':
+          description: Leases.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Lease' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [leases]
+      operationId: createLease
+      x-stability: stable
+      summary: Issue a lease
+      description: |
+        Returns metadata only unless `deliver=material`, which is honoured only
+        for `tailvault run` / `--reveal` and re-checks policy. MCP never receives material.
+      parameters:
+        - $ref: '#/components/parameters/Reason'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LeaseRequest' }
+      responses:
+        '200':
+          description: Lease issued.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LeaseResponse' }
+        '202':
+          description: Awaiting approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingApproval' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/leases/{id}:
+    delete:
+      tags: [leases]
+      operationId: revokeLease
+      x-stability: stable
+      summary: Revoke a lease
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '204': { description: Revoked }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/agents:
+    get:
+      tags: [admin]
+      operationId: listAgents
+      x-stability: experimental
+      summary: List enrolled agents (operator)
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Agents.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Agent' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/agents/{id}/approve:
+    post:
+      tags: [admin]
+      operationId: approveAgent
+      x-stability: experimental
+      summary: Approve a pending enrollment (operator, step-up)
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '204': { description: Approved }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/agents/{id}/revoke:
+    post:
+      tags: [admin]
+      operationId: revokeAgent
+      x-stability: experimental
+      summary: Revoke an agent; its live sessions die immediately
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '204': { description: Revoked }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/enrollments:
+    post:
+      tags: [auth]
+      operationId: createEnrollment
+      x-stability: experimental
+      summary: File one enrollment request (tailnet identity and key proof; no session)
+      description: |
+        The one call that replaces the four-step enrollment. The caller is a tagged node holding the
+        `{"enroll": true}` grant, or an operator's own untagged device. Nothing is created in policy
+        or in the agent table until an operator approves the request with a passkey. Check order:
+        caller, schema, signature, then any lookup. See docs/design/agent-enrollment-one-request.md.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnrollmentRequest' }
+      responses:
+        '200':
+          description: An identical pending request already existed; it is returned.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Enrollment' }
+        '201':
+          description: Request created (pending).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Enrollment' }
+        default: { $ref: '#/components/responses/Problem' }
+    get:
+      tags: [admin]
+      operationId: listEnrollments
+      x-stability: experimental
+      summary: List enrollment requests with their server-computed plans (operator)
+      security:
+        - operatorSession: []
+      parameters:
+        - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/EnrollmentStatus' } }
+      responses:
+        '200':
+          description: Requests, oldest first. Pending ones carry a plan against the current policy.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/EnrollmentAdminView' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/enrollments/{id}:
+    get:
+      tags: [auth]
+      operationId: getEnrollment
+      x-stability: experimental
+      summary: Poll one request (requester node only, key proof)
+      description: Every failure after the caller check (unknown id, other node, bad proof) is the same `not_found`. Never returns the plan.
+      security:
+        - enrollProof: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Request state.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Enrollment' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/enrollments/{id}/join:
+    post:
+      tags: [auth]
+      operationId: claimEnrollmentJoin
+      x-stability: experimental
+      summary: Once, after approval, receive an age-sealed single-use tailnet join key (untagged hosts)
+      description: Answers `join_unavailable` when the vault has no join credential configured.
+      security:
+        - enrollProof: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Sealed key.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrollmentJoin' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/enrollments/{id}/plan:
+    get:
+      tags: [admin]
+      operationId: previewEnrollmentPlan
+      x-stability: experimental
+      summary: Server-computed plan and digest for the chosen approval options (operator; no state change)
+      description: |
+        The console never edits or computes a plan. When the operator changes the mode, un-ticks a
+        service or picks another profile or template, it asks here and renders the answer. Approval
+        sends the same options and the returned `plan_digest`.
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+        - { name: mode, in: query, required: false, schema: { type: string, enum: [attach, copy] } }
+        - { name: exclude, in: query, required: false, style: form, explode: true, schema: { type: array, items: { type: string } } }
+        - { name: access_kind, in: query, required: false, schema: { type: string, enum: [profile, same_as, template] } }
+        - { name: access_name, in: query, required: false, schema: { type: string, maxLength: 64 } }
+        - name: param
+          in: query
+          required: false
+          style: form
+          explode: true
+          description: 'Template parameter for an override, `key:value`; key is namespace, services or leases (the last two repeat).'
+          schema: { type: array, items: { type: string } }
+      responses:
+        '200':
+          description: Plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EnrollmentPlan' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/enrollments/{id}/approve:
+    post:
+      tags: [admin]
+      operationId: approveEnrollment
+      x-stability: experimental
+      summary: Approve (operator, fresh passkey step-up); profile and agent binding are applied atomically
+      description: |
+        Runs under the policy-apply lock: audit first (fail closed), one store transaction, then the
+        engine load. `conflict` when the plan digest, policy version or policy sha256 no longer match
+        (the operator reloads the plan and approves again), or when the request is no longer pending.
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EnrollmentApproval' }
+      responses:
+        '200':
+          description: Approved.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Enrollment' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/enrollments/{id}/reject:
+    post:
+      tags: [admin]
+      operationId: rejectEnrollment
+      x-stability: experimental
+      summary: Reject a pending request (operator; narrowing only, so no step-up)
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, maxLength: 280, description: Plain text shown to the agent. }
+      responses:
+        '200':
+          description: Rejected.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Enrollment' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/enrollment-join-credential:
+    get:
+      tags: [admin]
+      operationId: getJoinCredential
+      x-stability: experimental
+      summary: Whether a Tailscale join credential is configured (never the value)
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JoinCredentialStatus' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [admin]
+      operationId: putJoinCredential
+      x-stability: experimental
+      summary: Set or rotate the Tailscale OAuth client used to mint join keys (operator, fresh passkey step-up)
+      description: |
+        The vault exchanges the client with Tailscale before storing it and refuses (`invalid_request`)
+        unless its scopes are exactly `auth_keys` (optionally plus `auth_keys:read`). The client is
+        stored sealed in a dedicated settings row, never as a secret path, and is never returned.
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/JoinCredentialRequest' }
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JoinCredentialStatus' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [admin]
+      operationId: deleteJoinCredential
+      x-stability: experimental
+      summary: Remove the Tailscale join credential (operator, fresh passkey step-up)
+      security:
+        - operatorSession: []
+      responses:
+        '204':
+          description: Removed.
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/policy:
+    get:
+      tags: [admin]
+      operationId: getPolicy
+      x-stability: experimental
+      summary: Active policy document
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/PolicyExpand'
+      responses:
+        '200':
+          description: 'Policy YAML. The `ETag` (sha256 of the document) goes into `If-Match` on `PUT /v1/policy` and on the structured writes. With `expand=1` the response also carries the header `X-Tailvault-Policy-Expanded` (value 1) and comments and layout are not kept.'
+          headers:
+            ETag:
+              description: sha256 of the active document, quoted.
+              schema: { type: string }
+          content:
+            application/yaml:
+              schema: { type: string }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [admin]
+      operationId: applyPolicy
+      x-stability: experimental
+      summary: Validate and apply a policy document (operator, step-up)
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+        - name: If-Match
+          in: header
+          required: false
+          description: |
+            Required unless `If-None-Match: *` is sent (a real write with neither is `428 precondition_required`; `dry_run=true`
+            needs neither). Either the document ETag from `GET /v1/policy` or `POST /v1/policy/diff` (a different active
+            document is `409 conflict` and nothing is stored), or `*` to overwrite whatever is active on purpose (audited
+            with `unconditional: true`; with no stored policy it is `409 conflict`, use `If-None-Match: *` for the first policy).
+            `*` is accepted only on this route, never on the structured writes.
+          schema: { type: string }
+        - name: If-None-Match
+          in: header
+          required: false
+          description: "Only `*` is accepted. Create-only precondition for the first policy. If any policy is already stored the request is `409 conflict` and nothing is stored. Cannot be combined with `If-Match`."
+          schema: { type: string, enum: ['*'] }
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema: { type: string }
+      responses:
+        '200':
+          description: Applied (or validated, for dry runs). A dry run needs no step-up.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyApplyResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/policy/diff:
+    post:
+      tags: [admin]
+      operationId: diffPolicy
+      x-stability: experimental
+      summary: Semantic diff of a candidate document against the active policy (operator)
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema: { type: string }
+      responses:
+        '200':
+          description: Changes, widening first-class. Nothing is stored.
+          headers:
+            ETag:
+              description: sha256 of the active document the diff was computed against, quoted (absent when no policy is stored yet). Send it as `If-Match` on the apply to write against exactly that base.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyApplyResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/policy/link-targets:
+    get:
+      tags: [admin]
+      operationId: getPolicyLinkTargets
+      x-stability: experimental
+      summary: Everything a policy form can link to, with display names (operator)
+      description: Profiles, services (by name), secrets (id + path; never values), Tailscale tags seen in policy or on agents, and the enum values the form needs.
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Link targets for pickers.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyLinkTargets' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/policy/profiles:
+    get:
+      tags: [admin]
+      operationId: listPolicyProfiles
+      x-stability: experimental
+      summary: List policy profiles as JSON (operator)
+      description: |
+        Structured view of the active policy document. Profiles are the document's `profiles` map;
+        the resource id is the profile name. Sets `ETag` (sha256 of the document) and `X-Tailvault-Policy-Version`.
+        A profile's `secrets.use.sets` names secret sets whose entries are NOT in its own `operator_paths`; they are in the
+        list's `secret_sets` (read-only here). `expand=1` inlines them into each profile instead.
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/PolicyExpand'
+      responses:
+        '200':
+          description: Profiles.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyProfileList' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [admin]
+      operationId: createPolicyProfile
+      x-stability: experimental
+      summary: Create a profile (operator, step-up)
+      description: |
+        Edits the stored document and applies it through the same validate/diff/audit/activate path as `PUT /v1/policy`.
+        Validation failures are `invalid_request` with `fields` ({field: message}, dotted paths relative to the body,
+        `_` for document-level problems). An existing name is `conflict`. `dry_run=true` needs no step-up and stores nothing.
+        `If-Match` (the document ETag) is required on a real write and guards against lost updates (`428 precondition_required` without it). Comments in the stored YAML are not preserved.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/PolicyIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PolicyProfile' }
+      responses:
+        '200':
+          description: Applied (or validated, for dry runs).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyMutationResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/policy/profiles/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [admin]
+      operationId: getPolicyProfile
+      x-stability: experimental
+      summary: One profile, with resolved links and dependents (operator)
+      description: '`expand=1` returns the profile with the entries of its secret sets inlined and no `use.sets` (`expanded: true`). Do not PUT an expanded profile back unless you mean to turn a shared set into a private copy.'
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/PolicyExpand'
+      responses:
+        '200':
+          description: The profile.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyProfile' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [admin]
+      operationId: updatePolicyProfile
+      x-stability: experimental
+      summary: Replace one profile (operator, step-up)
+      description: The body may be a GET response unchanged (`id`, `links`, `dependents` are ignored). `name` must be absent or equal the path; renaming is delete + create.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/PolicyIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PolicyProfile' }
+      responses:
+        '200':
+          description: Applied (or validated, for dry runs).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyMutationResult' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [admin]
+      operationId: deletePolicyProfile
+      x-stability: experimental
+      summary: Delete a profile (operator, step-up)
+      description: Refused with `conflict` and `dependents` while live (non-revoked) agents are enrolled under it, unless `force=true`.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/PolicyIfMatch'
+        - name: force
+          in: query
+          schema: { type: boolean, default: false }
+      responses:
+        '200':
+          description: Deleted (or validated, for dry runs).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyMutationResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/policy/services:
+    get:
+      tags: [admin]
+      operationId: listPolicyServices
+      x-stability: experimental
+      summary: List policy-defined services as JSON (operator)
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Services.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyServiceList' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [admin]
+      operationId: createPolicyService
+      x-stability: experimental
+      summary: Create a policy service (operator, step-up)
+      description: Same semantics as `createPolicyProfile`. These are the `services` of the policy document, not stored services (`/v1/services`).
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/PolicyIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PolicyService' }
+      responses:
+        '200':
+          description: Applied (or validated, for dry runs).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyMutationResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/policy/services/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      tags: [admin]
+      operationId: getPolicyService
+      x-stability: experimental
+      summary: One policy service, with its secret link and the profiles that grant it (operator)
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: The service.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyService' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [admin]
+      operationId: updatePolicyService
+      x-stability: experimental
+      summary: Replace one policy service (operator, step-up)
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/PolicyIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PolicyService' }
+      responses:
+        '200':
+          description: Applied (or validated, for dry runs).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyMutationResult' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [admin]
+      operationId: deletePolicyService
+      x-stability: experimental
+      summary: Delete a policy service (operator, step-up)
+      description: Refused with `conflict` and `dependents` while any profile still grants it.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/PolicyIfMatch'
+      responses:
+        '200':
+          description: Deleted (or validated, for dry runs).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PolicyMutationResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/access/secret:
+    get:
+      tags: [admin]
+      operationId: getAccessSecret
+      x-stability: experimental
+      summary: Who can use this secret or folder, and at which tier (operator)
+      description: |
+        Read-only. For every profile in the active policy, what it can obtain among the secret (or a folder's direct children),
+        resolved by `policy.Reach`, the same release resolution `tailvault run --secret` runs. Each row carries the tier
+        (`immediate`, `ask`, or the agent-written class), the deciding policy entry (`via`) and whether the secret is protected.
+        Each profile lists its agents, so a shared profile is visible. Profiles with no access are named in `no_access_profiles`.
+        Paths, kinds, origins and counts only; never a value. Node tag gating is enforced at authentication and is not modelled.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: A secret path, or a folder (no wildcards, no leading or trailing slash).
+          schema: { type: string, maxLength: 200 }
+        - name: scope
+          in: query
+          description: '`folder` lists the folder''s direct children (what a `folder/*` entry covers) and its subfolders.'
+          schema: { type: string, enum: [secret, folder], default: secret }
+      responses:
+        '200':
+          description: The access view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessSecretView' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/access/agent/{id}:
+    get:
+      tags: [admin]
+      operationId: getAccessAgent
+      x-stability: experimental
+      summary: Everything an agent can reach, grouped by tier (operator)
+      description: |
+        Read-only. The secrets the agent's profile lets it obtain, grouped by tier (`ask` first), with the deciding entry (`via`),
+        the agents that share the profile, how the agent is bound (`enrollment` row or `legacy` ACL grant) and a summary of the
+        profile's write rules. A revoked agent, or one whose profile is not in the active policy, reaches nothing.
+        Paths, kinds, origins and counts only; never a value.
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: The access view.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessAgentView' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/access/protected:
+    get:
+      tags: [admin]
+      operationId: getAccessProtected
+      x-stability: experimental
+      summary: The protected-path list (operator)
+      description: |
+        Protected paths default to "ask me each time" in the grant flow. `entries` is the operator-maintained list stored in the
+        vault's `system` table (not part of the policy document); `inferred` is every `approve_operator_paths` entry of any profile.
+        Paths only.
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: The protected list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessProtected' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/access/changes/preview:
+    post:
+      tags: [admin]
+      operationId: previewAccessChange
+      x-stability: experimental
+      summary: Turn an access intent into a plan (operator)
+      description: |
+        Policy-UX intents (`grant`, `revoke`, `own_folder`, `split_profile`). `split_profile` (`agent_id`, `new_profile`) returns the
+        plan shape (a copy of the profile, affected agents, `ReachDiff == ∅` asserted); apply writes it (see `applyAccessChange`).
+        The server resolves the intent against the active policy and returns the plan the operator confirms: the diff (and
+        `diff_text`, `policy.FormatDiff` verbatim), the reach delta for the profile, who else the edit affects, the `flags`
+        raised and a `plan_digest`. Pure: nothing is stored or audited and no step-up is needed. A change that is already in
+        force is `conflict`. Paths, tiers, counts and flags only; never a value.
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessIntent' }
+      responses:
+        '200':
+          description: The plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessChangePlan' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/access/changes/apply:
+    post:
+      tags: [admin]
+      operationId: applyAccessChange
+      x-stability: experimental
+      summary: Apply a previewed access change (operator, step-up)
+      description: |
+        Needs a fresh passkey assertion for every intent, narrowing included. Under the policy-apply lock the server resolves
+        the intent again and refuses with `conflict` unless `plan_digest` still matches (the digest binds the intent, the
+        active policy version and sha, and the document the plan writes), so a stale preview is never applied as something
+        else. `intent.acknowledge` and `intent.confirm_count` are enforced here: a plan that raises `protected_immediate`
+        or `wide_reach` is `invalid_request` without the matching acknowledgement (and, for `wide_reach`, the typed count).
+        A revoke is also refused (`conflict`, nothing committed) if the planned document would still let the profile obtain
+        a secret it names, in any class (for example an agent-written secret reached through `use.paths`); the message names the rule.
+        `own_folder` is refused (`invalid_request`, field `agent_id`) when the derived folder overlaps another profile's create, rotate or use paths.
+        `split_profile` moves only an enrollment-origin agent: the new profile and the agent row's re-point (`Store.SetAgentProfile`, a
+        compare-and-set on the old profile) are committed in the same transaction as the policy document, so a failure partway changes
+        nothing. A legacy (ACL-bound) agent is refused with `invalid_request` (field `agent_id`) and an explanation of the tailnet grant;
+        an agent that left its profile since the preview is `409 conflict` and nothing is written. A split is also `409 conflict` while the
+        agent has a pending secret write or approval (approving it afterwards would release the value to the old profile, not its writer).
+        The moved agent's live sessions hold no profile and pick the new one up on their next call. State keyed by profile name does not
+        follow the agent: an approval granted before the split no longer matches (the agent asks again, fail closed), its rate windows
+        start fresh, and static leases already issued run to expiry. Writes `access.change`, then `agent.profile.change` (agent, from,
+        to, the cached profile id and name, origin, status, plan digest prefix) and then `policy.apply` to the audit log, audit first.
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessChangeApplyRequest' }
+      responses:
+        '200':
+          description: Applied.
+          headers:
+            ETag: { schema: { type: string }, description: The new policy document sha256. }
+            X-Tailvault-Policy-Version: { schema: { type: integer } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessChangeApplied' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/access/requests:
+    get:
+      tags: [admin]
+      operationId: listAccessRequests
+      x-stability: experimental
+      summary: Agent access requests, newest first (operator)
+      description: Pending requests (up to 20) carry the plan for the default tier, `ask`. Expiry is derived on read.
+      security:
+        - operatorSession: []
+      parameters:
+        - { name: status, in: query, required: false, schema: { $ref: '#/components/schemas/EnrollmentStatus' } }
+      responses:
+        '200':
+          description: Requests.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AccessRequestAdminView' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/access/requests/{id}:
+    get:
+      tags: [admin]
+      operationId: getAccessRequest
+      x-stability: experimental
+      summary: One agent access request, with its plan when pending (operator)
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      responses:
+        '200':
+          description: Request.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessRequestAdminView' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/access/requests/{id}/plan:
+    get:
+      tags: [admin]
+      operationId: previewAccessRequest
+      x-stability: experimental
+      summary: Server-computed plan and digest for the chosen tier (operator; no state change)
+      description: |
+        Every requested path is resolved here, where only operators look: `missing_path`, `ungrantable_kind`, `restricted` and
+        `already_granted` entries are shown but cannot be approved; a folder is expanded to the literal children that exist now.
+        The rest is planned by the same resolver as `POST /v1/access/changes/preview` for a `grant` of those literal paths.
+        `conflict` when the request is no longer pending.
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+        - { name: tier, in: query, required: false, schema: { type: string, enum: [ask, immediate], default: ask } }
+      responses:
+        '200':
+          description: Plan.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessRequestPlan' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/access/requests/{id}/approve:
+    post:
+      tags: [admin]
+      operationId: approveAccessRequest
+      x-stability: experimental
+      summary: Approve with a tier (operator, fresh passkey step-up); applies the grant
+      description: |
+        Runs under the policy-apply lock: the plan is recomputed against the active policy and refused with `conflict` unless
+        `plan_digest`, `policy_version` and `policy_sha256` still match, so a policy that moved after the operator looked is never
+        applied as something else (reload the plan and approve again). `acknowledge` and `confirm_count` are enforced as for
+        `POST /v1/access/changes/apply`. Writes `access.request.approve` (audit first, fail closed), then `policy.apply`.
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccessRequestApproval' }
+      responses:
+        '200':
+          description: Approved and applied.
+          headers:
+            ETag: { schema: { type: string }, description: The new policy document sha256. }
+            X-Tailvault-Policy-Version: { schema: { type: integer } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessRequestAdminView' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/access/requests/{id}/reject:
+    post:
+      tags: [admin]
+      operationId: rejectAccessRequest
+      x-stability: experimental
+      summary: Reject a pending request (operator; narrowing only, so no step-up)
+      security:
+        - operatorSession: []
+      parameters:
+        - $ref: '#/components/parameters/ID'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                reason: { type: string, maxLength: 280, description: Plain text kept with the request; not shown to the agent. }
+      responses:
+        '200':
+          description: Rejected.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccessRequestAdminView' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/audit:
+    get:
+      tags: [admin]
+      operationId: listAudit
+      x-stability: experimental
+      summary: Audit events, ascending by seq
+      security:
+        - operatorSession: []
+      parameters:
+        - name: from
+          in: query
+          schema: { type: integer, format: int64, minimum: 0 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
+        - name: format
+          in: query
+          description: '`jsonl` streams newline-delimited events for export.'
+          schema: { type: string, enum: [json, jsonl], default: json }
+      responses:
+        '200':
+          description: Events.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Event' }
+            application/x-ndjson:
+              schema: { $ref: '#/components/schemas/Event' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/audit/verify:
+    post:
+      tags: [admin]
+      operationId: verifyAudit
+      x-stability: experimental
+      summary: Recompute the hash chain
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Verification result; `ok:false` names the first bad sequence number.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerifyResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /b/{service}/{path}:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        schema: { type: string }
+      - name: path
+        in: path
+        required: true
+        description: Upstream path (may contain slashes).
+        allowReserved: true
+        schema: { type: string }
+      - $ref: '#/components/parameters/Reason'
+    get:
+      tags: [broker]
+      operationId: brokerGet
+      x-stability: stable
+      summary: Brokered upstream request (GET)
+      description: |
+        Authenticates the caller, applies policy, strips inbound `Authorization`
+        and cookies, injects the service credential and streams the upstream
+        response with the secret redacted. Plain HTTP is also accepted on the
+        broker port (tailnet is already encrypted). The same applies to the
+        HEAD, POST, PUT, PATCH and DELETE operations on this path.
+      responses:
+        '200':
+          description: Upstream response, passed through (status and body vary).
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '202':
+          description: Awaiting human approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingApproval' }
+        default: { $ref: '#/components/responses/Problem' }
+    head:
+      tags: [broker]
+      operationId: brokerHead
+      x-stability: stable
+      summary: Brokered upstream request (HEAD)
+      responses:
+        '200': { description: Upstream response headers }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      tags: [broker]
+      operationId: brokerPost
+      x-stability: stable
+      summary: Brokered upstream request (POST)
+      requestBody:
+        content:
+          '*/*':
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: Upstream response, passed through.
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '202':
+          description: Awaiting human approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingApproval' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [broker]
+      operationId: brokerPut
+      x-stability: stable
+      summary: Brokered upstream request (PUT)
+      requestBody:
+        content:
+          '*/*':
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: Upstream response, passed through.
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '202':
+          description: Awaiting human approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingApproval' }
+        default: { $ref: '#/components/responses/Problem' }
+    patch:
+      tags: [broker]
+      operationId: brokerPatch
+      x-stability: stable
+      summary: Brokered upstream request (PATCH)
+      requestBody:
+        content:
+          '*/*':
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: Upstream response, passed through.
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '202':
+          description: Awaiting human approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingApproval' }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [broker]
+      operationId: brokerDelete
+      x-stability: stable
+      summary: Brokered upstream request (DELETE)
+      responses:
+        '200':
+          description: Upstream response, passed through.
+          content:
+            '*/*':
+              schema: { type: string, format: binary }
+        '202':
+          description: Awaiting human approval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PendingApproval' }
+        default: { $ref: '#/components/responses/Problem' }
+  /mcp:
+    post:
+      tags: [mcp]
+      operationId: mcpPost
+      x-stability: stable
+      summary: MCP Streamable HTTP (JSON-RPC)
+      description: |
+        Tools: whoami, list_services, describe_service, http_request,
+        request_approval, check_approval, create_lease, revoke_lease.
+        No tool returns a secret value.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200':
+          description: JSON-RPC response or SSE stream.
+          content:
+            application/json:
+              schema: { type: object }
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: '#/components/responses/Problem' }
+    get:
+      tags: [mcp]
+      operationId: mcpGet
+      x-stability: stable
+      summary: MCP server-to-client SSE stream
+      responses:
+        '200':
+          description: SSE stream.
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: '#/components/responses/Problem' }
+    delete:
+      tags: [mcp]
+      operationId: mcpDelete
+      x-stability: stable
+      summary: Terminate an MCP session
+      responses:
+        '204': { description: Terminated }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/health:
+    get:
+      tags: [keyd]
+      operationId: keydHealth
+      x-stability: internal
+      summary: keyd liveness
+      description: Served by `tailvault keyd`, not the vault server.
+      security:
+        - tailnetIdentity: []
+      servers:
+        - url: https://tailvault-keyd.example.ts.net:8443
+      responses:
+        '200':
+          description: Healthy.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok]
+                properties:
+                  ok: { type: boolean }
+                  seal: { type: string, enum: [tpm2, software], description: How the KEK is protected at rest }
+                  mode: { type: string, enum: [production, evaluation], description: "evaluation = not for production (see docs/keyd.md)" }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/wrap:
+    post:
+      tags: [keyd]
+      operationId: keydWrap
+      x-stability: internal
+      summary: Wrap bytes (the master key) under the KEK
+      description: Caller must be tag:tailvault with the tailvault.local/cap/keyd capability.
+      security:
+        - tailnetIdentity: []
+      servers:
+        - url: https://tailvault-keyd.example.ts.net:8443
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KeydBlob' }
+      responses:
+        '200':
+          description: Wrapped blob.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeydBlob' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/unwrap:
+    post:
+      tags: [keyd]
+      operationId: keydUnwrap
+      x-stability: internal
+      summary: Unwrap bytes under the KEK
+      description: Requires the keyd capability with unwrap=true; rate limited to 10/min (429 rate_limited).
+      security:
+        - tailnetIdentity: []
+      servers:
+        - url: https://tailvault-keyd.example.ts.net:8443
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KeydBlob' }
+      responses:
+        '200':
+          description: Unwrapped blob.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KeydBlob' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/checkpoint:
+    post:
+      tags: [keyd]
+      operationId: keydCheckpoint
+      x-stability: internal
+      summary: Witness an audit checkpoint
+      security:
+        - tailnetIdentity: []
+      servers:
+        - url: https://tailvault-keyd.example.ts.net:8443
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Checkpoint' }
+      responses:
+        '204': { description: Stored }
+        default: { $ref: '#/components/responses/Problem' }
+components:
+  securitySchemes:
+    agentToken:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: '`Tailvault <session token>` from POST /v1/auth/session.'
+    agentSignature:
+      type: apiKey
+      in: header
+      name: Tailvault-Signature
+      description: '`t=<unix>,n=<nonce>,s=<base64url ed25519 signature>`; skew +-60 s, nonce single-use.'
+    operatorSession:
+      type: apiKey
+      in: cookie
+      name: __Host-tailvault_session
+      description: Passkey session cookie; sensitive operations also need step-up (at most 5 min old).
+    enrollProof:
+      type: apiKey
+      in: header
+      name: Tailvault-Enroll-Proof
+      description: "Ed25519 proof of possession of the enrolled key: `v1 ts=<unix>,sig=<base64>` over vault authority, request id, method, path and time (+-60 s). Not a bearer secret. The tailnet node must also be the requester node."
+    tailnetIdentity:
+      type: apiKey
+      in: header
+      name: X-Tailnet-Identity-Unused
+      description: |
+        Not a real header. keyd authenticates the peer's source address with
+        Tailscale WhoIs. Declared so the scheme is visible to tooling.
+  parameters:
+    PolicyExpand:
+      name: expand
+      in: query
+      required: false
+      description: |
+        `1` inlines named secret sets (`secret_sets`, `secrets.use.sets`) into the profiles that use them: the same policy,
+        still schema 1, with no `secret_sets` and no `use.sets`, so it is valid for a Tailvault that predates sets. Export this
+        before a downgrade. `0` or absent returns the document as written. The `ETag` is the stored document's either way.
+      schema: { type: string, enum: ['0', '1', 'false', 'true'] }
+    PolicyIfMatch:
+      name: If-Match
+      in: header
+      required: false
+      description: |
+        Required on a real (non-dry-run) write: the document ETag from `GET /v1/policy` (or a previous write). Missing is
+        `428 precondition_required`; a different active document is `409 conflict` and nothing is stored. `*` is not
+        accepted here (only on `PUT /v1/policy`), and `If-None-Match: *` is accepted only while no policy is stored.
+      schema: { type: string }
+    ID:
+      name: id
+      in: path
+      required: true
+      schema: { type: string }
+    Reason:
+      name: X-Tailvault-Reason
+      in: header
+      required: false
+      description: Why the agent is making this call; stored in audit and shown on approval cards.
+      schema: { type: string, maxLength: 500 }
+  responses:
+    Problem:
+      description: RFC 9457 problem document.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+  schemas:
+    ErrorCode:
+      type: string
+      description: Closed set of machine-readable error codes. HTTP status and CLI exit status are fixed per code (internal/contract/errors.go).
+      enum:
+        - not_granted
+        - not_enrolled
+        - enrollment_pending
+        - session_expired
+        - bad_signature
+        - service_unknown
+        - method_not_allowed
+        - path_not_allowed
+        - rate_limited
+        - pending_approval
+        - approval_denied
+        - upstream_blocked
+        - upstream_error
+        - sealed
+        - lease_unavailable
+        - invalid_request
+        - not_found
+        - step_up_required
+        - internal
+        - conflict
+        - schema_too_new
+        - not_agent_node
+        - profile_unknown
+        - join_unavailable
+        - precondition_required
+    NextAction:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          description: |
+            What to do next. Kinds: enroll, bootstrap, retry, refresh_session, request_approval,
+            poll_approval, list_services, step_up, contact_operator, rotate, create, stop (see /llms.txt).
+          enum: [enroll, bootstrap, retry, refresh_session, request_approval, poll_approval, list_services, step_up, contact_operator, rotate, create, stop]
+        call: { type: string, examples: ['POST /v1/approvals'] }
+        body: {}
+        command: { type: string, examples: ['tailvault enroll --profile claude-code-builder'] }
+        message: { type: string, description: Instruction when no call or command fits. }
+    ValidationError:
+      type: object
+      required: [path, message]
+      properties:
+        path: { type: string }
+        line: { type: integer }
+        message: { type: string }
+    Problem:
+      type: object
+      required: [type, title, status, code, retryable]
+      properties:
+        type: { type: string, format: uri, examples: ['https://tailvault/errors/path_not_allowed'] }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        code: { $ref: '#/components/schemas/ErrorCode' }
+        service: { type: string }
+        method: { type: string }
+        path: { type: string }
+        allowed:
+          type: array
+          items: { type: string }
+        next_action: { $ref: '#/components/schemas/NextAction' }
+        retryable: { type: boolean }
+        retry_after_s: { type: integer }
+        approval_id: { type: string }
+        poll_after_s: { type: integer }
+        audit_id: { type: string }
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ValidationError' }
+        fields:
+          type: object
+          description: 'Structured policy API: {field: message}. Keys are dotted paths relative to the submitted object (`tailnet.tags[1]`, `leases.db.role`); `_` is a document-level problem.'
+          additionalProperties: { type: string }
+        dependents:
+          type: array
+          description: 'What still references a resource that cannot be deleted (`conflict`).'
+          items: { $ref: '#/components/schemas/PolicyDependent' }
+    PolicyDependent:
+      type: object
+      required: [kind, id, name]
+      properties:
+        kind: { type: string, enum: [profile, agent, service, lease] }
+        id: { type: string }
+        name: { type: string }
+    PolicyLink:
+      type: object
+      required: [field, kind, name, exists]
+      properties:
+        field: { type: string, description: 'Where the reference is written, e.g. `services.github`, `leases.db.secret`, `tailnet.tags`.' }
+        kind: { type: string, enum: [service, secret, tag] }
+        id: { type: string }
+        name: { type: string }
+        exists: { type: boolean }
+        label: { type: string }
+    PolicyProfile:
+      type: object
+      description: 'A profile, field for field as in the policy YAML (see api/policy.schema.json). `id`, `links` and `dependents` are read-only (ignored in requests).'
+      required: [name, tailnet]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        tailnet: { type: object, required: [tags], properties: { tags: { type: array, items: { type: string } } } }
+        enrollment: { type: string, enum: [approve, auto] }
+        key_ttl: { type: string, examples: ['24h'] }
+        allow_reveal: { type: boolean }
+        services: { type: object, additionalProperties: { type: object } }
+        leases: { type: object, additionalProperties: { type: object } }
+        secrets: { type: object, description: 'Secret rules; `use.sets` lists named secret sets (see `secret_sets` on the list response).' }
+        expanded: { type: boolean, description: 'True when returned by `?expand=1`: set entries are inlined and `use.sets` is absent.' }
+        links: { type: array, items: { $ref: '#/components/schemas/PolicyLink' } }
+        dependents: { type: array, items: { $ref: '#/components/schemas/PolicyDependent' } }
+    PolicyService:
+      type: object
+      description: 'A policy service, field for field as in the policy YAML. `links` and `dependents` are read-only.'
+      required: [name, upstream, inject, secret]
+      properties:
+        name: { type: string }
+        upstream: { type: string }
+        hosts: { type: array, items: { type: string } }
+        inject: { type: object, properties: { header: { type: string }, query: { type: string }, format: { type: string } } }
+        secret: { type: string, description: Secret path. }
+        internal: { type: boolean }
+        log_bodies: { type: boolean }
+        deny_query: { type: array, items: { type: string } }
+        links: { type: array, items: { $ref: '#/components/schemas/PolicyLink' } }
+        dependents: { type: array, items: { $ref: '#/components/schemas/PolicyDependent' } }
+    PolicyProfileList:
+      type: object
+      required: [version, profiles]
+      properties:
+        version: { type: integer, minimum: 0 }
+        sha256: { type: string }
+        profiles: { type: array, items: { $ref: '#/components/schemas/PolicyProfile' } }
+        secret_sets:
+          type: object
+          description: The document's named secret sets (absent with `?expand=1`). Read-only here; edit them in the policy document.
+          additionalProperties:
+            type: object
+            properties:
+              operator_paths: { type: array, items: { type: string } }
+              approve_operator_paths: { type: array, items: { type: string } }
+        expanded: { type: boolean }
+    PolicyServiceList:
+      type: object
+      required: [version, services]
+      properties:
+        version: { type: integer, minimum: 0 }
+        sha256: { type: string }
+        services: { type: array, items: { $ref: '#/components/schemas/PolicyService' } }
+    PolicyMutationResult:
+      type: object
+      required: [apply]
+      properties:
+        profile: { $ref: '#/components/schemas/PolicyProfile' }
+        service: { $ref: '#/components/schemas/PolicyService' }
+        deleted: { type: string }
+        apply: { $ref: '#/components/schemas/PolicyApplyResult' }
+    PolicyLinkTargets:
+      type: object
+      required: [profiles, services, secrets, tags, enums, network]
+      properties:
+        profiles: { type: array, items: { type: object, required: [name], properties: { id: { type: string }, name: { type: string } } } }
+        services: { type: array, items: { type: object, required: [id, name, upstream, label], properties: { id: { type: string }, name: { type: string }, upstream: { type: string }, label: { type: string } } } }
+        secrets: { type: array, items: { type: object, required: [id, path, kind, active, label], properties: { id: { type: string }, path: { type: string }, kind: { type: string }, active: { type: boolean }, label: { type: string } } } }
+        tags: { type: array, items: { type: object, required: [tag, source], properties: { tag: { type: string }, source: { type: string, enum: [policy, agent] } } } }
+        enums:
+          type: object
+          properties:
+            methods: { type: array, items: { type: string } }
+            enrollment: { type: array, items: { type: string } }
+            lease_modes: { type: array, items: { type: string } }
+            activate: { type: array, items: { type: string } }
+            secret_kinds: { type: array, items: { type: string } }
+        network:
+          type: object
+          description: Effective tailnet naming and ports (flags/env, defaults tag:tailvault, tailvault.local/cap/agent, 8443, 8080). Lets the console render a grant the vault accepts.
+          required: [vault_tag, cap_agent, port, broker_port]
+          properties:
+            vault_tag: { type: string, description: Tag the vault node carries. }
+            cap_agent: { type: string, description: Full agent app-capability name the vault checks. }
+            port: { type: integer, description: HTTPS port. }
+            broker_port: { type: integer, description: Plain-HTTP broker port; 0 when disabled. }
+    CallerKind:
+      type: string
+      enum: [anonymous, agent, operator, server, system]
+    SystemStatus:
+      type: object
+      required: [sealed, version, keyd_healthy, memory_locked, breakglass_rejected]
+      properties:
+        sealed: { type: boolean }
+        seal_reason: { type: string }
+        version: { type: string }
+        keyd_healthy: { type: boolean }
+        memory_locked: { type: boolean, description: True when the master key is pinned in RAM (mlock succeeded); false while sealed or when mlock failed. }
+        keyd_seal: { type: string, enum: [tpm2, software], description: How keyd protects its KEK; absent until the vault has reached keyd }
+        keyd_mode: { type: string, enum: [production, evaluation], description: "evaluation = keyd runs in evaluation mode, not for production" }
+        breakglass_rejected: { type: integer, format: int64, description: Rejected break-glass unseal attempts since boot }
+    EnrollRequest:
+      type: object
+      required: [profile, public_key, ts, signature]
+      properties:
+        profile: { type: string }
+        name: { type: string }
+        public_key:
+          type: string
+          format: byte
+          description: Raw 32-byte Ed25519 key.
+        ts: { type: integer, format: int64 }
+        signature: { type: string, format: byte }
+    AgentStatus:
+      type: string
+      enum: [pending, active, revoked]
+    EnrollmentStatus:
+      type: string
+      enum: [pending, approved, rejected, expired]
+    EnrollmentParams:
+      type: object
+      additionalProperties: false
+      description: Bounded template parameters. The set is closed; unknown fields are refused.
+      properties:
+        namespace: { type: string, maxLength: 128 }
+        services: { type: array, maxItems: 32, items: { type: string } }
+        leases: { type: array, maxItems: 32, items: { type: string } }
+    EnrollmentAccess:
+      type: object
+      required: [kind, name]
+      properties:
+        kind: { type: string, enum: [profile, same_as, template] }
+        name: { type: string, maxLength: 64 }
+        params: { $ref: '#/components/schemas/EnrollmentParams' }
+    EnrollmentRequest:
+      type: object
+      required: [name, host, reason, access, public_key, ts, signature]
+      description: |
+        `signature` is Ed25519 over `"tailvault-enroll-v2\n" + vault_authority + "\n" + hex(sha256(canonical body))`;
+        the canonical body is this object without `signature`, marshalled by encoding/json from a fixed struct
+        (internal/contract.EnrollmentRequest.CanonicalBody). Maximum body 16 KiB.
+      properties:
+        name: { type: string, pattern: '^[a-z0-9-]{1,64}$' }
+        host: { type: string, maxLength: 128, description: 'Self-declared, untrusted plain text.' }
+        reason: { type: string, maxLength: 280, description: 'Self-declared, untrusted plain text.' }
+        access: { $ref: '#/components/schemas/EnrollmentAccess' }
+        public_key: { type: string, format: byte, description: Raw 32-byte Ed25519 key. }
+        join:
+          type: object
+          properties:
+            recipient: { type: string, description: Throw-away age X25519 recipient the join key is sealed to. }
+        ts: { type: integer, format: int64 }
+        signature: { type: string, format: byte }
+    Enrollment:
+      type: object
+      required: [id, status, expires_at, fingerprint, join_required, join_available]
+      properties:
+        id: { type: string }
+        status: { $ref: '#/components/schemas/EnrollmentStatus' }
+        expires_at: { type: string, format: date-time }
+        poll_after_s: { type: integer }
+        fingerprint: { type: string }
+        agent_id: { type: string }
+        join_required: { type: boolean }
+        join_available: { type: boolean }
+        reason: { type: string, description: 'Operator rejection reason, if any.' }
+    EnrollmentRequester:
+      type: object
+      required: [node_id]
+      properties:
+        node_id: { type: string }
+        node_name: { type: string }
+        login: { type: string }
+        tags: { type: array, items: { type: string } }
+        addr: { type: string }
+    EnrollmentDeclared:
+      type: object
+      required: [name, host, reason]
+      properties:
+        name: { type: string }
+        host: { type: string }
+        reason: { type: string }
+    PlanDiffRow:
+      type: object
+      required: [scope, kind, direction, summary]
+      properties:
+        scope: { type: string }
+        kind: { type: string }
+        direction: { type: string, enum: [widened, narrowed, changed] }
+        profile: { type: string }
+        service: { type: string }
+        subject: { type: string }
+        summary: { type: string }
+        via: { type: string, description: 'The secret set an operator-path entry came from, e.g. `set:dns-ops`; absent for a profile''s own entry.' }
+    EnrollmentPlan:
+      type: object
+      required: [plan_digest, policy_version, policy_sha256, effective_access, profile, action, summary, widens, diff]
+      properties:
+        plan_digest: { type: string }
+        policy_version: { type: integer }
+        policy_sha256: { type: string }
+        mode: { type: string, enum: [attach, copy] }
+        exclude_services: { type: array, items: { type: string } }
+        access_override: { $ref: '#/components/schemas/EnrollmentAccess' }
+        effective_access: { $ref: '#/components/schemas/EnrollmentAccess' }
+        profile: { type: string }
+        action: { type: string, enum: [create_profile, attach_profile] }
+        template_version: { type: string }
+        summary: { type: array, items: { type: string }, description: 'Human-readable lines, one per capability class.' }
+        widens:
+          type: array
+          items: { type: string }
+          description: 'Flags: new_profile, service_access, many_services, write_methods, delete_method, wildcard_path, no_approval, secret_write, lease_<mode>, allow_reveal, enrollment_auto, pin_bypass, shared_profile, operator_override.'
+        diff: { type: array, items: { $ref: '#/components/schemas/PlanDiffRow' }, description: Empty on attach. }
+        shared_with: { type: array, items: { type: string }, description: Agents already attached to the target profile. }
+        profile_yaml:
+          type: string
+          description: |
+            Raw change for a `create_profile` plan: the one-profile policy YAML that approval writes,
+            byte for byte, and the same text bound into `plan_digest`. Read-only; the console shows it
+            behind "show raw policy diff". Absent for `attach_profile` plans, which have no raw change
+            (approval writes no policy). Holds the expanded profile only, never secret values.
+    EnrollmentAdminView:
+      allOf:
+        - $ref: '#/components/schemas/Enrollment'
+        - type: object
+          required: [requester, declared, access, path, warnings, created_at]
+          properties:
+            requester: { $ref: '#/components/schemas/EnrollmentRequester' }
+            declared: { $ref: '#/components/schemas/EnrollmentDeclared' }
+            access: { $ref: '#/components/schemas/EnrollmentAccess' }
+            path: { type: string, enum: [tagged, private_node] }
+            warnings:
+              type: array
+              items: { type: string, enum: [host_mismatch, look_alike, many_from_login] }
+            created_at: { type: string, format: date-time }
+            decided_by: { type: string }
+            decided_at: { type: string, format: date-time }
+            plan: { $ref: '#/components/schemas/EnrollmentPlan' }
+            plan_error: { type: string }
+            applied_policy_version: { type: integer }
+    JoinCredentialStatus:
+      type: object
+      required: [configured]
+      properties:
+        configured: { type: boolean }
+        configured_at: { type: string, format: date-time }
+    JoinCredentialRequest:
+      type: object
+      required: [client_id, client_secret]
+      properties:
+        client_id: { type: string, maxLength: 512 }
+        client_secret: { type: string, maxLength: 512, writeOnly: true }
+    EnrollmentApproval:
+      type: object
+      required: [plan_digest, policy_version, policy_sha256]
+      properties:
+        plan_digest: { type: string }
+        policy_version: { type: integer }
+        policy_sha256: { type: string }
+        mode: { type: string, enum: [attach, copy], description: Only for same_as. }
+        exclude_services: { type: array, items: { type: string }, description: Narrowing only; only where approval creates a profile. }
+        access_override: { $ref: '#/components/schemas/EnrollmentAccess' }
+    EnrollmentJoin:
+      type: object
+      required: [sealed_key, expires_at, tags]
+      properties:
+        sealed_key: { type: string, description: 'age ciphertext, armored, to join.recipient.' }
+        expires_at: { type: string, format: date-time }
+        tags: { type: array, items: { type: string } }
+    EnrollResponse:
+      type: object
+      required: [agent_id, fingerprint, status]
+      properties:
+        agent_id: { type: string }
+        fingerprint: { type: string }
+        status: { $ref: '#/components/schemas/AgentStatus' }
+    SessionRequest:
+      type: object
+      required: [key_fp, ts, nonce, signature]
+      properties:
+        key_fp: { type: string }
+        ts: { type: integer, format: int64 }
+        nonce: { type: string }
+        signature: { type: string, format: byte }
+    PasskeyRegisterBeginRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, description: Display name for the passkey. }
+    PasskeyBeginResponse:
+      type: object
+      required: [challenge_id, options]
+      properties:
+        challenge_id: { type: string }
+        options:
+          type: object
+          additionalProperties: true
+          description: "go-webauthn wrapper {publicKey: <PublicKeyCredentialCreationOptions or RequestOptions>} in JSON form (base64url binary fields). Clients must read options.publicKey."
+    PasskeyFinishRequest:
+      type: object
+      required: [challenge_id, credential]
+      properties:
+        challenge_id: { type: string }
+        credential:
+          type: object
+          additionalProperties: true
+          description: WebAuthn credential JSON (id, rawId, type, response; base64url binary fields).
+    PasskeyRegisterFinishResponse:
+      type: object
+      required: [registered, required]
+      properties:
+        registered: { type: integer, description: Passkeys registered so far. }
+        required: { type: integer, description: Passkeys required to complete setup. }
+    PasskeyInfo:
+      type: object
+      required: [id, name, fingerprint, created_at, current]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        aaguid: { type: string, description: Authenticator AAGUID (UUID); absent for software/virtual authenticators. }
+        model: { type: string, description: Authenticator model when the AAGUID is known. }
+        fingerprint: { type: string, description: First 6 bytes of SHA-256 of the credential ID as hex. }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time }
+        current: { type: boolean, description: This is the passkey behind the calling session ("this device"). }
+    PasskeyList:
+      type: object
+      required: [passkeys, recommended]
+      properties:
+        passkeys:
+          type: array
+          items: { $ref: '#/components/schemas/PasskeyInfo' }
+        recommended: { type: integer, description: Passkeys to keep registered. }
+        warning: { type: string, description: Set when fewer than the recommended number remain. }
+    PasskeyRemoved:
+      type: object
+      required: [removed, remaining, sessions_revoked, current_session_revoked]
+      properties:
+        removed: { type: string }
+        remaining: { type: integer }
+        sessions_revoked: { type: integer }
+        current_session_revoked: { type: boolean, description: The calling session was one of them; the cookie is cleared. }
+        warning: { type: string, description: Set when fewer than 2 passkeys remain. }
+    OperatorRecoveryResult:
+      type: object
+      required: [passkeys_revoked, sessions_revoked, registration_expires_at, required]
+      properties:
+        passkeys_revoked: { type: integer }
+        sessions_revoked: { type: integer }
+        registration_expires_at: { type: string, format: date-time }
+        required: { type: integer, description: New passkeys that must be registered inside the window. }
+    SessionResponse:
+      type: object
+      required: [token, expires_at]
+      properties:
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
+    ServiceCapability:
+      type: object
+      required: [name, base_url, allowed, needs_approval]
+      properties:
+        name: { type: string }
+        base_url: { type: string, format: uri }
+        allowed: { type: array, items: { type: string } }
+        needs_approval: { type: array, items: { type: string } }
+        rate: { type: string, examples: ['600/h'] }
+        secret: { type: string, description: Bound secret path. Operators only. }
+        status:
+          type: string
+          enum: [secret_missing]
+          description: |
+            Absent when the service is usable. `secret_missing`: the bound secret path has no secret,
+            so calls fail (upstream_blocked) until an operator creates it; do not call it.
+    LeaseMode:
+      type: string
+      enum: [dynamic, ssh_cert, static]
+    LeaseCapability:
+      type: object
+      required: [name, mode, ttl, approve, command]
+      properties:
+        name: { type: string }
+        mode: { $ref: '#/components/schemas/LeaseMode' }
+        ttl: { type: string, examples: ['30m'] }
+        approve: { type: boolean }
+        command: { type: string }
+    WhoAmI:
+      type: object
+      required: [kind, node, tags, services, leases]
+      properties:
+        kind: { $ref: '#/components/schemas/CallerKind' }
+        agent: { type: string }
+        operator: { type: string }
+        profile: { type: string }
+        node: { type: string }
+        tags: { type: array, items: { type: string } }
+        services: { type: array, items: { $ref: '#/components/schemas/ServiceCapability' } }
+        leases: { type: array, items: { $ref: '#/components/schemas/LeaseCapability' } }
+        secrets: { $ref: '#/components/schemas/SecretCapabilities' }
+        session_expires_at: { type: string, format: date-time }
+    PendingApproval:
+      type: object
+      required: [status, approval_id, poll_after_s]
+      properties:
+        status: { type: string, const: pending_approval }
+        approval_id: { type: string }
+        poll_after_s: { type: integer }
+    ApprovalRequest:
+      type: object
+      required: [reason]
+      properties:
+        service: { type: string }
+        method: { type: string }
+        path: { type: string }
+        lease: { type: string }
+        reason: { type: string }
+    ApprovalStatus:
+      type: string
+      enum: [pending, approved, denied, expired, consumed]
+    Scope:
+      type: object
+      required: [mode]
+      properties:
+        mode: { type: string, enum: [once, window] }
+        duration:
+          type: string
+          description: Go duration, window mode only.
+          examples: ['15m']
+    ApprovalScope:
+      type: object
+      description: The scope a decision granted. `mode` is empty while the approval is still pending.
+      required: [mode]
+      properties:
+        mode: { type: string, enum: ['', once, window] }
+        duration:
+          type: string
+          description: Go duration, window mode only.
+          examples: ['15m']
+    ApprovalDecision:
+      type: object
+      required: [verdict, scope]
+      properties:
+        verdict: { type: string, enum: [approve, deny] }
+        scope: { $ref: '#/components/schemas/Scope' }
+    Action:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [http, lease, reveal, secret] }
+        secret_path: { type: string, description: 'secret: the path being written.' }
+        secret_version: { type: integer, description: 'secret: the version awaiting activation.' }
+        fingerprint: { type: string, description: 'secret: keyed fingerprint of the value (the value is never shown).' }
+        secret_op: { type: string, enum: [create, rotate] }
+        service: { type: string }
+        method: { type: string }
+        path: { type: string }
+        query: { type: string }
+        lease: { type: string }
+        body_preview:
+          type: string
+          description: Secret-masked preview.
+        body_sha256:
+          type: string
+          description: Hex SHA-256 of the FULL request body. A once-approval is bound to it.
+        body_len:
+          type: integer
+          description: Length in bytes of the full request body.
+    Approval:
+      type: object
+      required: [id, agent_id, kind, action, status, scope, created_at, expires_at]
+      properties:
+        id: { type: string }
+        agent_id: { type: string }
+        node_id: { type: string }
+        kind: { type: string, enum: [http, lease, enrollment, secret] }
+        action: { $ref: '#/components/schemas/Action' }
+        rule_id: { type: string }
+        reason: { type: string }
+        status: { $ref: '#/components/schemas/ApprovalStatus' }
+        scope: { $ref: '#/components/schemas/ApprovalScope' }
+        decided_by: { type: string }
+        decided_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+    LeaseRequest:
+      type: object
+      required: [lease]
+      properties:
+        lease: { type: string }
+        ttl: { type: string, examples: ['30m'] }
+        public_key:
+          type: string
+          description: ssh_cert only, the agent's ephemeral public key in authorized_keys format.
+        reason: { type: string }
+        deliver: { type: string, enum: [metadata, material], default: metadata }
+        reveal:
+          type: boolean
+          description: '`tailvault lease --reveal`: also requires the profile flag allow_reveal. Needs deliver=material.'
+    Lease:
+      type: object
+      description: Lease metadata. Never contains the credential value.
+      required: [id, agent_id, name, kind, status, issued_at, expires_at]
+      properties:
+        id: { type: string }
+        agent_id: { type: string }
+        name: { type: string }
+        kind: { $ref: '#/components/schemas/LeaseMode' }
+        target: { type: string }
+        external_ref: { type: string }
+        status: { type: string, enum: [active, expired, revoked] }
+        issued_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time }
+    Material:
+      type: object
+      description: Raw credential. Only returned to `tailvault run` / `--reveal` callers; never via MCP.
+      properties:
+        env: { type: object, additionalProperties: { type: string } }
+        files: { type: object, additionalProperties: { type: string, format: byte } }
+    LeaseResponse:
+      type: object
+      required: [lease]
+      properties:
+        lease: { $ref: '#/components/schemas/Lease' }
+        command: { type: string }
+        material: { $ref: '#/components/schemas/Material' }
+    Agent:
+      type: object
+      required: [id, profile, name, node_id, fingerprint, status, created_at]
+      properties:
+        id: { type: string }
+        profile: { type: string }
+        name: { type: string }
+        node_id: { type: string }
+        node_name: { type: string }
+        tags: { type: array, items: { type: string } }
+        fingerprint: { type: string }
+        status: { $ref: '#/components/schemas/AgentStatus' }
+        enrolled_by: { type: string }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        origin: { type: string, enum: [legacy, enrollment], description: 'How the agent was created: POST /v1/enroll (legacy) or an approved enrollment request.' }
+        bind_until: { type: string, format: date-time, description: An enrollment agent on a node it must still create binds before this. }
+    AccessSecretInfo:
+      type: object
+      required: [path, kind, origin, usable, protected, never_released]
+      properties:
+        path: { type: string }
+        kind: { type: string }
+        origin: { type: string, enum: [operator, agent, import] }
+        usable: { type: boolean, description: The secret has an active current version. }
+        protected: { type: boolean }
+        never_released: { type: boolean, description: An operator-imported ssh_ca or db_admin secret; no policy releases it raw to an agent. }
+    AccessRow:
+      type: object
+      required: [path, kind, origin, class, protected]
+      properties:
+        path: { type: string }
+        kind: { type: string }
+        origin: { type: string, enum: [operator, agent, import] }
+        class: { type: string, enum: [operator, agent_written] }
+        tier: { type: string, enum: [immediate, ask], description: Operator class only. }
+        via: { type: string, description: 'The policy entry that decides, when it can be named.' }
+        via_set: { type: string, description: 'The secret set(s) the deciding entry comes from, as set:<name> (comma-separated when several). Absent when the profile lists the entry itself.' }
+        protected: { type: boolean }
+    AccessAgentRef:
+      type: object
+      required: [id, name, origin, status]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        origin: { type: string, enum: [legacy, enrollment] }
+        status: { $ref: '#/components/schemas/AgentStatus' }
+    AccessCounts:
+      type: object
+      required: [immediate, ask, agent_written, of]
+      properties:
+        immediate: { type: integer }
+        ask: { type: integer }
+        agent_written: { type: integer }
+        of: { type: integer, description: Secrets considered. }
+    AccessSecretView:
+      type: object
+      required: [scope, path, policy_version, protected, secrets, subfolders, profiles, no_access_profiles, truncated]
+      properties:
+        scope: { type: string, enum: [secret, folder] }
+        path: { type: string }
+        policy_version: { type: integer, description: 0 when no policy is loaded. }
+        policy_sha256: { type: string }
+        protected: { type: boolean }
+        secrets: { type: array, items: { $ref: '#/components/schemas/AccessSecretInfo' } }
+        subfolders: { type: array, items: { type: string }, description: Folder scope; not covered by a `folder/*` entry. }
+        profiles:
+          type: array
+          items:
+            type: object
+            required: [profile, agents, counts, rows]
+            properties:
+              profile: { type: string }
+              agents: { type: array, items: { $ref: '#/components/schemas/AccessAgentRef' } }
+              counts: { $ref: '#/components/schemas/AccessCounts' }
+              rows: { type: array, items: { $ref: '#/components/schemas/AccessRow' } }
+        no_access_profiles: { type: array, items: { type: string } }
+        truncated: { type: boolean, description: Rows were capped at 2000; counts are exact. }
+    AccessAgentView:
+      type: object
+      required: [agent, binding, policy_version, profile_in_policy, shared_with, tiers, counts, write, services, leases, truncated]
+      properties:
+        agent: { $ref: '#/components/schemas/AccessAgentRef' }
+        binding:
+          type: object
+          required: [origin, profile, via_acl, can_change_profile]
+          properties:
+            origin: { type: string, enum: [legacy, enrollment] }
+            profile: { type: string }
+            node_id: { type: string }
+            node_name: { type: string }
+            via_acl: { type: boolean, description: 'The binding is a cap/agent grant in the tailnet ACL, which the vault cannot edit.' }
+            can_change_profile: { type: boolean, description: The binding is a database row (enrollment origin). }
+        policy_version: { type: integer }
+        policy_sha256: { type: string }
+        profile_in_policy: { type: boolean }
+        shared_with: { type: array, items: { $ref: '#/components/schemas/AccessAgentRef' }, description: Other non-revoked agents of the same profile. }
+        tiers:
+          type: object
+          required: [ask, immediate, agent_written]
+          properties:
+            ask: { type: array, items: { $ref: '#/components/schemas/AccessRow' } }
+            immediate: { type: array, items: { $ref: '#/components/schemas/AccessRow' } }
+            agent_written: { type: array, items: { $ref: '#/components/schemas/AccessRow' } }
+        counts: { $ref: '#/components/schemas/AccessCounts' }
+        write:
+          type: object
+          required: [create_paths, rotate_paths, use_paths, from_profiles]
+          properties:
+            create_paths: { type: array, items: { type: string } }
+            create_activate: { type: string }
+            rotate_paths: { type: array, items: { type: string } }
+            rotate_activate: { type: string }
+            use_paths: { type: array, items: { type: string } }
+            from_profiles: { type: array, items: { type: string } }
+        services: { type: integer }
+        leases: { type: integer }
+        truncated: { type: boolean }
+    AccessProtected:
+      type: object
+      required: [entries, inferred, policy_version]
+      properties:
+        entries: { type: array, items: { type: string } }
+        inferred:
+          type: array
+          items:
+            type: object
+            required: [entry, profiles]
+            properties:
+              entry: { type: string }
+              profiles: { type: array, items: { type: string } }
+        policy_version: { type: integer }
+        policy_sha256: { type: string }
+    AccessIntent:
+      type: object
+      required: [action]
+      additionalProperties: false
+      properties:
+        action: { type: string, enum: [grant, revoke, own_folder, split_profile, same_as, dedupe] }
+        profile: { type: string, description: 'grant and revoke: the profile to edit. own_folder: omit (derived from the agent).' }
+        agent_id: { type: string, description: 'own_folder: the agent whose name derives the folder agents/<name>. split_profile: the agent that would move. same_as: the agent that gets the access.' }
+        new_profile: { type: string, description: 'split_profile: the name of the new profile (a copy of the agent''s current one).' }
+        source_profile: { type: string, description: 'same_as: the profile whose access the agent gets.' }
+        mode: { type: string, enum: [share, copy], description: 'same_as: share follows the source''s secret set (extracted from the source when it holds literal lists); copy takes a snapshot of its effective secret entries, the narrower tier winning.' }
+        include: { type: array, uniqueItems: true, items: { type: string, enum: [services, leases, writes] }, description: 'same_as copy: extra rule kinds to copy. Write rules are re-derived as agents/<agent>/**, never copied from the source.' }
+        set_name: { type: string, description: 'same_as share: the name of the set extracted from the source (default <source>-secrets). dedupe: the name of the new shared list.' }
+        profiles: { type: array, minItems: 2, maxItems: 10, items: { type: string }, description: 'dedupe: the profiles whose common operator and approve entries move into the set. Refused unless ReachDiff is empty for every profile.' }
+        targets:
+          type: array
+          minItems: 1
+          maxItems: 25
+          items: { $ref: '#/components/schemas/AccessTarget' }
+        tier: { type: string, enum: [immediate, ask, none], description: 'grant only, and required: no tier is preselected. `revoke` takes none.' }
+        activate: { type: string, enum: [approve, auto], description: 'own_folder: when a new secret goes live (default approve).' }
+        acknowledge:
+          type: array
+          description: Flags the operator ticked on the preview. Enforced on apply; a flag the plan did not raise is refused.
+          items: { type: string, enum: [protected_immediate, wide_reach, shared_profile, grants_missing_path, auto_activate] }
+        confirm_count: { type: integer, minimum: 0, description: 'Typed confirmation of reach.total_newly_usable; required when the plan raises wide_reach.' }
+    AccessTarget:
+      type: object
+      required: [path, kind]
+      additionalProperties: false
+      properties:
+        path: { type: string, maxLength: 200 }
+        kind: { type: string, enum: [secret, folder] }
+        include_subfolders: { type: boolean, description: 'Folder only: one entry per existing descendant folder.' }
+    AccessChangeApplyRequest:
+      type: object
+      required: [intent, plan_digest]
+      additionalProperties: false
+      properties:
+        intent: { $ref: '#/components/schemas/AccessIntent' }
+        plan_digest: { type: string }
+    AccessReachItem:
+      type: object
+      required: [path]
+      properties:
+        path: { type: string }
+        class: { type: string }
+        tier: { type: string }
+    AccessChangePlan:
+      type: object
+      required: [plan_digest, policy_version, policy_sha256, action, profile, diff, diff_text, reach, affects, flags, confirm_required, notes]
+      properties:
+        plan_digest: { type: string }
+        policy_version: { type: integer }
+        policy_sha256: { type: string }
+        action: { type: string, enum: [grant, revoke, own_folder, split_profile, same_as, dedupe] }
+        profile: { type: string }
+        diff: { type: array, items: { $ref: '#/components/schemas/PolicyChange' } }
+        diff_text: { type: string }
+        reach:
+          type: object
+          required: [newly_usable, no_longer_usable, tier_changed, total_newly_usable, truncated, warn]
+          properties:
+            newly_usable: { type: array, items: { $ref: '#/components/schemas/AccessReachItem' } }
+            no_longer_usable: { type: array, items: { $ref: '#/components/schemas/AccessReachItem' } }
+            tier_changed:
+              type: array
+              items:
+                type: object
+                required: [path]
+                properties:
+                  path: { type: string }
+                  from: { type: string }
+                  to: { type: string }
+            total_newly_usable: { type: integer }
+            truncated: { type: boolean }
+            warn: { type: boolean }
+        affects:
+          type: object
+          required: [profiles, agents, can_split]
+          properties:
+            profiles: { type: array, items: { type: string } }
+            agents: { type: array, items: { $ref: '#/components/schemas/AccessAgentRef' } }
+            can_split: { type: boolean }
+        flags: { type: array, items: { type: string, enum: [protected_immediate, wide_reach, shared_profile, grants_missing_path, auto_activate] } }
+        confirm_required: { type: boolean }
+        notes: { type: array, items: { type: string } }
+        no_access_change: { type: boolean, description: 'same_as and dedupe: ReachDiff is empty for every profile the plan touches ("no agent''s access changes"). Always false for the other actions.' }
+    AccessChangeApplied:
+      type: object
+      required: [policy_version, policy_sha256, plan_digest, diff, diff_text]
+      properties:
+        policy_version: { type: integer }
+        policy_sha256: { type: string }
+        plan_digest: { type: string }
+        diff: { type: array, items: { $ref: '#/components/schemas/PolicyChange' } }
+        diff_text: { type: string }
+    AccessRequestPath:
+      type: object
+      additionalProperties: false
+      description: Exactly one of `path` (a secret) or `folder` (its direct children that exist at approval time). No globs.
+      properties:
+        path: { type: string, maxLength: 200 }
+        folder: { type: string, maxLength: 200 }
+    AccessRequestCreate:
+      type: object
+      required: [paths, reason]
+      additionalProperties: false
+      properties:
+        paths: { type: array, minItems: 1, maxItems: 10, items: { $ref: '#/components/schemas/AccessRequestPath' } }
+        reason: { type: string, minLength: 8, maxLength: 280, description: 'Plain text, shown to the operator as untrusted text. May also be sent in the Reason header.' }
+    AccessRequest:
+      type: object
+      required: [id, status, expires_at]
+      properties:
+        id: { type: string }
+        status: { $ref: '#/components/schemas/EnrollmentStatus' }
+        poll_after_s: { type: integer, description: Present while pending. }
+        expires_at: { type: string, format: date-time }
+    AccessRequestResolved:
+      type: object
+      required: [path, flags, protected]
+      properties:
+        path: { type: string }
+        flags: { type: array, items: { type: string, enum: [missing_path, ungrantable_kind, restricted, already_granted] }, description: Empty means grantable. }
+        protected: { type: boolean }
+    AccessRequestItem:
+      type: object
+      required: [flags, resolved]
+      properties:
+        path: { type: string }
+        folder: { type: string }
+        flags: { type: array, items: { type: string, enum: [missing_path, restricted] }, description: 'Entry-level flags (a folder that is absent or empty, or under restricted/).' }
+        resolved: { type: array, items: { $ref: '#/components/schemas/AccessRequestResolved' } }
+    AccessRequestPlan:
+      type: object
+      required: [plan_digest, request_id, tier, policy_version, policy_sha256, items, grant_paths, approvable]
+      properties:
+        plan_digest: { type: string }
+        request_id: { type: string }
+        tier: { type: string, enum: [ask, immediate] }
+        policy_version: { type: integer }
+        policy_sha256: { type: string }
+        items: { type: array, items: { $ref: '#/components/schemas/AccessRequestItem' } }
+        grant_paths: { type: array, items: { type: string }, description: The literal secret paths approval would grant. }
+        approvable: { type: boolean }
+        blocked: { type: string, description: Why nothing can be approved. }
+        change: { $ref: '#/components/schemas/AccessChangePlan' }
+    AccessRequestAdminView:
+      type: object
+      required: [id, status, agent, paths, reason, created_at, expires_at]
+      properties:
+        id: { type: string }
+        status: { $ref: '#/components/schemas/EnrollmentStatus' }
+        agent:
+          type: object
+          required: [id, name, profile]
+          properties:
+            id: { type: string }
+            name: { type: string, description: Self-declared; untrusted text. }
+            profile: { type: string }
+            origin: { type: string, enum: [enrollment, legacy] }
+        paths: { type: array, items: { $ref: '#/components/schemas/AccessRequestPath' } }
+        reason: { type: string, description: Untrusted text written by the agent; render it as text. }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        decided_by: { type: string }
+        decided_at: { type: string, format: date-time }
+        tier: { type: string, enum: [ask, immediate] }
+        granted: { type: array, items: { type: string } }
+        reject_reason: { type: string }
+        applied_policy_version: { type: integer }
+        plan: { $ref: '#/components/schemas/AccessRequestPlan' }
+        plan_error: { type: string }
+    AccessRequestApproval:
+      type: object
+      required: [tier, plan_digest, policy_version, policy_sha256]
+      additionalProperties: false
+      properties:
+        tier: { type: string, enum: [ask, immediate] }
+        plan_digest: { type: string }
+        policy_version: { type: integer }
+        policy_sha256: { type: string }
+        acknowledge: { type: array, items: { type: string, enum: [protected_immediate, wide_reach, shared_profile, grants_missing_path, auto_activate] } }
+        confirm_count: { type: integer }
+    Event:
+      type: object
+      required: [seq, ts, actor_type, action]
+      properties:
+        seq: { type: integer, format: int64 }
+        ts: { type: string, format: date-time }
+        actor_type: { type: string, enum: [agent, operator, system, node] }
+        actor_id: { type: string }
+        node_id: { type: string }
+        action: { type: string }
+        target: { type: string }
+        decision: { type: string, description: 'allow, deny, needs_approval, or pending (enrollment awaiting approval).' }
+        rule_id: { type: string }
+        status: { type: integer }
+        latency_ms: { type: integer, format: int64 }
+        bytes: { type: integer, format: int64 }
+        meta: { type: object }
+        prev_hash: { type: string, format: byte }
+        hash: { type: string, format: byte }
+    Checkpoint:
+      type: object
+      required: [seq, root_hash, signature, created_at]
+      properties:
+        seq: { type: integer, format: int64 }
+        root_hash: { type: string, format: byte }
+        signature: { type: string, format: byte }
+        created_at: { type: string, format: date-time }
+    InjectSpec:
+      type: object
+      required: [format]
+      properties:
+        header: { type: string }
+        query: { type: string }
+        format: { type: string, description: 'Must contain the literal {{secret}}.' }
+    ServiceInput:
+      type: object
+      additionalProperties: false
+      required: [upstream, inject, secret]
+      properties:
+        upstream: { type: string, examples: ['https://api.github.com'] }
+        hosts: { type: array, items: { type: string } }
+        inject: { $ref: '#/components/schemas/InjectSpec' }
+        secret: { type: string, description: Path of an existing secret. }
+        internal: { type: boolean }
+        log_bodies: { type: boolean }
+    ServiceSpec:
+      type: object
+      required: [name, upstream, inject, secret]
+      properties:
+        name: { type: string }
+        upstream: { type: string }
+        hosts: { type: array, items: { type: string } }
+        inject: { $ref: '#/components/schemas/InjectSpec' }
+        secret: { type: string }
+        internal: { type: boolean }
+        log_bodies: { type: boolean }
+    SecretKind:
+      type: string
+      enum: [api_key, password, db_admin, ssh_ca, generic]
+    Secret:
+      type: object
+      description: Secret metadata. Never contains the value.
+      required: [id, path, kind, current_version, created_at]
+      properties:
+        id: { type: string }
+        path: { type: string, examples: ['github/pat-acme'] }
+        kind: { $ref: '#/components/schemas/SecretKind' }
+        origin: { $ref: '#/components/schemas/SecretOrigin' }
+        created_by: { type: string, description: Operator or agent id that created it. }
+        current_version: { type: integer, minimum: 0, description: '0 while an agent-created secret awaits activation.' }
+        rotated_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        metadata: { type: object }
+    SecretOrigin:
+      type: string
+      enum: [operator, agent, import]
+    VersionStatus:
+      type: string
+      enum: [active, pending_activation, rejected]
+    SecretMoveRequest:
+      type: object
+      additionalProperties: false
+      required: [moves]
+      properties:
+        moves:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            required: [from, to]
+            properties:
+              from: { type: string, description: Current secret path. }
+              to: { type: string, description: New secret path. }
+        grace_days: { type: integer, minimum: 0, maximum: 90, description: 'How long the old paths keep working (default: the server''s, 7). 0 keeps no alias.' }
+        plan_digest: { type: string, description: 'Required unless dry_run: the `plan_digest` of the preview being applied.' }
+    SecretMoveItem:
+      type: object
+      required: [secret_id, from, to, kind, versions, resealed]
+      properties:
+        secret_id: { type: string }
+        from: { type: string }
+        to: { type: string }
+        kind: { type: string }
+        versions: { type: integer }
+        resealed: { type: integer, description: Versions re-sealed because their AAD binds the path (AAD v2). }
+    SecretMoveProblem:
+      type: object
+      required: [code, detail]
+      properties:
+        from: { type: string }
+        to: { type: string }
+        code: { type: string, enum: [invalid_path, same_path, duplicate, not_found, exists, alias_conflict, restricted, agent_origin, pending_version, access_change, policy_invalid] }
+        detail: { type: string }
+    SecretMovePolicyEdit:
+      type: object
+      required: [where, old, new]
+      properties:
+        where: { type: string, description: 'The list that was rewritten, e.g. `profile hermes secrets.use.operator_paths`.' }
+        old: { type: string }
+        new: { type: array, items: { type: string } }
+    SecretMoveResult:
+      type: object
+      required: [dry_run, ok, moves, problems, collisions, policy_sha256, policy_version, grace_days, changes, diff_text, policy_edits, warnings, access_unchanged, profiles_checked]
+      properties:
+        dry_run: { type: boolean }
+        ok: { type: boolean, description: 'False when the batch has problems; a real run then answers 409 and changes nothing.' }
+        moves: { type: array, items: { $ref: '#/components/schemas/SecretMoveItem' } }
+        problems: { type: array, items: { $ref: '#/components/schemas/SecretMoveProblem' } }
+        collisions: { type: array, items: { $ref: '#/components/schemas/SecretMoveProblem' } }
+        policy_sha256: { type: string, description: The ETag of the policy the plan was made against (the If-Match of the real run). }
+        policy_version: { type: integer, description: The policy version the real run writes (or wrote). }
+        new_policy_sha256: { type: string }
+        plan_digest: { type: string }
+        grace_days: { type: integer }
+        alias_expires_at: { type: string, format: date-time }
+        changes: { type: array, items: { $ref: '#/components/schemas/PolicyChange' } }
+        diff_text: { type: string }
+        policy_edits: { type: array, items: { $ref: '#/components/schemas/SecretMovePolicyEdit' } }
+        warnings: { type: array, items: { $ref: '#/components/schemas/PolicyWarning' } }
+        access_unchanged: { type: boolean, description: Every profile reaches exactly the secrets (same tier) it reached before; proved from the old and the new document. }
+        profiles_checked: { type: array, items: { type: string } }
+    SecretAlias:
+      type: object
+      required: [old_path, new_path, secret_id, created_at, expires_at, live]
+      properties:
+        old_path: { type: string }
+        new_path: { type: string }
+        secret_id: { type: string }
+        moved_by: { type: string }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        live: { type: boolean }
+    SecretSummary:
+      description: Secret metadata plus what the console shows (origin, status, authorship). Never contains the value.
+      allOf:
+        - $ref: '#/components/schemas/Secret'
+        - type: object
+          required: [status, writers, agent_written]
+          properties:
+            status: { type: string, enum: [active, pending_activation] }
+            pending_version: { type: integer }
+            pending_approval_id: { type: string }
+            current_fingerprint: { type: string }
+            current_created_by: { type: string }
+            writers: { type: array, items: { type: string } }
+            agent_written: { type: boolean }
+    SecretVersionInfo:
+      type: object
+      required: [version, status, current, created_by, created_at, can_rollback]
+      properties:
+        version: { type: integer }
+        status: { $ref: '#/components/schemas/VersionStatus' }
+        current: { type: boolean }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        fingerprint: { type: string }
+        approval_id: { type: string }
+        can_rollback: { type: boolean }
+        rollback_until: { type: string, format: date-time }
+    SecretRollback:
+      type: object
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+    GenerateSpec:
+      type: object
+      additionalProperties: false
+      properties:
+        length: { type: integer, minimum: 16, maximum: 1024, description: Default 32. }
+        charset: { type: string, enum: [alnum, hex, base64url, ascii], description: Default alnum. }
+    SecretWriteRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      description: Give exactly one of `value` or `generate` (preferred).
+      properties:
+        path: { type: string, description: 'Create only; slash-separated segments of [A-Za-z0-9._-].' }
+        kind: { $ref: '#/components/schemas/SecretKind' }
+        value: { type: string, maxLength: 65536, description: 'Sent values appear in your context and logs; prefer generate or `tailvault secret create --from-stdin`.' }
+        generate: { $ref: '#/components/schemas/GenerateSpec' }
+        reason: { type: string, minLength: 1, maxLength: 500 }
+        metadata: { type: object }
+    SecretWriteResponse:
+      type: object
+      description: Metadata only. Never contains the value.
+      required: [status, id, path, kind, version, version_status, fingerprint, origin]
+      properties:
+        status: { type: string, enum: [active, pending_approval] }
+        id: { type: string }
+        path: { type: string }
+        kind: { $ref: '#/components/schemas/SecretKind' }
+        version: { type: integer }
+        version_status: { $ref: '#/components/schemas/VersionStatus' }
+        fingerprint: { type: string, description: 'Keyed digest of the value (fp:<16 hex>); lets you confirm the value you wrote.' }
+        origin: { $ref: '#/components/schemas/SecretOrigin' }
+        approval_id: { type: string }
+        poll_after_s: { type: integer }
+    AgentSecret:
+      type: object
+      description: One secret in the agent's namespaces. Metadata only.
+      required: [id, path, kind, origin, current_version, created_at, can_rotate, can_use]
+      properties:
+        id: { type: string }
+        path: { type: string }
+        kind: { $ref: '#/components/schemas/SecretKind' }
+        origin: { $ref: '#/components/schemas/SecretOrigin' }
+        current_version: { type: integer }
+        fingerprint: { type: string }
+        pending_version: { type: integer }
+        pending_approval_id: { type: string }
+        rotated_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        can_rotate: { type: boolean }
+        can_use: { type: boolean }
+        use_needs_approval: { type: boolean, description: "can_use is true but each release waits for an operator approval." }
+    SecretCapabilities:
+      type: object
+      description: What the profile may write (whoami).
+      required: [kinds, namespaces, max_bytes]
+      properties:
+        create: { type: array, items: { type: string } }
+        create_mode: { type: string, enum: [auto, approve] }
+        rotate: { type: array, items: { type: string } }
+        rotate_mode: { type: string, enum: [auto, approve] }
+        use: { type: array, items: { type: string } }
+        use_operator: { type: array, items: { type: string }, description: "Explicitly listed folders of operator-imported secrets injectable with run --secret." }
+        use_approve: { type: array, items: { type: string }, description: "Folders of operator-imported secrets injectable only after an operator approves each use (202 pending_approval first)." }
+        kinds: { type: array, items: { type: string } }
+        namespaces: { type: array, items: { type: string } }
+        max_bytes: { type: integer }
+    SecretEnvItem:
+      type: object
+      additionalProperties: false
+      required: [path, env]
+      properties:
+        path: { type: string }
+        env: { type: string, pattern: '^[A-Za-z_][A-Za-z0-9_]*$' }
+    SecretEnvRequest:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items: { type: array, minItems: 1, maxItems: 256, items: { $ref: '#/components/schemas/SecretEnvItem' } }
+        reason: { type: string, maxLength: 500 }
+    SecretEnvResponse:
+      type: object
+      required: [material]
+      properties:
+        material: { $ref: '#/components/schemas/Material' }
+    SecretCreate:
+      type: object
+      additionalProperties: false
+      required: [path, kind, value]
+      properties:
+        path: { type: string, description: 'Slash-separated segments of [A-Za-z0-9._-]; no empty or dot segments.' }
+        kind: { $ref: '#/components/schemas/SecretKind' }
+        value: { type: string, minLength: 1, maxLength: 65536 }
+        metadata: { type: object }
+    SecretRotate:
+      type: object
+      additionalProperties: false
+      required: [value]
+      properties:
+        value: { type: string, minLength: 1, maxLength: 65536 }
+    ImportCheck:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, fingerprint]
+            properties:
+              path: { type: string }
+              fingerprint: { type: string, pattern: '^[0-9a-f]{12}$', description: 'sha256(path NUL value), first 12 hex digits.' }
+    ImportCheckResult:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [path, state]
+            properties:
+              path: { type: string }
+              state: { type: string, enum: [same, different, absent] }
+    ImportEvents:
+      type: object
+      additionalProperties: false
+      required: [format, origin, items]
+      properties:
+        format: { type: string, minLength: 1, maxLength: 32 }
+        origin: { type: string, minLength: 1, maxLength: 300 }
+        conflict: { type: string }
+        counts:
+          type: object
+          description: Present on the first batch only; produces the import.summary event.
+          additionalProperties: { type: integer, minimum: 0 }
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, action]
+            properties:
+              path: { type: string }
+              action: { type: string, enum: [create, new-version, skip, conflict, failed] }
+              fingerprint: { type: string, pattern: '^[0-9a-f]{12}$', deprecated: true, description: 'Accepted for compatibility; ignored and never persisted.' }
+    SecretValue:
+      type: object
+      required: [id, version, value]
+      properties:
+        id: { type: string }
+        version: { type: integer }
+        value: { type: string }
+    PolicyChange:
+      type: object
+      required: [scope, kind, direction, summary]
+      properties:
+        scope: { type: string, enum: [profile, service] }
+        kind: { type: string, description: 'Stable machine id, e.g. grant_added.' }
+        direction: { type: string, enum: [widened, narrowed, changed] }
+        profile: { type: string }
+        service: { type: string }
+        subject: { type: string }
+        summary: { type: string }
+        via: { type: string, description: 'The secret set the entries of this row came from, e.g. `set:dns-ops`; absent for a profile''s own entries. The row is repeated per affected profile when a set is edited.' }
+    PolicyApplyResult:
+      type: object
+      required: [version, sha256, changes]
+      properties:
+        version: { type: integer, minimum: 0, description: 'Stored version number (0 for /v1/policy/diff).' }
+        sha256: { type: string }
+        dry_run: { type: boolean }
+        changes: { type: array, items: { $ref: '#/components/schemas/PolicyChange' } }
+        warnings:
+          type: array
+          description: |
+            Non-fatal findings. A policy is still applied with warnings, so it can be staged before
+            its secrets exist.
+          items: { $ref: '#/components/schemas/PolicyWarning' }
+    PolicyWarning:
+      type: object
+      required: [kind, scope, secret, summary]
+      properties:
+        kind: { type: string, enum: [secret_missing, use_overlap, set_unused], description: 'set_unused: a secret set no profile references (a warning, never an error). secret_missing: a services.*.secret or lease secret reference has no secret at that path. use_overlap: a profile secrets.use.paths glob overlaps another profile create/rotate glob (AUTH-6); that profile only receives the other profile values if it lists it under use.from_profiles.' }
+        scope: { type: string, enum: [service, lease, profile, set] }
+        service: { type: string }
+        profile: { type: string }
+        lease: { type: string }
+        set: { type: string, description: Secret set name (scope set). }
+        secret: { type: string, description: The referenced secret path (not a value). }
+        summary: { type: string }
+    VerifyResult:
+      type: object
+      required: [ok, head_seq]
+      properties:
+        ok: { type: boolean }
+        head_seq: { type: integer, format: int64 }
+        broken_at: { type: integer, format: int64, description: First bad sequence number when ok is false. }
+        reason: { type: string }
+    KeydBlob:
+      type: object
+      description: Opaque bytes to wrap or unwrap (base64).
+      required: [data]
+      properties:
+        data: { type: string, format: byte }

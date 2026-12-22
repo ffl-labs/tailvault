@@ -1,0 +1,8 @@
+{
+  "db": {"host": "db.internal", "password": "pw-from-json", "pool": {"max": 10}},
+  "api_key": "key-from-json",
+  "enabled": true,
+  "nothing": null,
+  "list": ["first", {"deep": "inside-list"}],
+  "we/ird key": "slash-key-value"
+}

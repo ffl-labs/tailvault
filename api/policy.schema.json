@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://tailvault/schemas/policy.schema.json",
+  "title": "Tailvault policy document",
+  "description": "Structural schema for the policy YAML (SPEC §5). internal/policy enforces the same shape plus cross-field rules JSON Schema cannot express (services referenced by profiles exist, upstream/host consistency, ssh_cert TTL cap, rate/duration parsing). A document is deny-by-default: anything not granted is denied.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "anyOf": [{ "required": ["profiles"] }, { "required": ["services"] }],
+  "properties": {
+    "version": { "type": "integer", "const": 1, "description": "Policy schema version. Required; the only supported value is 1. See docs/policy-schema.md." },
+    "secret_sets": {
+      "type": "object",
+      "description": "Named sets of operator secret paths that profiles pull in with secrets.use.sets (additive to schema 1, docs/policy-schema.md). Expanded at compile time; a set is just a list of entries and follows the operator_paths entry rules.",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/secretSet" }
+    },
+    "profiles": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/profile" }
+    },
+    "services": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/name" },
+      "additionalProperties": { "$ref": "#/$defs/service" }
+    }
+  },
+  "$defs": {
+    "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$" },
+    "duration": {
+      "type": "string",
+      "description": "Go duration, e.g. 30m, 4h, 90s.",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+    },
+    "rate": { "type": "string", "description": "N/unit with unit s, m, h or d.", "pattern": "^[1-9][0-9]*/[smhd]$" },
+    "secretPath": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$" },
+    "secretGlob": {
+      "type": "string",
+      "description": "Secret path glob without a leading slash, e.g. agents/hermes/**. * matches one segment, ** (a whole segment) zero or more.",
+      "maxLength": 200,
+      "pattern": "^[A-Za-z0-9._*-]+(/[A-Za-z0-9._*-]+)*$"
+    },
+    "operatorSecretGlob": {
+      "description": "secretGlob that may not start with the reserved restricted/ project (operator_paths and approve_operator_paths).",
+      "allOf": [ { "$ref": "#/$defs/secretGlob" }, { "not": { "pattern": "^restricted(/|$)" } } ]
+    },
+    "secretSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A named set: only the two operator path lists (no nesting, no other rules).",
+      "properties": {
+        "operator_paths": { "type": "array", "items": { "$ref": "#/$defs/operatorSecretGlob" } },
+        "approve_operator_paths": { "type": "array", "items": { "$ref": "#/$defs/operatorSecretGlob" } }
+      }
+    },
+    "secretWrite": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "paths": { "type": "array", "items": { "$ref": "#/$defs/secretGlob" } },
+        "activate": { "enum": ["auto", "approve"] }
+      }
+    },
+    "secretRules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": { "$ref": "#/$defs/secretWrite" },
+        "rotate": { "$ref": "#/$defs/secretWrite" },
+        "use": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "paths": { "type": "array", "items": { "$ref": "#/$defs/secretGlob" } },
+            "operator_paths": { "type": "array", "items": { "$ref": "#/$defs/operatorSecretGlob" } },
+            "approve_operator_paths": { "type": "array", "items": { "$ref": "#/$defs/operatorSecretGlob" } },
+            "sets": { "type": "array", "uniqueItems": true, "description": "Names of top-level secret_sets whose operator_paths and approve_operator_paths are added to this profile's own (union; approval wins). Each must be defined under secret_sets.", "items": { "$ref": "#/$defs/name" } },
+            "from_profiles": { "type": "array", "uniqueItems": true, "description": "Profiles whose agent-written secrets this profile may inject in addition to its own (AUTH-6). Default: only values written by this profile. Each entry must be a different, existing profile.", "items": { "$ref": "#/$defs/name" } }
+          }
+        },
+        "kinds": { "type": "array", "items": { "enum": ["api_key", "password", "db_admin", "ssh_ca", "generic"] } },
+        "rate": { "$ref": "#/$defs/rate" },
+        "max_secrets": { "type": "integer", "minimum": 1, "maximum": 10000 }
+      }
+    },
+    "method": { "enum": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT"] },
+    "pathPattern": {
+      "type": "string",
+      "description": "Starts with /. * matches one segment, ** (a whole segment) matches zero or more segments.",
+      "pattern": "^/[^?\\[\\]\\\\{}\\s]*$",
+      "maxLength": 1024
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["methods", "paths"],
+      "properties": {
+        "methods": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/method" } },
+        "paths": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/pathPattern" } }
+      }
+    },
+    "serviceRules": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allow": { "type": ["array", "null"], "items": { "$ref": "#/$defs/rule" } },
+        "approve": { "type": ["array", "null"], "items": { "$ref": "#/$defs/rule" } },
+        "rate": { "$ref": "#/$defs/rate" }
+      }
+    },
+    "lease": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "ttl"],
+      "properties": {
+        "mode": { "enum": ["dynamic", "ssh_cert", "static"] },
+        "secret": { "$ref": "#/$defs/secretPath" },
+        "role": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,62}$" },
+        "principals": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$" }
+        },
+        "ttl": { "$ref": "#/$defs/duration" },
+        "max_ttl": { "$ref": "#/$defs/duration" },
+        "approve": { "type": "boolean" }
+      },
+      "allOf": [
+        { "if": { "properties": { "mode": { "const": "dynamic" } } }, "then": { "required": ["role"] } },
+        { "if": { "properties": { "mode": { "const": "ssh_cert" } } }, "then": { "required": ["principals"] } },
+        { "if": { "properties": { "mode": { "const": "static" } } }, "then": { "required": ["approve"], "properties": { "approve": { "const": true } } } }
+      ]
+    },
+    "profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tailnet"],
+      "properties": {
+        "tailnet": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["tags"],
+          "properties": {
+            "tags": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "pattern": "^tag:[A-Za-z][A-Za-z0-9-]{0,62}$" }
+            }
+          }
+        },
+        "enrollment": { "enum": ["approve", "auto"] },
+        "key_ttl": { "$ref": "#/$defs/duration" },
+        "allow_reveal": { "type": "boolean" },
+        "services": {
+          "type": ["object", "null"],
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/serviceRules" }
+        },
+        "leases": {
+          "type": ["object", "null"],
+          "propertyNames": { "$ref": "#/$defs/name" },
+          "additionalProperties": { "$ref": "#/$defs/lease" }
+        },
+        "secrets": { "$ref": "#/$defs/secretRules" }
+      },
+      "allOf": [
+        { "if": { "properties": { "enrollment": { "const": "auto" } }, "required": ["enrollment"] }, "then": { "required": ["key_ttl"] } }
+      ]
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["upstream", "inject", "secret"],
+      "properties": {
+        "upstream": { "type": "string", "format": "uri", "pattern": "^https?://[^/?#@\\s]+(/[^?#\\s]*)?$" },
+        "hosts": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" } },
+        "inject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["format"],
+          "properties": {
+            "header": { "type": "string", "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+$" },
+            "query": { "type": "string", "pattern": "^[^&=#? \\t\\r\\n]{1,128}$" },
+            "format": { "type": "string", "pattern": "^[^\\x00-\\x1f\\x7f]*\\{\\{secret\\}\\}[^\\x00-\\x1f\\x7f]*$" }
+          },
+          "oneOf": [{ "required": ["header"] }, { "required": ["query"] }]
+        },
+        "secret": { "$ref": "#/$defs/secretPath" },
+        "internal": { "type": "boolean" },
+        "log_bodies": { "type": "boolean" },
+        "deny_query": { "type": "array", "items": { "type": "string", "minLength": 1 }, "description": "Query parameter names the broker refuses (default [_method])." }
+      }
+    }
+  }
+}

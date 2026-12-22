@@ -1,0 +1,57 @@
+# keyd on its own machine: a small Linux host (VM or bare metal) with Tailscale tagged
+# tag:tailvault-keyd, kept apart from the vault host. Install steps: deploy/systemd/README.md
+# and deploy/KEYD-INSTALL.md.
+[Unit]
+Description=Tailvault keyd (KEK holder)
+Documentation=file:///usr/share/doc/tailvault/KEYD-INSTALL.md
+Wants=network-online.target tailscaled.service
+After=network-online.target tailscaled.service
+# Come back by itself after reboots, however many times it loses the race with tailscaled.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=tailvault-keyd
+Group=tailvault-keyd
+# tss: read/write the TPM resource manager (/dev/tpmrm0).
+SupplementaryGroups=tss
+# KEYD_LISTEN must be this node's tailnet address, e.g. 100.64.0.7:8443 (never a wildcard address).
+EnvironmentFile=/etc/tailvault/keyd.env
+ExecStart=/usr/local/bin/tailvault keyd --listen ${KEYD_LISTEN} --data /var/lib/tailvault-keyd
+Restart=always
+RestartSec=5
+
+StateDirectory=tailvault-keyd
+StateDirectoryMode=0700
+UMask=0077
+
+# Hardening
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=/dev/tpmrm0 rw
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+# Core dumps would contain the KEK.
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

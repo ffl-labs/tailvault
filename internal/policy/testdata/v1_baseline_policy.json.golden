@@ -1,0 +1,246 @@
+{
+  "version": 1,
+  "profiles": {
+    "ci-bot": {
+      "name": "ci-bot",
+      "tailnet": {
+        "tags": [
+          "tag:ci"
+        ]
+      },
+      "enrollment": "auto",
+      "key_ttl": "24h0m0s",
+      "allow_reveal": true,
+      "services": {
+        "github": {
+          "allow": [
+            {
+              "id": "ci-bot/github/allow/0",
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                "/repos/acme/*/actions/**",
+                "/repos/*/releases/*"
+              ]
+            },
+            {
+              "id": "ci-bot/github/allow/1",
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                "/repos/acme/web-*/contents/**"
+              ]
+            }
+          ],
+          "approve": [
+            {
+              "id": "ci-bot/github/approve/0",
+              "methods": [
+                "POST"
+              ],
+              "paths": [
+                "/repos/acme/*/releases"
+              ]
+            },
+            {
+              "id": "ci-bot/github/approve/1",
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                "/repos/acme/*/actions/secrets/**"
+              ]
+            }
+          ]
+        }
+      },
+      "leases": {
+        "legacy-smtp": {
+          "name": "legacy-smtp",
+          "mode": "static",
+          "ttl": "5m0s",
+          "approve": true
+        },
+        "pg-analytics": {
+          "name": "pg-analytics",
+          "mode": "dynamic",
+          "role": "ci_reader",
+          "ttl": "15m0s"
+        }
+      }
+    },
+    "claude-code-builder": {
+      "name": "claude-code-builder",
+      "tailnet": {
+        "tags": [
+          "tag:agent-claude"
+        ]
+      },
+      "enrollment": "approve",
+      "services": {
+        "anthropic": {
+          "allow": [
+            {
+              "id": "claude-code-builder/anthropic/allow/0",
+              "methods": [
+                "POST"
+              ],
+              "paths": [
+                "/v1/messages"
+              ]
+            }
+          ],
+          "rate": "3000/h"
+        },
+        "github": {
+          "allow": [
+            {
+              "id": "claude-code-builder/github/allow/0",
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                "/repos/acme/**",
+                "/user"
+              ]
+            },
+            {
+              "id": "claude-code-builder/github/allow/1",
+              "methods": [
+                "POST",
+                "PATCH"
+              ],
+              "paths": [
+                "/repos/acme/*/pulls/**",
+                "/repos/acme/*/issues/**"
+              ]
+            }
+          ],
+          "approve": [
+            {
+              "id": "claude-code-builder/github/approve/0",
+              "methods": [
+                "DELETE"
+              ],
+              "paths": [
+                "/**"
+              ]
+            }
+          ],
+          "rate": "600/h"
+        }
+      },
+      "leases": {
+        "legacy-smtp": {
+          "name": "legacy-smtp",
+          "mode": "static",
+          "ttl": "15m0s",
+          "approve": true
+        },
+        "pg-analytics": {
+          "name": "pg-analytics",
+          "mode": "dynamic",
+          "role": "readonly",
+          "ttl": "30m0s",
+          "max_ttl": "4h0m0s"
+        },
+        "ssh-prod": {
+          "name": "ssh-prod",
+          "mode": "ssh_cert",
+          "principals": [
+            "deploy"
+          ],
+          "ttl": "10m0s",
+          "approve": true
+        }
+      }
+    },
+    "idle": {
+      "name": "idle",
+      "tailnet": {
+        "tags": [
+          "tag:idle"
+        ]
+      },
+      "enrollment": "approve",
+      "services": {}
+    },
+    "reader": {
+      "name": "reader",
+      "tailnet": {
+        "tags": [
+          "tag:ro",
+          "tag:ro-extra"
+        ]
+      },
+      "enrollment": "approve",
+      "services": {
+        "github": {
+          "allow": [
+            {
+              "id": "reader/github/allow/0",
+              "methods": [
+                "GET",
+                "HEAD"
+              ],
+              "paths": [
+                "/**"
+              ]
+            }
+          ],
+          "rate": "2/s"
+        },
+        "wiki": {
+          "allow": [
+            {
+              "id": "reader/wiki/allow/0",
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                "/pages/*",
+                "/search"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "services": {
+    "anthropic": {
+      "name": "anthropic",
+      "upstream": "https://api.anthropic.com",
+      "inject": {
+        "header": "x-api-key",
+        "format": "{{secret}}"
+      },
+      "secret": "llm/anthropic"
+    },
+    "github": {
+      "name": "github",
+      "upstream": "https://api.github.com",
+      "hosts": [
+        "api.github.com"
+      ],
+      "inject": {
+        "header": "Authorization",
+        "format": "Bearer {{secret}}"
+      },
+      "secret": "github/pat-acme"
+    },
+    "wiki": {
+      "name": "wiki",
+      "upstream": "http://wiki.tailnet.internal:8080",
+      "inject": {
+        "query": "token",
+        "format": "{{secret}}"
+      },
+      "secret": "wiki/token",
+      "internal": true
+    }
+  },
+  "sha256": "4bcb700646b72aa8fdc385cd95a128d594fd4aca81091c1692f24ed51e38fc59"
+}
