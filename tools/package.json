@@ -3,6 +3,6 @@
   "private": true,
   "description": "Pinned build-path tools (SEC-2). Install with: npm ci --prefix tools --ignore-scripts",
   "devDependencies": {
-    "@redocly/cli": "2.87.0"
+    "@redocly/cli": "2.97.0"
   }
 }
