@@ -117,6 +117,53 @@ func TestCIGoVersionFromGoMod(t *testing.T) {
 	}
 }
 
+const depSubmissionPath = "../.github/workflows/dependency-submission.yml"
+
+// The dependency-submission workflow is the only one allowed contents: write, and
+// only per job: it must stay SHA-pinned, GitHub-only and cover both Go modules.
+func TestDependencySubmissionWorkflow(t *testing.T) {
+	w, raw := loadWorkflow(t, depSubmissionPath)
+	if m, ok := w.Permissions.(map[string]any); !ok || len(m) != 1 || m["contents"] != "read" {
+		t.Errorf("top-level permissions must be exactly {contents: read}, got %#v", w.Permissions)
+	}
+	modPaths := map[string]bool{}
+	for name, j := range w.Jobs {
+		if m, ok := j.Permissions.(map[string]any); !ok || len(m) != 1 || m["contents"] != "write" {
+			t.Errorf("job %s: permissions must be exactly {contents: write}, got %#v", name, j.Permissions)
+		}
+		if j.Env["GOTOOLCHAIN"] != "local" {
+			t.Errorf("job %s: GOTOOLCHAIN must be local", name)
+		}
+		for _, s := range j.Steps {
+			if s.Run != "" {
+				t.Errorf("job %s: run steps are not allowed in a write-scoped job", name)
+			}
+			_, ref, ok := strings.Cut(s.Uses, "@")
+			if !ok || !shaRe.MatchString(ref) {
+				t.Errorf("job %s: uses %q is not pinned to a 40-hex commit SHA", name, s.Uses)
+			}
+			if strings.HasPrefix(s.Uses, "actions/checkout@") && s.With["persist-credentials"] != false {
+				t.Errorf("job %s: checkout must set persist-credentials: false", name)
+			}
+			if strings.HasPrefix(s.Uses, "actions/go-dependency-submission@") {
+				p, _ := s.With["go-mod-path"].(string)
+				modPaths[p] = true
+			}
+		}
+	}
+	for _, want := range []string{"go.mod", "tools/go.mod"} {
+		if !modPaths[want] {
+			t.Errorf("no dependency submission for %s", want)
+		}
+	}
+	if strings.Contains(raw, "pull_request") {
+		t.Error("dependency submission must not run on pull_request")
+	}
+	if n := strings.Count(raw, "github.server_url == 'https://github.com'"); n != len(w.Jobs) {
+		t.Errorf("every job must be guarded to run on GitHub only (%d guards, %d jobs)", n, len(w.Jobs))
+	}
+}
+
 func TestNoUnpinnedToolInstalls(t *testing.T) {
 	for _, p := range []string{"../Makefile", ciPath} {
 		raw, err := os.ReadFile(p)
