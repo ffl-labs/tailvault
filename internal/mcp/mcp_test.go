@@ -472,3 +472,45 @@ func TestZZNoSecretInAnyOutput(t *testing.T) {
 	}
 	t.Logf("scanned %d tool results", len(scanned))
 }
+
+// Two spellings of one header would otherwise be resolved by map order, and an
+// approval is bound to the headers.
+func TestHTTPRequestRefusesDuplicateHeaderNames(t *testing.T) {
+	e := newEnv(t)
+	cs := e.bootstrap().connect(t)
+	res, text := call(t, cs, "http_request", map[string]any{"service": "github", "method": "GET", "path": "/repos/acme/x",
+		"headers": map[string]any{"X-Mode": "a", "x-mode": "b"}})
+	if c := problemCode(t, res, text); c != contract.CodeInvalidRequest {
+		t.Fatalf("code %s: %s", c, text)
+	}
+}
+
+// request_approval names no body and no headers; the approval is consumed by
+// the http_request that has neither, and by no other.
+func TestPreRequestedApprovalIsConsumedByHTTPRequest(t *testing.T) {
+	e := newEnv(t)
+	cs := e.bootstrap().connect(t)
+	_, text := call(t, cs, "request_approval", map[string]any{"service": "github", "method": "DELETE", "path": "/repos/acme/x", "reason": "r"})
+	id := decode[map[string]any](t, text)["approval_id"].(string)
+	if rec := e.op("POST", "/v1/approvals/"+id+"/decide", map[string]any{"verdict": "approve", "scope": map[string]any{"mode": "once"}}); rec.Code != 204 {
+		t.Fatalf("decide: %d %s", rec.Code, rec.Body)
+	}
+	for i, tc := range []struct {
+		extra map[string]any
+		want  float64
+	}{
+		{map[string]any{"body": "{}"}, 202},
+		{map[string]any{"headers": map[string]any{"X-Force": "1"}}, 202},
+		{map[string]any{"reason": "now"}, 200},
+		{nil, 202}, // spent
+	} {
+		args := map[string]any{"service": "github", "method": "DELETE", "path": "/repos/acme/x"}
+		for k, v := range tc.extra {
+			args[k] = v
+		}
+		_, text := call(t, cs, "http_request", args)
+		if got := decode[map[string]any](t, text)["status"]; got != tc.want {
+			t.Fatalf("call %d: status %v, want %v: %s", i, got, tc.want, text)
+		}
+	}
+}

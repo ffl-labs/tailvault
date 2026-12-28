@@ -175,8 +175,11 @@ exits 19. Either add `--wait` (`curl`, `run`, `lease`, `secret create|rotate`;
 approves it, or poll `GET /v1/approvals/{id}` every `poll_after_s` seconds until
 `status` is `approved`, then repeat the original call. Approvals expire after 15
 minutes; a "window" approval covers the same rule for a limited time, a "once"
-approval exactly one call, and only for that exact request body (it is hash-bound;
-a changed body needs a new approval). Requests carrying a method-override header
+approval exactly one call, and only for that exact request body and headers (they
+are hash-bound; a changed body or header needs a new approval, only User-Agent,
+Traceparent, Tracestate, X-Request-Id and X-Correlation-Id may differ). A once
+approval you asked for with `POST /v1/approvals` covers only a call without a
+body, query string or extra headers. Requests carrying a method-override header
 (`X-HTTP-Method-Override` and similar) or a `_method` query parameter are refused
 with `invalid_request`. Humans decide with `tailvault approve` or the console.
 

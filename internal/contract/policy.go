@@ -225,6 +225,14 @@ const (
 	ActionSecret ActionKind = "secret"
 )
 
+// EmptyBodySHA256 and EmptyHeadersSHA256 are the Action hashes of a request
+// without a body and without bound headers. An approval requested ahead of time
+// carries them: it cannot describe either, so it covers only the plain request.
+const (
+	EmptyBodySHA256    = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+	EmptyHeadersSHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+)
+
 // Action is the input to PolicyEngine.Decide.
 type Action struct {
 	Kind    ActionKind `json:"kind"`
@@ -239,6 +247,11 @@ type Action struct {
 	// is bound to them, so it cannot be spent on a different payload (AUTH-2).
 	BodySHA256 string `json:"body_sha256,omitempty"`
 	BodyLen    int    `json:"body_len,omitempty"`
+	// HeadersSHA256 (hex) covers the agent's request headers as forwarded, apart
+	// from a few that only identify the client or trace the call; a once-approval
+	// is bound to it. HeadersPreview shows them with credentials masked.
+	HeadersSHA256  string `json:"headers_sha256,omitempty"`
+	HeadersPreview string `json:"headers_preview,omitempty"`
 	// ActionSecret: the secret path, the version awaiting activation, its
 	// keyed fingerprint, and whether the write creates or rotates. Never the value.
 	SecretPath    string `json:"secret_path,omitempty"`

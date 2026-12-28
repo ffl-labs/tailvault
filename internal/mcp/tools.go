@@ -334,6 +334,9 @@ func (s *session) httpRequest(ctx context.Context, _ *mcp.CallToolRequest, in ht
 		if hasCtl(k) || hasCtl(v) || strings.ContainsAny(k, " :") || k == "" {
 			return failResult(contract.NewProblem(contract.CodeInvalidRequest, "invalid header"))
 		}
+		if _, dup := req.Header[http.CanonicalHeaderKey(k)]; dup {
+			return failResult(contract.NewProblem(contract.CodeInvalidRequest, "header given twice: "+http.CanonicalHeaderKey(k)))
+		}
 		req.Header.Set(k, v) // the broker strips credential / hop-by-hop headers
 	}
 	req.Header.Del(contract.HeaderReason)

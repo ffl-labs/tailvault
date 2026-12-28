@@ -134,7 +134,7 @@ Each item names the mechanism so you can check it.
 4. **Policy-denied identity.** Policy is evaluated per request on the request-line method. The
    broker rejects method-override headers and `deny_query` parameters (default `_method`), `approve`
    rules match loosely on path variants (case, percent-escapes, `;param`), and a once-approval is
-   bound to the SHA-256 and length of the full request body. Other profiles' services, leases and
+   bound to the SHA-256 and length of the full request body and to the forwarded headers. Other profiles' services, leases and
    secrets are not visible to an agent. For agent-written secrets released by `use`
    (`tailvault run --secret`), the value must have been written by the caller's own profile; the
    writer's profile is recorded on each version and cannot be changed without the MK (it is part of the

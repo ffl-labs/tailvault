@@ -136,8 +136,18 @@ export function ApprovalCard({ a, selected, now, busy, onSelect, onAct }: { a: A
                 <dt className="text-muted">Body (full)</dt>
                 <dd>
                   <Mono className="break-all">sha256 {a.action.body_sha256}</Mono> · {a.action.body_len ?? 0} bytes
-                  {(a.action.body_len ?? 0) > 512 && <> · <Badge tone="warn">preview truncated</Badge></>}
+                  {a.action.body_preview?.endsWith('…') && <> · <Badge tone="warn">preview truncated</Badge></>}
                   <div className="text-muted text-xs">A once-approval is bound to this exact body hash. 15-minute approvals are not body-bound.</div>
+                </dd>
+              </>
+            )}
+            {a.action.headers_sha256 && (
+              <>
+                <dt className="text-muted">Headers</dt>
+                <dd>
+                  {a.action.headers_preview ? <Mono className="whitespace-pre-wrap break-all">{a.action.headers_preview}</Mono> : <span className="text-muted">none</span>}
+                  <div><Mono className="break-all">sha256 {a.action.headers_sha256}</Mono></div>
+                  <div className="text-muted text-xs">A once-approval is bound to these headers. User-Agent and trace ids are not shown or bound; 15-minute approvals are not header-bound.</div>
                 </dd>
               </>
             )}

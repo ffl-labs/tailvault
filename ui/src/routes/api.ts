@@ -22,7 +22,7 @@ export interface Approval {
   id: string
   agent_id: string
   kind: 'http' | 'lease' | 'enrollment' | 'secret'
-  action: { kind: 'http' | 'lease' | 'reveal' | 'secret'; secret_op?: 'create' | 'rotate' | 'use'; secret_path?: string; secret_version?: number; fingerprint?: string; service?: string; method?: string; path?: string; query?: string; lease?: string; body_preview?: string; body_sha256?: string; body_len?: number }
+  action: { kind: 'http' | 'lease' | 'reveal' | 'secret'; secret_op?: 'create' | 'rotate' | 'use'; secret_path?: string; secret_version?: number; fingerprint?: string; service?: string; method?: string; path?: string; query?: string; lease?: string; body_preview?: string; body_sha256?: string; body_len?: number; headers_sha256?: string; headers_preview?: string }
   rule_id?: string
   reason?: string
   status: 'pending' | 'approved' | 'denied' | 'expired' | 'consumed'

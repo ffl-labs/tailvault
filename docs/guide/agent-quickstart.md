@@ -399,6 +399,11 @@ When policy marks a request as needing a human, the broker answers **202** with
 original call. You can ask ahead of time with `POST /v1/approvals` and
 `{service, method, path, reason}` (or `{lease, reason}`). Approvals expire after 15 minutes.
 A *window* approval covers the same rule for a while; a *once* approval exactly one call.
+A *once* approval is bound to the method, path, query, body and request headers, so repeat the call
+unchanged, including `Content-Type`, `Accept` and `Idempotency-Key`. Only `User-Agent`, `Traceparent`,
+`Tracestate`, `X-Request-Id` and `X-Correlation-Id` may differ. One you asked for ahead of time covers
+only a call without a body, query string or extra headers (curl adds `Accept: */*`; `-H 'Accept:'`
+removes it). For anything else, make the call itself and wait on the approval id it returns.
 `--wait` (on `curl`, `run`, `lease`, `secret create` and `secret rotate`, bounded by
 `--wait-timeout`) polls for you and finishes the call once a human approves; a denial
 ends it with `approval_denied` (a timeout or expiry with `pending_approval`: ask again). The human side is the console inbox or

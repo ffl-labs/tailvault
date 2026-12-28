@@ -86,6 +86,11 @@ func (s *Server) requestApproval(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if act.Kind == contract.ActionHTTP {
+		// The request names no body and no headers, so that is what the operator
+		// approves. Left empty, these would match no request at all.
+		act.BodySHA256, act.HeadersSHA256 = contract.EmptyBodySHA256, contract.EmptyHeadersSHA256
+	}
 	ap, err := s.cfg.Approvals.Request(r.Context(), c, act, ruleID, reason)
 	if err != nil {
 		fail(w, err)

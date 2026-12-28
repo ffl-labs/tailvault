@@ -189,6 +189,9 @@ Initial development. No versions have been released yet. The current state:
   testcontrol shields test; before it the join had only run against fakes.
 
 ### Security
+- Once-approvals are bound to the forwarded request headers as well as the body; the console shows them with credentials masked.
+  Approvals requested ahead of time cover only a request without body, query string and bound headers. One header sent under two spellings
+  (`X-Mode`, `X_Mode`) is refused with `invalid_request`.
 
 - Hardening work is tracked in `docs/security` and the security-hardening addendum.
 - SEC-10 (STORE-4, AUTH-6, STORE-1, STORE-2): schema 0004. New versions use envelope AAD v2 (binds path,

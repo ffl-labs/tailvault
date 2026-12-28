@@ -37,6 +37,9 @@ operator-facing steps are in [`docs/guide/operator.md`](guide/operator.md) and
 - A **once** approval is bound to the SHA-256 and length of the **full** request body (not the redacted
   preview). The same call with a different body needs a new approval; the approval card in the console
   shows the body hash.
+- A **once** approval is also bound to the agent headers that are forwarded, except `User-Agent`,
+  `Traceparent`, `Tracestate`, `X-Request-Id` and `X-Correlation-Id`. The card shows the bound headers
+  with credentials masked, and their hash.
 - `approve` rules match loosely on path variants (case, percent-escapes, `;param`), so a variant of a
   gated path cannot skip approval.
 

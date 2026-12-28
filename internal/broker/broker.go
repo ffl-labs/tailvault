@@ -90,6 +90,7 @@ type call struct {
 // hop-by-hop and identity headers never forwarded upstream.
 var dropRequest = map[string]bool{
 	"Authorization": true, "Proxy-Authorization": true, "Cookie": true, "Cookie2": true,
+	"Content-Length":      true, // sent from the request's own length, never from the header
 	"Tailvault-Signature": true, "Forwarded": true, "X-Real-Ip": true,
 	"Range": true, "If-Range": true, // slices shorter than a pattern would defeat redaction
 	"Accept-Encoding": true, // we negotiate encoding ourselves so redaction sees plaintext
@@ -183,6 +184,14 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, pre *contract.Cal
 		return
 	}
 
+	// 2c. The agent headers that would go upstream, computed once for both the
+	// approval binding and the forwarding.
+	hdr, err := agentHeaders(r.Header, svc.Inject.Header)
+	if err != nil {
+		b.reject(w, r, c, err, "deny")
+		return
+	}
+
 	// 3. Policy.
 	action := contract.Action{
 		Kind: contract.ActionHTTP, Service: service, Method: c.method,
@@ -203,6 +212,7 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, pre *contract.Cal
 		r.Body = body
 		action.BodyPreview = preview
 		action.BodySHA256, action.BodyLen = sum, n
+		action.HeadersSHA256, action.HeadersPreview = bindHeaders(hdr)
 		ap, used, err := b.cfg.Approvals.Consume(r.Context(), caller, action, dec.RuleID)
 		if err != nil {
 			b.reject(w, r, c, err, "needs_approval")
@@ -228,7 +238,7 @@ func (b *Broker) serve(w http.ResponseWriter, r *http.Request, pre *contract.Cal
 		return
 	}
 
-	b.forward(w, r, c, svc, secretID)
+	b.forward(w, r, c, svc, secretID, hdr)
 }
 
 // splitPath turns "/b/github/repos/x" into ("github", "/repos/x").
@@ -348,8 +358,9 @@ func (b *Broker) loadSecret(ctx context.Context, c *call, svc contract.ServiceSp
 	return pt, nil
 }
 
-// forward injects the credential, sends the request and streams the reply.
-func (b *Broker) forward(w http.ResponseWriter, r *http.Request, c *call, svc contract.ServiceSpec, secretID string) {
+// forward injects the credential, sends the request with the agent headers hdr
+// (from agentHeaders) and streams the reply.
+func (b *Broker) forward(w http.ResponseWriter, r *http.Request, c *call, svc contract.ServiceSpec, secretID string, hdr http.Header) {
 	secret, err := b.loadSecret(r.Context(), c, svc, secretID)
 	if err != nil {
 		b.reject(w, r, c, err, "allow")
@@ -383,21 +394,7 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, c *call, svc co
 	}
 	out.Host = target.Host
 	out.ContentLength = r.ContentLength
-	for k, vv := range r.Header {
-		// CGI/WSGI/PHP/Rack map "_" and "-" to the same variable, so match on
-		// the underscore-normalised name (Tailscale_User_Login == Tailscale-User-Login).
-		ck := forwardName(k)
-		if dropRequest[ck] || dropRequestPrefix(ck) {
-			continue
-		}
-		// anything the Connection header names is hop-by-hop too
-		out.Header[ck] = append([]string(nil), vv...)
-	}
-	for _, f := range r.Header.Values("Connection") {
-		for _, name := range strings.Split(f, ",") {
-			out.Header.Del(strings.TrimSpace(name))
-		}
-	}
+	out.Header = hdr
 	if svc.Inject.Header != "" {
 		out.Header.Set(svc.Inject.Header, injected)
 	}

@@ -372,6 +372,7 @@ func TestNtfyAndWebhookNotifiers(t *testing.T) {
 	e.svc.OnNotifyError = func(err error) { mu.Lock(); nerr = append(nerr, err); mu.Unlock() }
 	act := del("/repos/x")
 	act.BodyPreview = "token=SUPERSECRET"
+	act.HeadersPreview = "X-Note: SUPERSECRET"
 	ap, err := e.svc.Request(ctx, agent("a1"), act, "r1", "why")
 	if err != nil {
 		t.Fatal(err)

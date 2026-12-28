@@ -124,3 +124,28 @@ describe('SecretsWrittenList', () => {
     expect(container.textContent).toContain('This agent has not written any secrets. To allow it, edit profile builder on the Policy page under Agent secret writes.')
   })
 })
+
+describe('ApprovalCard for an HTTP request', () => {
+  const http = (action: Partial<Approval['action']>): Approval => ({
+    ...secretApproval, kind: 'http', action: { kind: 'http', service: 'github', method: 'POST', path: '/x', body_sha256: 'b0d1', body_len: 9000, ...action },
+  })
+  const card = (a: Approval) => render(<ApprovalCard a={a} selected now={Date.now()} busy={false} onSelect={() => {}} onAct={() => {}} />).container
+
+  it('shows the bound headers and their hash', () => {
+    const c = card(http({ headers_sha256: 'abc123', headers_preview: 'Accept: text/html\nX-Vendor-Secret: ***' }))
+    expect(c.textContent).toContain('X-Vendor-Secret: ***')
+    expect(c.textContent).toContain('sha256 abc123')
+  })
+
+  it('says none when no header is bound, and nothing for approvals without a header hash', () => {
+    expect(card(http({ headers_sha256: 'abc123' })).textContent).toContain('Headersnone')
+    cleanup()
+    expect(card(http({})).textContent).not.toContain('Headers')
+  })
+
+  it('flags a preview as truncated only when it was cut', () => {
+    expect(card(http({ body_preview: '{"a":1…' })).textContent).toContain('preview truncated')
+    cleanup()
+    expect(card(http({ body_preview: '{"password":"***"}' })).textContent).not.toContain('preview truncated')
+  })
+})

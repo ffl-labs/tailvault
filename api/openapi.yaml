@@ -2834,6 +2834,9 @@ components:
         poll_after_s: { type: integer }
     ApprovalRequest:
       type: object
+      description: >-
+        An approval requested ahead of time names no body and no headers. Approved once, it covers only a
+        request without a body, query string and bound headers (see Action.headers_sha256).
       required: [reason]
       properties:
         service: { type: string }
@@ -2892,6 +2895,14 @@ components:
         body_len:
           type: integer
           description: Length in bytes of the full request body.
+        headers_sha256:
+          type: string
+          description: >-
+            http: hex SHA-256 of the forwarded request headers, except User-Agent, Traceparent, Tracestate,
+            X-Request-Id and X-Correlation-Id. A once-approval is bound to it.
+        headers_preview:
+          type: string
+          description: 'http: the bound headers, one "Name: value" per line, credentials masked, shortened.'
     Approval:
       type: object
       required: [id, agent_id, kind, action, status, scope, created_at, expires_at]

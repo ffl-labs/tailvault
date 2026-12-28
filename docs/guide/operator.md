@@ -975,6 +975,9 @@ The agent side is in the
 - Brokered requests carrying `X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override` (any `-`/`_` spelling) or a `_method` query parameter are refused with `invalid_request`. Set a service's `deny_query: [...]` to replace the default `[_method]` list. Query names are compared after PHP-style normalisation (leading spaces dropped, `.`/space/unmatched `[` mapped to `_`, `[..]` suffix stripped) and `;` is treated as a pair separator.
 - **Residual:** a `_method` field inside an `application/x-www-form-urlencoded` POST body is not inspected by the broker (the main Rails/Rack MethodOverride vector). Policies that gate on method should not allow form-encoded POSTs to Rack/Rails upstreams, or should require approval for them.
 - A once-approval is bound to the SHA-256 and length of the **full** request body (shown on the approval card). 15-minute approvals are not body-bound.
+- A once-approval is also bound to the forwarded request headers, names and values (the card shows them with credentials masked). `User-Agent`, `Traceparent`, `Tracestate`, `X-Request-Id` and `X-Correlation-Id` are not bound, so a retry may change them. 15-minute approvals are not header-bound.
+- An approval an agent requests ahead of time (`POST /v1/approvals`, MCP `request_approval`) names no body and no headers. Approved once, it covers only the plain request without a body, query string or bound headers.
+- A request that sends one forwarded header under two spellings (`X-Mode` and `X_Mode`) is refused with `invalid_request`.
 - `approve` rules match a case-folded, `;param`-stripped, fully percent-decoded path; `allow` rules stay strict and case-sensitive.
 
 ## Appendix A. Policy as YAML (Advanced)
