@@ -118,6 +118,9 @@ var dropResponse = map[string]bool{
 	"Connection": true, "Keep-Alive": true, "Proxy-Connection": true, "Te": true,
 	"Trailer": true, "Transfer-Encoding": true, "Upgrade": true,
 	"Content-Length": true, // redaction can change the length
+	// The policy of the upstream's host, not of the vault's: relayed, its
+	// includeSubDomains/preload would apply to the vault's own name.
+	"Strict-Transport-Security": true,
 }
 
 func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {

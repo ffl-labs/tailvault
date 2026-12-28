@@ -20,8 +20,12 @@ import (
 // ReadTimeout so a peer trickling a request body cannot hold the connection
 // open forever (INPUT-5). There is deliberately no WriteTimeout: broker
 // responses can be long-lived SSE streams, and those clear the read deadline
-// themselves once the request has been consumed.
+// themselves once the request has been consumed. With a TLS config (the HTTPS
+// listener) every response carries HSTS; the plain broker listener never does.
 func newHTTPServer(addr string, h http.Handler, tlsCfg *tls.Config) *http.Server {
+	if tlsCfg != nil {
+		h = withHSTS(h)
+	}
 	return &http.Server{
 		Addr: addr, Handler: h, TLSConfig: tlsCfg,
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -29,6 +33,17 @@ func newHTTPServer(addr string, h http.Handler, tlsCfg *tls.Config) *http.Server
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
+}
+
+// hstsValue covers this host only: no includeSubDomains and no preload, because
+// sibling names on the tailnet are not ours to set policy for.
+const hstsValue = "max-age=31536000"
+
+func withHSTS(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Strict-Transport-Security", hstsValue)
+		next.ServeHTTP(w, r)
+	})
 }
 
 // listenHosts returns the node's tailnet addresses when at least one of the
