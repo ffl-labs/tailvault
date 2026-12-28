@@ -401,6 +401,13 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, c *call, svc co
 		out.Header.Set(svc.Inject.Header, injected)
 	}
 
+	if r.Method != http.MethodHead {
+		// Asking explicitly stops Go's transport from undoing gzip on its own:
+		// it reads only the first Content-Encoding line and then deletes them
+		// all, which would hide a second coding from the check below.
+		out.Header.Set("Accept-Encoding", "gzip")
+	}
+
 	resp, err := b.cfg.Upstream.Do(out, svc)
 	if err != nil {
 		p := contract.AsProblem(err)
@@ -414,7 +421,8 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, c *call, svc co
 	defer resp.Body.Close()
 
 	// An encoded body would hide the secret from the redactor.
-	if ce := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding"))); ce != "" && ce != "identity" {
+	gzipped, ok := contentCoding(resp.Header)
+	if !ok {
 		b.reject(w, r, c, contract.NewProblem(contract.CodeUpstreamError, "upstream sent an unsupported content-encoding"), "allow")
 		return
 	}
@@ -439,7 +447,11 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, c *call, svc co
 	var sent int64
 	var copyErr error
 	if hasBody {
-		sent, copyErr = streamRedacted(w, resp.Body, red)
+		var src io.Reader = resp.Body
+		if gzipped {
+			src = &gunzipReader{src: resp.Body}
+		}
+		sent, copyErr = streamRedacted(w, src, red)
 	}
 	c.meta["upstream_status"] = resp.StatusCode
 	status := resp.StatusCode
