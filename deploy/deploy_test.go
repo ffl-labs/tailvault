@@ -262,6 +262,7 @@ func TestDockerfile(t *testing.T) {
 		"gcr.io/distroless/static", "USER 65532:65532", "EXPOSE 8443 8080",
 		`ENTRYPOINT ["/usr/local/bin/tailvault"]`, "CGO_ENABLED=0",
 		`CMD ["server", "--listen", ":8443", "--broker-http", ":8080"]`,
+		`org.opencontainers.image.licenses="Apache-2.0"`, // must match LICENSE
 	} {
 		if !strings.Contains(df, want) {
 			t.Errorf("Dockerfile missing %q", want)

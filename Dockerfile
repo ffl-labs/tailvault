@@ -34,7 +34,7 @@ RUN mkdir -p /out/download \
 FROM ${RUNTIME_IMAGE}
 LABEL org.opencontainers.image.title="tailvault" \
       org.opencontainers.image.description="Tailscale-native secrets vault broker for AI agents" \
-      org.opencontainers.image.licenses="NOASSERTION"
+      org.opencontainers.image.licenses="Apache-2.0"
 COPY --from=build /out/tailvault /usr/local/bin/tailvault
 COPY --from=build /out/download /usr/share/tailvault/download
 # Seeds the named volume with a directory the nonroot user owns.
