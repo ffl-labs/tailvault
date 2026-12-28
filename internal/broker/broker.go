@@ -19,11 +19,9 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ffl-labs/tailvault/internal/contract"
 )
@@ -388,7 +386,7 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, c *call, svc co
 	for k, vv := range r.Header {
 		// CGI/WSGI/PHP/Rack map "_" and "-" to the same variable, so match on
 		// the underscore-normalised name (Tailscale_User_Login == Tailscale-User-Login).
-		ck := http.CanonicalHeaderKey(strings.ReplaceAll(k, "_", "-"))
+		ck := forwardName(k)
 		if dropRequest[ck] || dropRequestPrefix(ck) {
 			continue
 		}
@@ -616,18 +614,14 @@ func (b *Broker) appendAudit(ctx context.Context, c *call, status int, bytes int
 	return b.cfg.Audit.Append(context.WithoutCancel(ctx), ev)
 }
 
-const previewMax = 512
-
-var sensitiveJSON = regexp.MustCompile(`(?i)("(?:[^"\\]*(?:password|passwd|secret|token|api[_-]?key|authorization|credential)[^"\\]*)"\s*:\s*)"(?:[^"\\]|\\.)*"`)
-
 // maxApprovalBody bounds the body buffered for hashing; it matches the agent
 // authn limit (authn.DefaultMaxBody), so a legitimate request never hits it.
 const maxApprovalBody = 10 << 20
 
 // peekBody buffers the whole request body so a once-approval can be bound to
 // its SHA-256 and length (AUTH-2). It returns a body that still yields the
-// complete original content, a secret-masked preview of the first previewMax
-// bytes for the approval card, the hex SHA-256 of the full body and its length.
+// complete original content, a secret-masked preview of at most previewMax bytes
+// for the approval card, the hex SHA-256 of the full body and its length.
 func peekBody(r *http.Request) (io.ReadCloser, string, string, int, error) {
 	if r.Body == nil || r.Body == http.NoBody {
 		sum := sha256.Sum256(nil)
@@ -642,28 +636,7 @@ func peekBody(r *http.Request) (io.ReadCloser, string, string, int, error) {
 	}
 	_ = r.Body.Close()
 	sum := sha256.Sum256(all)
-	body := io.NopCloser(bytes.NewReader(all))
-	buf := all
-	if len(buf) > previewMax {
-		buf = buf[:previewMax]
-	}
-	n := len(buf)
-	if !utf8.Valid(buf) {
-		// A cut multi-byte rune at the boundary is fine; binary is not.
-		trim := buf
-		for i := 0; i < 3 && len(trim) > 0 && !utf8.Valid(trim); i++ {
-			trim = trim[:len(trim)-1]
-		}
-		if !utf8.Valid(trim) {
-			return body, "[binary body, " + strconv.Itoa(len(all)) + " bytes]", hex.EncodeToString(sum[:]), len(all), nil
-		}
-		buf = trim
-	}
-	pv := sensitiveJSON.ReplaceAllString(string(buf), `${1}"***"`)
-	if len(all) > n {
-		pv += "…"
-	}
-	return body, pv, hex.EncodeToString(sum[:]), len(all), nil
+	return io.NopCloser(bytes.NewReader(all)), bodyPreview(r.Header, all), hex.EncodeToString(sum[:]), len(all), nil
 }
 
 // methodOverrideHeaders are headers upstreams read as a replacement request
@@ -678,7 +651,7 @@ var methodOverrideHeaders = map[string]bool{
 // the service's deny_query (default [_method]).
 func methodOverride(r *http.Request, svc contract.ServiceSpec) string {
 	for k := range r.Header {
-		if methodOverrideHeaders[http.CanonicalHeaderKey(strings.ReplaceAll(k, "_", "-"))] {
+		if methodOverrideHeaders[forwardName(k)] {
 			return k
 		}
 	}
