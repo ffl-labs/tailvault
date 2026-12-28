@@ -146,7 +146,9 @@ Each item names the mechanism so you can check it.
    rotate cannot be used to test guesses against another writer's value.
 5. **Leakage of secrets into logs and replies via the broker.** The broker injects the credential
    itself and scans upstream responses, replacing the secret with `[REDACTED]` in raw, URL-encoded,
-   hex, JSON-escaped and base64 (three alignments, standard and URL-safe) forms. It strips `Range`
+   hex, JSON-escaped (including `\uXXXX`), HTML-escaped and base64 (three alignments, standard and
+   URL-safe, also when escaped or line-wrapped) forms; nested encodings are not covered in general,
+   and the `Redactor` doc comment has the exact set. It strips `Range`
    and `Accept-Encoding` from agent requests and rejects compressed upstream bodies it cannot scan,
    so slicing and encoding cannot hide a secret. Redaction runs on streamed bodies. Every call
    writes one audit event. The server never logs secret values; leases and MCP/`--json` output

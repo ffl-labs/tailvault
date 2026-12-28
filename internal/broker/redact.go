@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"unicode/utf8"
 )
 
 // Marker replaces every redacted byte sequence.
@@ -21,87 +22,137 @@ const Marker = "[REDACTED]"
 // raw form is always redacted regardless of length.
 const minDerived = 4
 
-// Redactor replaces occurrences of a secret in every encoding an upstream is
-// likely to echo it in: raw, URL-encoded (query, path and fully percent-
-// encoded, both hex cases), hex, JSON-escaped, and standard/URL-safe base64 at
-// all three byte alignments (so the secret is caught inside a larger base64
-// blob such as "Basic base64(user:secret)").
+// Redactor replaces occurrences of a secret in the encodings an upstream is
+// likely to echo it in. The supported set is:
+//
+//   - the raw secret, whatever its length;
+//   - for secrets of at least minDerived bytes, the secret with every character
+//     independently written as itself or in any one of these forms: %XX (and
+//     '+' for a space); a JSON escape, either \uXXXX (surrogate pairs beyond the
+//     BMP) or \" \\ \/ \b \f \n \r \t; an HTML character reference, either decimal
+//     (&#43;) or hex (&#x2B;) with at most maxRefDigits digits, or one of &amp;
+//     &lt; &gt; &quot; &apos; &plus; &sol; &equals;. Hex digits match in either
+//     case. Bytes of a non-ASCII character may also be escaped one by one, as
+//     happens when UTF-8 is read as Latin-1;
+//   - lower- and upper-case hex;
+//   - standard and URL-safe base64 at all three byte alignments (so the secret
+//     is caught inside a larger blob such as "Basic base64(user:secret)"), with
+//     each base64 character in any of the forms above and at most one line
+//     break (LF or CRLF, itself literal or in any of those forms) between two
+//     consecutive characters.
+//
+// Each character is decoded once. Double or nested encodings (JSON inside a
+// JSON string, base64 of an escaped secret, percent-encoded HTML references,
+// ...) are not covered in general, nor is any encoding not listed here.
+//
+// Where a literal and an escaped reading are both possible (the secret itself
+// contains a backslash, percent sign or ampersand) both are followed. The
+// leftmost match wins, and of those the longest.
+//
+// A Redactor is immutable and safe for concurrent use.
 type Redactor struct {
-	pats   [][]byte
-	tol    [][]byte // raw secrets, also matched in any percent-encoding (see tolMatch)
-	maxLen int
-	first  [256]bool
+	pats   []pattern
+	starts [256][]int32 // patterns that can start with a given byte
+	marks  int          // size of scanner.marks
+}
+
+// pattern is a sequence of units, each matched by a trie of its encodings.
+type pattern struct {
+	units []*trie
+	wrap  bool // a line break may precede every unit but the first
+	marks int  // offset of this pattern in scanner.marks
 }
 
 // NewRedactor builds a Redactor for secrets. Empty secrets are ignored.
 func NewRedactor(secrets ...[]byte) *Redactor {
 	r := &Redactor{}
 	seen := map[string]bool{}
-	add := func(p []byte, derived bool) {
-		if len(p) == 0 || (derived && len(p) < minDerived) || seen[string(p)] {
-			return
-		}
-		seen[string(p)] = true
-		r.pats = append(r.pats, p)
-		if len(p) > r.maxLen {
-			r.maxLen = len(p)
-		}
-		r.first[p[0]] = true
-	}
 	for _, s := range secrets {
 		if len(s) >= minDerived {
-			r.tol = append(r.tol, append([]byte(nil), s...))
-			r.first[s[0]] = true
-			r.first['%'] = true
-			if s[0] == ' ' {
-				r.first['+'] = true
-			}
+			r.add(seen, "text:"+string(s), textUnits(s), false)
 		}
 		for _, v := range variants(s) {
-			add(v.b, v.derived)
+			if v.derived && len(v.b) < minDerived {
+				continue
+			}
+			units := make([]*trie, len(v.b))
+			for i, c := range v.b {
+				if v.base64 {
+					units[i] = byteTrie(c)
+				} else {
+					units[i] = literalTrie(c)
+				}
+			}
+			kind := "exact:"
+			if v.base64 {
+				kind = "base64:"
+			}
+			r.add(seen, kind+string(v.b), units, v.base64)
 		}
 	}
 	return r
 }
 
+func (r *Redactor) add(seen map[string]bool, key string, units []*trie, wrap bool) {
+	if len(units) == 0 || seen[key] {
+		return
+	}
+	seen[key] = true
+	for _, e := range units[0].nodes[0].edges {
+		r.starts[e.b] = append(r.starts[e.b], int32(len(r.pats)))
+	}
+	r.pats = append(r.pats, pattern{units: units, wrap: wrap, marks: r.marks})
+	r.marks += len(units) * numPhases
+}
+
 type variant struct {
 	b       []byte
 	derived bool
+	base64  bool
 }
 
+// variants lists the encodings of s that are matched as fixed strings, and its
+// base64 forms. For secrets of minDerived bytes or more, the URL and JSON forms
+// that textUnits already covers are left out.
 func variants(s []byte) []variant {
 	if len(s) == 0 {
 		return nil
 	}
-	out := []variant{{append([]byte(nil), s...), false}}
-	d := func(str string) { out = append(out, variant{[]byte(str), true}) }
+	var out []variant
+	d := func(str string) { out = append(out, variant{b: []byte(str), derived: true}) }
 	str := string(s)
 
-	d(url.QueryEscape(str))
-	d(url.PathEscape(str))
 	d(strings.ToLower(url.QueryEscape(str)))
 	d(strings.ToLower(url.PathEscape(str)))
-	var up, lo strings.Builder
-	for _, c := range s {
-		h := hex.EncodeToString([]byte{c})
-		up.WriteString("%" + strings.ToUpper(h))
-		lo.WriteString("%" + h)
-	}
-	d(up.String())
-	d(lo.String())
 	d(hex.EncodeToString(s))
 	d(strings.ToUpper(hex.EncodeToString(s)))
+	if len(s) < minDerived {
+		out = append(out, variant{b: append([]byte(nil), s...)})
+		d(url.QueryEscape(str))
+		d(url.PathEscape(str))
+		var up, lo strings.Builder
+		for _, c := range s {
+			h := hex.EncodeToString([]byte{c})
+			up.WriteString("%" + strings.ToUpper(h))
+			lo.WriteString("%" + h)
+		}
+		d(up.String())
+		d(lo.String())
+	}
 
-	for _, esc := range []bool{false, true} {
-		var b bytes.Buffer
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(esc)
-		if enc.Encode(str) == nil {
-			j := strings.TrimSpace(b.String())
-			if len(j) >= 2 {
-				j = j[1 : len(j)-1]
-				d(j)
-				d(strings.ReplaceAll(j, "/", `\/`)) // PHP-style escaped slash
+	// encoding/json replaces invalid UTF-8, which textUnits does not model.
+	if len(s) < minDerived || !utf8.Valid(s) {
+		for _, esc := range []bool{false, true} {
+			var b bytes.Buffer
+			enc := json.NewEncoder(&b)
+			enc.SetEscapeHTML(esc)
+			if enc.Encode(str) == nil {
+				j := strings.TrimSpace(b.String())
+				if len(j) >= 2 {
+					j = j[1 : len(j)-1]
+					d(j)
+					d(strings.ReplaceAll(j, "/", `\/`)) // PHP-style escaped slash
+				}
 			}
 		}
 	}
@@ -119,7 +170,7 @@ func variants(s []byte) []variant {
 				start = 0
 			}
 			if start < end && end <= len(e) {
-				d(e[start:end])
+				out = append(out, variant{b: []byte(e[start:end]), derived: true, base64: true})
 			}
 		}
 	}
@@ -129,118 +180,13 @@ func variants(s []byte) []variant {
 // Empty reports whether r redacts nothing.
 func (r *Redactor) Empty() bool { return len(r.pats) == 0 }
 
-func hexVal(c byte) int {
-	switch {
-	case c >= '0' && c <= '9':
-		return int(c - '0')
-	case c >= 'a' && c <= 'f':
-		return int(c-'a') + 10
-	case c >= 'A' && c <= 'F':
-		return int(c-'A') + 10
-	}
-	return -1
-}
-
-// tolMatch matches secret against b where every secret byte may appear as
-// itself, as %XX (hex in either case) or, for a space, as '+'. This covers
-// every URL encoder (Go, Python quote, encodeURIComponent, mixed case).
-// It returns the matched length of b, or partial=true when b ended while
-// still consistent with the secret.
-func tolMatch(b, secret []byte) (n int, partial bool) {
-	i := 0
-	for _, c := range secret {
-		if i >= len(b) {
-			return 0, true
-		}
-		switch {
-		case b[i] == c:
-			i++
-		case c == ' ' && b[i] == '+':
-			i++
-		case b[i] == '%':
-			if i+1 >= len(b) {
-				return 0, true
-			}
-			h := hexVal(b[i+1])
-			if h < 0 {
-				return 0, false
-			}
-			if i+2 >= len(b) {
-				return 0, h == int(c>>4)
-			}
-			l := hexVal(b[i+2])
-			if l < 0 || h<<4|l != int(c) {
-				return 0, false
-			}
-			i += 3
-		default:
-			return 0, false
-		}
-	}
-	return i, false
-}
-
-// match returns the length of the longest pattern that is a prefix of b, and
-// whether b is a proper prefix of some (longer) pattern, i.e. more input could
-// still complete a match.
-func (r *Redactor) match(b []byte) (n int, partial bool) {
-	for _, p := range r.pats {
-		if len(b) >= len(p) {
-			if len(p) > n && bytes.Equal(b[:len(p)], p) {
-				n = len(p)
-			}
-		} else if bytes.Equal(b, p[:len(b)]) {
-			partial = true
-		}
-	}
-	for _, sec := range r.tol {
-		m, p := tolMatch(b, sec)
-		if m > n {
-			n = m
-		}
-		if p {
-			partial = true
-		}
-	}
-	return n, partial
-}
-
-// scan redacts buf. Unless final, a trailing run that could still become a
-// match is returned as hold rather than emitted.
-func (r *Redactor) scan(buf []byte, final bool, out []byte) (res, hold []byte) {
-	i := 0
-	for i < len(buf) {
-		if !r.first[buf[i]] {
-			j := i + 1
-			for j < len(buf) && !r.first[buf[j]] {
-				j++
-			}
-			out = append(out, buf[i:j]...)
-			i = j
-			continue
-		}
-		n, partial := r.match(buf[i:])
-		if partial && !final {
-			return out, buf[i:]
-		}
-		if n > 0 {
-			out = append(out, Marker...)
-			i += n
-			continue
-		}
-		out = append(out, buf[i])
-		i++
-	}
-	return out, nil
-}
-
 // Bytes redacts a complete buffer (e.g. a header value).
 func (r *Redactor) Bytes(b []byte) []byte {
 	if r.Empty() {
 		return b
 	}
-	out, _ := r.scan(b, true, make([]byte, 0, len(b)))
-	return out
+	s := scanner{r: r, buf: b}
+	return s.scan(true, make([]byte, 0, len(b)))
 }
 
 // String redacts a complete string.
@@ -255,29 +201,25 @@ func (r *Redactor) String(s string) string {
 // still caught. Only the shortest tail that could still grow into a match is
 // held back, so ordinary SSE events are forwarded without waiting.
 type Writer struct {
-	r    *Redactor
-	w    io.Writer
-	hold []byte
-	buf  []byte
-	n    int64 // bytes written downstream
+	s scanner
+	w io.Writer
+	n int64 // bytes written downstream
 }
 
 // NewWriter wraps w. Call Close to flush the held tail.
-func (r *Redactor) NewWriter(w io.Writer) *Writer { return &Writer{r: r, w: w} }
+func (r *Redactor) NewWriter(w io.Writer) *Writer { return &Writer{s: scanner{r: r}, w: w} }
 
 // Written returns the number of bytes passed downstream so far.
 func (w *Writer) Written() int64 { return w.n }
 
 func (w *Writer) Write(p []byte) (int, error) {
-	if w.r.Empty() {
+	if w.s.r.Empty() {
 		n, err := w.w.Write(p)
 		w.n += int64(n)
 		return n, err
 	}
-	w.buf = append(w.buf[:0], w.hold...)
-	w.buf = append(w.buf, p...)
-	out, hold := w.r.scan(w.buf, false, make([]byte, 0, len(w.buf)))
-	w.hold = append(w.hold[:0], hold...)
+	w.s.buf = append(w.s.buf, p...)
+	out := w.s.scan(false, make([]byte, 0, len(w.s.buf)))
 	if len(out) > 0 {
 		n, err := w.w.Write(out)
 		w.n += int64(n)
@@ -291,11 +233,11 @@ func (w *Writer) Write(p []byte) (int, error) {
 // Close flushes anything held back (a partial prefix of a secret that never
 // completed is not a secret and is emitted as is).
 func (w *Writer) Close() error {
-	if len(w.hold) == 0 {
+	if len(w.s.buf) == 0 {
 		return nil
 	}
-	out, _ := w.r.scan(w.hold, true, nil)
-	w.hold = nil
+	out := w.s.scan(true, nil)
+	w.s = scanner{r: w.s.r}
 	n, err := w.w.Write(out)
 	w.n += int64(n)
 	return err
