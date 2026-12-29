@@ -43,7 +43,7 @@ the `release` job `contents`, `packages`, `id-token` and `attestations: write`),
 | `ci` / `govulncheck` | govulncheck (pinned in `tools/`) | a reachable known vulnerability | `make govulncheck` |
 | `ci` / `test` | `go test -race ./...`, then the p95 broker-overhead gate | a test fails or a data race | `make test e2e-p95` |
 | `ci` / `docs-drift` | the `TestDrift*` doc-drift tests | docs disagree with commands, error codes or OpenAPI routes | `go test -run '^TestDrift' ./cmd/tailvault` |
-| `ci` / `build` | `go build` and `go vet` on ubuntu, macOS (Intel) and Windows, amd64 | code that does not compile or vet on one OS | `GOOS=windows go vet ./...` |
+| `ci` / `build` | `go build` and `go vet` on ubuntu, macOS (Apple Silicon runner) and Windows, all with GOARCH=amd64 | code that does not compile or vet on one OS | `GOOS=windows go vet ./...` |
 | `ci` / `cross-build` | builds `cmd/tailvault` for linux, darwin and windows on amd64 and arm64 | a target does not compile | |
 | `ci` / `ui` | `make ui-test`: typecheck, vitest, Playwright e2e, passkey journey (needs Go as well as Node: the journey runs `go run`) | any UI test fails | `make ui-test` |
 | `ci` / `openapi` | redocly lint of `api/openapi.yaml` | a lint error | `make openapi-lint` |

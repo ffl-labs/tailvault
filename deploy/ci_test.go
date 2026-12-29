@@ -292,7 +292,7 @@ func TestCIRequiredJobsPresent(t *testing.T) {
 	}
 	// build: the OS matrix is checked on the decoded strategy, not the raw text.
 	oses, _ := w.Jobs["build"].Strategy.Matrix["os"].([]any)
-	for _, want := range []string{"windows-latest", "macos-15-intel"} {
+	for _, want := range []string{"windows-latest", "macos-latest"} {
 		got := false
 		for _, o := range oses {
 			if o == want {
