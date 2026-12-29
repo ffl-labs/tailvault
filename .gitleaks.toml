@@ -40,6 +40,9 @@ regexes = [
   # The two age identities used by the unseal test and the v1.0 recovery-kit fixture.
   '''^AGE-SECRET-KEY-1H372F0Z9DGU8M7XAXTKZ5UZ6DZ7APCTP4QU4KT833A9Q5USRF9EQMUMSH8$''',
   '''^AGE-SECRET-KEY-1QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ$''',
+  # Throwaway age identity and wrapped-key value of the frozen v0.1.0-format1 backup fixture.
+  '''^AGE\-SECRET\-KEY\-1ZAM4X63V48A3DJXA7L4V2KPXXCLSTP8FULXHJX7346LZS00Y4P0QD9NXCN$''',
+  '''^AiYsVEmqEZvU6dtGklseEgzsbeFWfkCIcp8RAs1zoJRyNj7Dl7s7L6MmDGNlGEh5BOO2R7QIWIFj85HiIg==$''',
 ]
 
 # False positives of generic-api-key in docs, the built UI and the policy tests.

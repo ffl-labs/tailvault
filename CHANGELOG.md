@@ -15,12 +15,14 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-30
+
 First public release. Everything below is new in this release; nothing was shipped before it.
 
 ### Known limitations
 
 - **Beta:** tsnet mode and the MagicDNS-certificate quickstart steps are not yet live-verified on a public tailnet.
-- The release workflow's signing, provenance and image steps were rehearsed on the release candidates `v0.0.0-rc.1` to `v0.0.0-rc.5`; check any artifact yourself with `docs/VERIFYING.md`.
+- The release workflow's signing, provenance and image steps were rehearsed on release candidates before this tag; check any artifact yourself with `docs/VERIFYING.md`.
 - Alpha: single operator and single vault (no multi-user roles, SSO or HA); experimental surfaces listed in `docs/stability.md` can change in any release; the security review so far is internal only (`docs/security-review-2026.md`).
 - The macOS build runs in a separate, non-gating workflow (`ci-macos`); the server and keyd are supported on Linux only; the Helm chart is experimental.
 

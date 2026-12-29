@@ -105,8 +105,8 @@ Requirements: push access to `main`, a clean checkout of `main`, Go as pinned in
    git push origin vX.Y.Z
    ```
 
-   Pre-release tags (`vX.Y.Z-rc.1`) publish as GitHub pre-releases and need their own
-   `## [X.Y.Z-rc.1]` changelog section.
+   Pre-release tags (`vX.Y.Z-rc.1`) publish as GitHub pre-releases; their notes come from a
+   `## [X.Y.Z-rc.1]` changelog section if present, otherwise from the `## [X.Y.Z]` section they rehearse.
 
    The `release` workflow is gated. Nothing is published unless: the tag matches
    `vMAJOR.MINOR.PATCH[-prerelease]`; the tagged commit is reachable from `main`; the full `ci`
