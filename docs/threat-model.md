@@ -234,9 +234,9 @@ and replace the recovery kit.
 *Why:* `tailvault run --secret ...` and `--lease ...` put the credential in the child's environment
 (and lease files in a `0600` file in a `0700` temp dir), and the CLI deliberately keeps it out of its
 own stdout, logs and `--json` output. Linux lets any process of the same user (or root) read
-`/proc/<pid>/environ`, `ptrace` the child, or read its temp files. The code does not set
-`PR_SET_DUMPABLE`, use ptrace restrictions or a private namespace. TODO(verify): confirm no
-hardening was added on your build (grep for `dumpable` and `ptrace` in `internal/cli`).
+`/proc/<pid>/environ`, `ptrace` the child, or read its temp files. The server and `keyd`
+set `PR_SET_DUMPABLE=0` and a zero core limit (`internal/hardening`), but the CLI and the `run` child do
+not, and nothing applies ptrace restrictions or a private namespace to the child.
 
 *Mitigation:* run agents and `run` children as dedicated users; set `kernel.yama.ptrace_scope` to
 `1` or higher (blocks ptrace but not same-user environ reads); put untrusted code in a separate

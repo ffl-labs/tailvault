@@ -159,5 +159,5 @@ release workflow. Report it privately as described in [`SECURITY.md`](../SECURIT
 - `make release-local-verify` rehearses checksums, SBOMs and the `sha256sum`/`cosign verify-blob`
   commands offline, with a throwaway key instead of OIDC. It cannot prove the certificate
   identity, the Rekor entry, the image steps or the provenance attestation; only a run of the
-  workflow on a pre-release tag (for example `v0.0.0-rc.1` on a test repository) does. Run every
-  command in this page against that run before the first public tag.
+  workflow on a release candidate tag (for example `vX.Y.Z-rc.1`) does. Run every command in this
+  page against that run before the final tag.

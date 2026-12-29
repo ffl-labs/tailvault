@@ -22,7 +22,7 @@ and the CLI.
 
 > **Alpha software. Do not rely on it for production secrets yet.**
 >
-> - There is no tagged release. Until 1.0, minor releases may contain breaking changes to the CLI,
+> - Until 1.0, minor releases may contain breaking changes to the CLI,
 >   `--json` output, HTTP API, MCP tools, policy schema, configuration and on-disk format.
 > - Surfaces marked *experimental* in [`docs/stability.md`](docs/stability.md) can change in any
 >   release without a deprecation window. Pin an exact version if you build on one.
@@ -121,6 +121,10 @@ A real deployment has two tailnet nodes (the vault and `keyd`) plus an agent hos
 sidecar procedure. Hostnames and addresses below are
 placeholders; substitute your own.
 
+> **Beta:** tsnet mode (the default) and the MagicDNS-certificate steps below are not yet live-verified on a
+> public tailnet ([`CHANGELOG.md`](CHANGELOG.md), Known limitations). The sidecar mode in
+> [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md) is the better-trodden path.
+>
 > **What was tested.** Install, `keyd init`, starting `keyd` and CLI parsing were run from a
 > clean temporary directory. Steps 4 to 6 (including the tsnet auth-key setup in step 4) need a tailnet with the policy below and tagged nodes,
 > which a bare machine lacks, so they were not run end to end for this README; they follow the
@@ -138,14 +142,25 @@ placeholders; substitute your own.
 **1. Install** (on each host)
 
 ```sh
-# Once the module is published at this path:
-go install github.com/ffl-labs/tailvault/cmd/tailvault@latest
+# A release archive (linux/amd64 shown; other platforms are in the release assets).
+# Verify it first: docs/VERIFYING.md.
+VERSION=0.1.0
+curl -fsSLO "https://github.com/ffl-labs/tailvault/releases/download/v${VERSION}/tailvault_${VERSION}_linux_amd64.tar.gz"
+tar -xzf "tailvault_${VERSION}_linux_amd64.tar.gz" tailvault
+./tailvault version
 
-# Today, from a checkout (there is no tagged release yet):
+# Or with Go:
+go install github.com/ffl-labs/tailvault/cmd/tailvault@v0.1.0
+
+# Or from a checkout:
 git clone https://github.com/ffl-labs/tailvault && cd tailvault
 CGO_ENABLED=0 go build -trimpath -o tailvault ./cmd/tailvault
 ./tailvault version
 ```
+
+The container image is `ghcr.io/ffl-labs/tailvault` (see [`docs/deploy.md`](docs/deploy.md)); verify it by digest as
+described in [`docs/VERIFYING.md`](docs/VERIFYING.md). The steps below call the binary as `./tailvault` (or
+`tailvault` once it is on your `PATH`).
 
 **2. Tailnet policy.** Merge into your access policy (full file:
 [`deploy/tailnet-policy.hujson`](deploy/tailnet-policy.hujson)). Tags do not support wildcards, so

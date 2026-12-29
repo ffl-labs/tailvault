@@ -10,7 +10,7 @@ guides live in `docs/integrations/` (not `docs/guide/`); `tailvault skill instal
 `deploy/hermes-integration` was deleted (DECIDE 1a).
 
 Hard rule for everything this work produces: no real hostnames, IPs, tailnet names, secret names or
-secret values. Placeholders only (see [Placeholder convention](#placeholder-convention)).
+secret values. Placeholders only (see [Placeholder convention](#5-placeholder-convention)).
 
 ## 1. Inventory of `deploy/hermes-integration`
 

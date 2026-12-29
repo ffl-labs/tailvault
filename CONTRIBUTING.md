@@ -41,14 +41,16 @@ the `release` job `contents`, `packages`, `id-token` and `attestations: write`),
 |---|---|---|---|
 | `ci` / `lint` | gofmt, SPDX license headers, staticcheck | unformatted code, a missing license header or a staticcheck finding | `make fmt-check license-check staticcheck` |
 | `ci` / `govulncheck` | govulncheck (pinned in `tools/`) | a reachable known vulnerability | `make govulncheck` |
-| `ci` / `test` | `go test -race ./...`, then the p95 broker-overhead gate | a test fails or a data race | `make test e2e-p95` |
+| `ci` / `test` | `CGO_ENABLED=1 go test -race -timeout 30m ./...` against a `postgres:18.3` service container (`TAILVAULT_TEST_PG_DSN`, used by `internal/lease/pg`), then the p95 broker-overhead gate | a test fails or a data race | `make test e2e-p95` |
 | `ci` / `docs-drift` | the `TestDrift*` doc-drift tests | docs disagree with commands, error codes or OpenAPI routes | `go test -run '^TestDrift' ./cmd/tailvault` |
-| `ci` / `build` | `go build` and `go vet` on ubuntu and Windows, amd64 (macOS: the separate `ci-macos` workflow, not a release gate) | code that does not compile or vet on one OS | `GOOS=windows go vet ./...` |
+| `ci` / `build` | `go build` and `go vet` on ubuntu and Windows, amd64 | code that does not compile or vet on one OS | `GOOS=windows go vet ./...` |
+| `ci-macos` / `build-macos` | `go build` and `go vet` on `macos-latest` with `GOARCH=amd64`; a separate workflow that is not a release gate and not called by `release` | code that does not compile or vet on macOS | `GOOS=darwin GOARCH=amd64 go vet ./...` |
 | `ci` / `cross-build` | builds `cmd/tailvault` for linux, darwin and windows on amd64 and arm64 | a target does not compile | |
 | `ci` / `ui` | `make ui-test`: typecheck, vitest, Playwright e2e, passkey journey (needs Go as well as Node: the journey runs `go run`) | any UI test fails | `make ui-test` |
 | `ci` / `openapi` | redocly lint of `api/openapi.yaml` | a lint error | `make openapi-lint` |
 | `ci` / `repro` | `scripts/repro-build.sh`: two `goreleaser build`s (the release flags, incl. commit and date) from two worktrees with separate build caches; compares sha256. A negative control (`REPRO_PERTURB=1`) must be detected. | hashes differ, or the control is not detected | `make repro` |
 | `leak-gate` | gitleaks over full history, generic `*.ts.net`/CGNAT check, private denylist hook ([`docs/ci.md`](docs/ci.md)) | a secret or homelab identifier is committed | `make leakcheck` |
+| `dependency-submission` | submits the selected Go module versions to GitHub's dependency graph on pushes to `main` | tool error | |
 | `code-scanning` / `codeql` | CodeQL for `go` and `javascript-typescript`; also weekly | tool error (findings go to the Security tab) | |
 | `code-scanning` / `gosec` | gosec (pinned in `tools/`), SARIF uploaded to code scanning | tool error (findings go to the Security tab) | `make gosec` |
 | `pr-title` | Conventional Commits check of the PR title (reads the event only) | the title is not conventional | |

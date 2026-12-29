@@ -15,12 +15,14 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
-Initial development. No versions have been released yet. The current state:
+First public release. Everything below is new in this release; nothing was shipped before it.
 
 ### Known limitations
 
 - **Beta:** tsnet mode and the MagicDNS-certificate quickstart steps are not yet live-verified on a public tailnet.
-- The signing, provenance and image steps in the release workflow have not yet run on GitHub; the first release candidate exercises them (`docs/VERIFYING.md`).
+- The release workflow's signing, provenance and image steps were rehearsed on the release candidates `v0.0.0-rc.1` to `v0.0.0-rc.5`; check any artifact yourself with `docs/VERIFYING.md`.
+- Alpha: single operator and single vault (no multi-user roles, SSO or HA); experimental surfaces listed in `docs/stability.md` can change in any release; the security review so far is internal only (`docs/security-review-2026.md`).
+- The macOS build runs in a separate, non-gating workflow (`ci-macos`); the server and keyd are supported on Linux only; the Helm chart is experimental.
 
 ### Added
 
@@ -31,10 +33,11 @@ Initial development. No versions have been released yet. The current state:
   archive and a multi-arch distroless image on GHCR; check them with `docs/VERIFYING.md`. The `release`
   workflow only runs for a `vX.Y.Z[-pre]` tag that is reachable from `main` and whose CI and leak gate
   passed, and a post-release `reproduce` job rebuilds the tag and compares SHA-256 with the published files.
+- CI: the `test` job runs `CGO_ENABLED=1 go test -race -timeout 30m ./...` against a `postgres:18.3` service container (`TAILVAULT_TEST_PG_DSN`) for the lease tests; the macOS build moved to the separate non-gating `ci-macos` workflow; a `dependency-submission` workflow reports the Go modules actually built to GitHub's dependency graph. See `CONTRIBUTING.md`.
 - `tailvault version` now prints the commit and build date (and `--json` gains `commit`,
   `date`, `go`, `os`, `arch`; `version` is unchanged). `go install` builds report the module
   version or VCS revision instead of `dev`.
-- Schema versions to date (no release has shipped them yet): 0001 init, 0002 agent secrets, 0003 session credentials, 0004 envelope AAD v2,
+- Schema versions in this release: 0001 init, 0002 agent secrets, 0003 session credentials, 0004 envelope AAD v2,
   0005 enrollments, 0006 access requests, 0007 secret aliases. Each has a fixture in `internal/store/testdata/fixtures/`; see `docs/RELEASING.md`.
 - Reference deployments: `deploy/compose/` (minimal and production-shaped compose, sidecar and
   keyd variants, `.env.example`), `deploy/systemd/` (vault, keyd and backup units with env files),
@@ -147,6 +150,9 @@ Initial development. No versions have been released yet. The current state:
   endpoint called from an untagged, user-owned device, instead of `session_expired`.
 - Console **Add agent** wizard (Policy → Profiles): minimal profile through the policy API with
   step-up, the tailnet policy snippet, one-off auth key steps and the prompt for the agent.
+- `tailvault secret move` (and Console **Secrets → Move**): bulk rename that keeps the secret id, versions, rotation state and audit history, re-seals path-bound envelopes, and rewrites the policy, protected paths and stored services in one transaction, proving no profile's access changes. Dry run by default; applying takes one passkey step-up bound to the plan. Old paths keep working for a grace period (default 7 days, `--secret-move-grace`) with every use audited, then return `not_found` (migration 0007, secret aliases). See `docs/guide/operator.md`.
+- Console: responsive layout for phones and tablets (drawer navigation, stacked table cards, bottom-sheet dialogs, 44 px touch targets) and a multi-profile **Give access** dialog on a secret or folder that applies only the plan the operator read.
+- Copy-paste integration templates in `integrations/` (Claude Code, Codex, generic MCP, GitHub Actions, systemd) and guides in `docs/integrations/`; `tailvault skill install --framework ...` writes or prints them.
 - `docs/stability.md`: stable/experimental classification of the HTTP API,
   CLI (including `--json`), MCP tools and error codes, plus the deprecation
   policy. `x-stability` on every operation in `api/openapi.yaml`.
@@ -196,6 +202,8 @@ Initial development. No versions have been released yet. The current state:
   the old free-form counter (e.g. `version: 8`) keep loading with a warning and
   are normalised to `version: 1` on the next edit. See `docs/policy-schema.md`.
 
+- The Go module path is `github.com/ffl-labs/tailvault`, and the toolchain is Go 1.27.5 (govulncheck standard-library fixes). Dependencies, UI packages and GitHub Actions were bumped.
+
 ### Fixed
 
 - `tailvault enroll` on an untagged host: the private node now actually registers. The supervisor sent the
@@ -209,6 +217,9 @@ Initial development. No versions have been released yet. The current state:
   (`X-Mode`, `X_Mode`) is refused with `invalid_request`.
 
 - Hardening work is tracked in `docs/security` and the security-hardening addendum.
+- Broker redaction: the redactor is now incremental and also catches a secret echoed JSON-escaped, HTML-escaped or as wrapped base64, including matches split across writes; every `Content-Encoding` token of a reply is checked (the broker undoes gzip itself, so a stacked `gzip` then `br` encoding no longer hides a secret); the approval body preview is masked before it is cut to length, form fields are masked by name and a body that claims to be JSON but does not parse is not shown.
+- HSTS (`max-age=31536000`, no `includeSubDomains` or `preload`) is sent on the HTTPS listener only; the plain-HTTP broker listener does not send it, and an upstream's HSTS header is no longer relayed to the agent.
+- Supply chain: GitHub Actions are pinned to commit SHAs with least-privilege `permissions`, the release workflow is tag-gated (tag format, reachable from `main`, `ci` and `leak-gate` green on the tagged commit) and publishes keyless-signed, provenance-attested artifacts (see Added); the leak gate scans history for secrets and private identifiers.
 - SEC-10 (STORE-4, AUTH-6, STORE-1, STORE-2): schema 0004. New versions use envelope AAD v2 (binds path,
   origin, author and writer profile); v1 envelopes still open. `use` releases an agent-written value only
   when the writer's profile is the caller's or is listed in the new `secrets.use.from_profiles`; v1

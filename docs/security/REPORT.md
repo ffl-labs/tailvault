@@ -238,7 +238,7 @@ Each draft can be filed as an issue as is. Each one ends with the standard imple
 
 ### R-1 — `SEC-1: verify unwrapped MK and authenticate keyd (CRYPTO-1, SUPPLY-7 client side)`
 
-**Owned paths:** `internal/unseal`, `internal/crypto` (keyring only), `internal/keyd` (`client.go`), `internal/backup` (`recovery.go`, `restore.go`), `internal/api/run.go` (keyd client wiring), `cmd/tailvault/backup.go`, `deploy/` docs. Contract change allowed only if needed: one new `system` key name. Explain it in the commit and leave a kanban comment.
+**Owned paths:** `internal/unseal`, `internal/crypto` (keyring only), `internal/keyd` (`client.go`), `internal/backup` (`recovery.go`, `restore.go`), `internal/api/run.go` (keyd client wiring), `cmd/tailvault/backup.go`, `deploy/` docs. Contract change allowed only if needed: one new `system` key name. Explain it in the commit message.
 
 **Spec**
 1. **Key-check value.**

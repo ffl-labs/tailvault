@@ -77,6 +77,8 @@ implies `sidecar`. An explicit `TAILVAULT_TAILNET_MODE` always wins. Setting
 `TAILVAULT_TAILNET_MODE=sidecar` is still the clearest option. A sidecar deployment that relies on the
 tailscale default socket with no variable set must now add `TAILVAULT_TAILNET_MODE=sidecar`. Moving between them changes the node identity: see the migration steps in the decision note.
 
+**Beta:** tsnet mode and MagicDNS certificate issuance through the embedded node are not yet live-verified on a public tailnet.
+
 tsnet needs MagicDNS and HTTPS certificates enabled in the tailnet. The tsnet path has been verified against an in-process
 control server; the Headscale variant of the policy is described in [tailnet-policy.md](tailnet-policy.md) and is marked unverified there; MagicDNS certificate issuance
 through the embedded node still needs a live-tailnet check.

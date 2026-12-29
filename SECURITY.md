@@ -6,11 +6,17 @@ handled ahead of all other work.
 
 ## Reporting a vulnerability
 
-Report privately through GitHub Security Advisories:
+Report privately through GitHub private vulnerability reporting (Security Advisories) for
+[`ffl-labs/tailvault`](https://github.com/ffl-labs/tailvault):
 
-1. Open the repository's **Security** tab.
+1. Open the repository's **Security** tab (or go straight to
+   [Report a vulnerability](https://github.com/ffl-labs/tailvault/security/advisories/new)).
 2. Choose **Report a vulnerability**.
 3. Describe the issue, the affected version, and steps to reproduce.
+
+If you cannot use GitHub, use the contact address on the
+[Tailvault GitHub organization profile](https://github.com/ffl-labs) and ask for a private channel; do not
+put details in that first message.
 
 **Do not open a public issue, discussion, or pull request for a suspected
 vulnerability**, and do not post details anywhere public until a fix or advisory
@@ -23,12 +29,12 @@ report. Use throwaway values and a test deployment.
 
 Tailvault is pre-1.0. Only the latest minor release receives security fixes.
 
-| Version              | Supported |
-| -------------------- | --------- |
-| Latest `0.x` minor   | Yes       |
-| Older `0.x` releases | No        |
+| Version                                            | Supported |
+| -------------------------------------------------- | --------- |
+| `0.1.x`                                            | Yes       |
+| Release candidates (`-rc.N`) and unreleased `main` | No        |
 
-Until the first tagged release, only the `main` branch is supported.
+When a new `0.x` minor is released, only that minor is supported; upgrade to receive fixes.
 
 ## Response targets
 
@@ -69,9 +75,18 @@ Out of scope:
 
 If you are unsure whether something is in scope, report it privately anyway.
 
+No independent security audit has been done yet; the review so far was internal
+([`docs/security-review-2026.md`](docs/security-review-2026.md)). An external review is planned before 1.0.
+
 ## Credit
 
 Reporters are credited in the published advisory and the changelog unless they
-ask to remain anonymous. There is no paid bounty program. Research that is
-good-faith and follows this policy is considered authorized. We will not initiate legal action
-against it, and if a third party does, we will make clear that the research was authorized.
+ask to remain anonymous. There is no paid bounty program.
+
+## Safe harbor
+
+Good-faith security research that follows this policy is considered authorized. We will not initiate
+legal action against it, and if a third party does, we will make clear that the research was
+authorized. Good faith means: test only against your own deployment, do not access or keep other
+people's data, do not degrade a service you do not own, and give us the time described above before
+disclosing.

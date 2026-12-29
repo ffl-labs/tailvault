@@ -43,7 +43,7 @@ for pre-releases). The binary reports the version without the `v`.
 - Only the latest minor receives fixes.
 
 **1.0 criteria:** the surfaces below are documented and tested; on-disk migrations are proven by
-the restore drill; [`docs/security-review-2026.md`](security/REPORT.md) has no open critical or high
+the restore drill; [`docs/security-review-2026.md`](security-review-2026.md) has no open critical or high
 findings; two consecutive minor releases without an unplanned break.
 
 **What counts as breaking** (after 1.0: major bump; before 1.0: minor bump plus notes). The
@@ -59,7 +59,7 @@ stable/experimental split is in [`docs/stability.md`](stability.md).
    formats. A newer version reads data written by every release since the last major (all `0.x`
    after 1.0). Migrations are forward-only, automatic, and preceded by an automatic backup.
    Downgrade is unsupported unless the notes say otherwise. A change that cannot migrate forward is
-   breaking and needs a manual procedure in `docs/migration`.
+   breaking and needs a manual procedure in the release notes.
 5. **Not covered:** the console's visuals, `internal/` Go packages and log text.
 
 **Deprecation:** announce in the release notes and `--help` (or `deprecated: true` in the API), warn
@@ -92,7 +92,7 @@ Requirements: push access to `main`, a clean checkout of `main`, Go as pinned in
 3. **Open a release PR** titled `chore(release): vX.Y.Z` that:
    - renames `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md`, adds a fresh empty
      `## [Unreleased]` above it, and updates the compare links;
-   - lists every breaking change with migration steps (and links to `docs/migration`).
+   - lists every breaking change with migration steps.
 4. **Rehearse locally:** `make goreleaser-check`, then `make snapshot`. It builds all six targets
    into `dist/` without publishing. Run the native binary, for example
    `dist/tailvault_linux_amd64_v1/tailvault version`, and check it shows the version, commit and
@@ -118,19 +118,18 @@ Requirements: push access to `main`, a clean checkout of `main`, Go as pinned in
    per-archive `.cdx.json` SBOMs (each with its own `.sigstore.json` bundle) are attached. Then run every command in
    [VERIFYING.md](VERIFYING.md) against it (`sha256sum -c`, `cosign verify-blob`,
    `gh attestation verify`, `cosign verify` for the image digest, the SBOM checks) and
-   `tailvault version`. The first time, do this on a pre-release tag in a test repository.
+   `tailvault version`. Do the same on a release candidate tag (`vX.Y.Z-rc.N`) before the final tag.
    `make release-local-verify` rehearses the offline part (checksums, SBOMs, key-signed
    `verify-blob`) without GitHub.
 8. **If something is wrong,** do not move or reuse a tag. Fix on `main` and release the next patch
    (or the next `-rc`). Delete a bad GitHub release only if it exposes a security problem, and say
    so in the next release notes.
 
-Before the **first public tag**, also confirm that the open items in the design document (`<org>`,
-signing identity, `SECURITY.md` contact) are resolved. The release repository is taken from
-`GITHUB_REPOSITORY` (set by GitHub Actions), so it is always the repository the workflow runs in.
+The release repository is taken from `GITHUB_REPOSITORY` (set by GitHub Actions), so it is always the
+repository the workflow runs in. The signing identity is the `release.yml` path at the tag ref
+([VERIFYING.md](VERIFYING.md)); renaming that file or the repository changes it.
 
-Until the first tag is cut, the `release` workflow (`.github/workflows/release.yml`) has not run on
-GitHub; test it on a pre-release tag such as `v0.0.0-rc.1` first.
+Rehearse a workflow change on a release candidate tag (for example `vX.Y.Z-rc.1`) before the final tag.
 
 ## Reference
 

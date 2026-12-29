@@ -90,6 +90,6 @@ TAILVAULT_UPDATE_FIXTURE=<release-label> go test ./internal/backup -run TestWrit
 
 Fixtures are immutable once committed and contain synthetic data only (no real hostnames, IPs,
 or secret names or values). Their recovery kit is a throwaway key that protects nothing.
-The current fixture `prerelease-format1-schema3` (format 1, store schema 3) was cut from the pre-release
-tree because no release has been tagged yet; it is not a release. At the first tag, cut a fixture
-named for that tag (for example `v1.0.0-format1`), as step 3 of [`RELEASING.md`](RELEASING.md).
+The fixture `prerelease-format1-schema3` (format 1, store schema 3) was cut from the tree before the
+first release; it is not a release. For each release, cut a fixture named for that tag (for example
+`v0.1.0-format1`), as step 2 of [`RELEASING.md`](RELEASING.md).
