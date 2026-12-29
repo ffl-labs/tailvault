@@ -178,6 +178,9 @@ func Mask(v string) string { return fmt.Sprintf("****(%d)", len(v)) }
 // paths do not correlate and tables of common passwords do not apply. The
 // server computes the same function (internal/api importFingerprint).
 func Fingerprint(target, value string) string {
+	// SHA-256 is deliberate: this is a truncated change-detection tag (never
+	// stored as a credential verifier, never reversible to the value), and the
+	// server must compute the identical function per item.
 	h := sha256.Sum256([]byte(target + "\x00" + value))
 	return hex.EncodeToString(h[:])[:FingerprintLen]
 }

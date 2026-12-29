@@ -438,6 +438,13 @@ func (b *Broker) forward(w http.ResponseWriter, r *http.Request, c *call, svc co
 		}
 	}
 	h.Del("Content-Encoding")
+	// The body is the upstream's, relayed verbatim (after redaction). Never let
+	// a browser sniff it into something executable, and sandbox it so a
+	// text/html upstream page cannot run script with the vault's origin.
+	h.Set("X-Content-Type-Options", "nosniff")
+	if h.Get("Content-Security-Policy") == "" {
+		h.Set("Content-Security-Policy", "sandbox")
+	}
 
 	// The audit id is only knowable after the body, so it is not sent here;
 	// the event is written below with status, latency and bytes.

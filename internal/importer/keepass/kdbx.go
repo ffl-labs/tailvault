@@ -70,6 +70,9 @@ type Creds struct {
 func (c Creds) composite() ([]byte, error) {
 	var parts []byte
 	if c.HavePassword {
+		// KDBX mandates SHA-256 of the password as the first composite-key
+		// component; the slow KDF (Argon2/AES-KDF) is applied afterwards. Not a
+		// choice we can change without breaking the file format.
 		h := sha256.Sum256([]byte(c.Password))
 		parts = append(parts, h[:]...)
 	}

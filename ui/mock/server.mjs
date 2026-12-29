@@ -173,7 +173,8 @@ http
       if (url.pathname.startsWith('/ui')) return serveStatic(req, res, url)
       return problem(res, 404, 'not_found', 'Not found.')
     } catch (e) {
-      return problem(res, 400, 'invalid_request', String(e))
+      console.error('mock: request failed:', e)
+      return problem(res, 400, 'invalid_request', 'Invalid request.')
     }
   })
   .listen(PORT, '127.0.0.1', () => console.log(`tailvault mock listening on http://127.0.0.1:${PORT}/ui/`))

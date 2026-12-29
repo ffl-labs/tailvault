@@ -155,6 +155,9 @@ func (w *enrichWriter) WriteHeader(code int) {
 	w.ResponseWriter.WriteHeader(code)
 }
 
+// Write relays the handler's own bytes. The reflected-XSS finding on this line
+// is a false positive: every response is served with nosniff (see ServeHTTP)
+// and problem bodies are JSON (application/problem+json), never HTML.
 func (w *enrichWriter) Write(b []byte) (int, error) {
 	if !w.wrote {
 		w.WriteHeader(http.StatusOK)

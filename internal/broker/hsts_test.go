@@ -19,3 +19,18 @@ func TestUpstreamHSTSIsNotRelayed(t *testing.T) {
 		t.Fatalf("upstream HSTS relayed: %q", v)
 	}
 }
+
+// Relayed upstream bodies must not be sniffable or script-capable in a browser.
+func TestUpstreamBodyServedNoSniffSandboxed(t *testing.T) {
+	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<script>alert(1)</script>"))
+	})
+	resp, _ := e.do(t, "GET", "/b/api/x", nil, "")
+	if v := resp.Header.Get("X-Content-Type-Options"); v != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q", v)
+	}
+	if v := resp.Header.Get("Content-Security-Policy"); v != "sandbox" {
+		t.Fatalf("Content-Security-Policy = %q", v)
+	}
+}
