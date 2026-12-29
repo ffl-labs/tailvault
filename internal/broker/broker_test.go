@@ -673,6 +673,9 @@ func TestPlainListenerServesBroker(t *testing.T) {
 // same upstream: p95(broker) - p50(direct), including HTTP parsing, authn,
 // policy, secret decryption, header rewrite, the guard and redaction.
 func TestOverheadP95(t *testing.T) {
+	if raceEnabled {
+		t.Skip("race detector inflates latency; the timing gate runs without -race (go test ./internal/broker, make e2e-p95)")
+	}
 	payload := strings.Repeat("0123456789abcdef", 256) // 4 KiB
 	e := newEnv(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, payload) })
 	const n = 400
