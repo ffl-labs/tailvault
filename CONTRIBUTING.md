@@ -49,6 +49,7 @@ the `release` job `contents`, `packages`, `id-token` and `attestations: write`),
 | `ci` / `ui` | `make ui-test`: typecheck, vitest, Playwright e2e, passkey journey (needs Go as well as Node: the journey runs `go run`) | any UI test fails | `make ui-test` |
 | `ci` / `openapi` | redocly lint of `api/openapi.yaml` | a lint error | `make openapi-lint` |
 | `ci` / `repro` | `scripts/repro-build.sh`: two `goreleaser build`s (the release flags, incl. commit and date) from two worktrees with separate build caches; compares sha256. A negative control (`REPRO_PERTURB=1`) must be detected. | hashes differ, or the control is not detected | `make repro` |
+| `ci` / `ci` | Gate job: needs every other `ci` job and succeeds only if all of them succeeded. It is the required status check on `main`. | any `ci` job failed, was skipped or was cancelled | `make ci` |
 | `leak-gate` | gitleaks over full history, generic `*.ts.net`/CGNAT check, private denylist hook ([`docs/ci.md`](docs/ci.md)) | a secret or homelab identifier is committed | `make leakcheck` |
 | `dependency-submission` | submits the selected Go module versions to GitHub's dependency graph on pushes to `main` | tool error | |
 | `code-scanning` / `codeql` | CodeQL for `go` and `javascript-typescript`; also weekly | tool error (findings go to the Security tab) | |

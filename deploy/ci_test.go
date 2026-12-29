@@ -239,6 +239,25 @@ func TestCIPermissionsLeastPrivilege(t *testing.T) {
 
 func TestCIRequiredJobsPresent(t *testing.T) {
 	w, _ := loadWorkflow(t, ciPath)
+	// The ruleset requires the status check "ci": the gate job must need every other job.
+	gate, ok := w.Jobs["ci"]
+	if !ok {
+		t.Error(`ci.yml has no "ci" gate job (the required status check)`)
+	} else {
+		needs := map[string]bool{}
+		if l, ok := gate.Needs.([]any); ok {
+			for _, n := range l {
+				if s, ok := n.(string); ok {
+					needs[s] = true
+				}
+			}
+		}
+		for name := range w.Jobs {
+			if name != "ci" && !needs[name] {
+				t.Errorf("ci.yml gate job \"ci\" does not need %q", name)
+			}
+		}
+	}
 	// Each job must have a decoded step whose run field contains the command; comments
 	// and other jobs do not count.
 	required := map[string][]string{

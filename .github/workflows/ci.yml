@@ -189,3 +189,19 @@ jobs:
             echo "repro check did not detect a perturbed build" >&2
             exit 1
           fi
+  ci:
+    # The single required status check of the branch ruleset: green only when every job above
+    # succeeded (a skipped or cancelled job fails it). When release.yml calls this workflow
+    # it shows as "ci / ci".
+    if: always()
+    needs: [lint, govulncheck, test, docs-drift, build, cross-build, ui, openapi, repro]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every ci job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          for r in $RESULTS; do
+            if [ "$r" != success ]; then echo "a ci job did not succeed: $RESULTS" >&2; exit 1; fi
+          done
