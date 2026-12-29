@@ -243,7 +243,7 @@ func TestCIRequiredJobsPresent(t *testing.T) {
 	required := map[string][]string{
 		"lint":        {"make fmt-check", "license-check", "staticcheck"},
 		"govulncheck": {"make govulncheck"},
-		"test":        {"go test -race ./...", "make e2e-p95"},
+		"test":        {"go test -race -timeout 30m ./...", "make e2e-p95"},
 		"docs-drift":  {"go test", "TestDrift"},
 		"build":       {"go build ./...", "go vet ./..."},
 		"cross-build": {"go build"},
