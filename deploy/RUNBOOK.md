@@ -42,7 +42,7 @@ Follow `deploy/KEYD-INSTALL.md` through step 4 (or `deploy/systemd/README.md`). 
 
 ```sh
 VERSION=1.0.0
-docker buildx build --build-arg VERSION=$VERSION -t registry.example.com/tailvault:$VERSION --push .
+docker buildx build --build-arg VERSION=$VERSION --build-arg COMMIT=$(git rev-parse HEAD) -t registry.example.com/tailvault:$VERSION --push .
 docker buildx imagetools inspect registry.example.com/tailvault:$VERSION   # copy the Digest
 IMAGE=registry.example.com/tailvault:$VERSION@sha256:<digest> VERSION=$VERSION deploy/sbom.sh   # SBOMs
 hadolint Dockerfile                                              # lint (optional)

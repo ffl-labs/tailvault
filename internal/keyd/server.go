@@ -156,7 +156,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // noteServerVersion logs a warning, once per distinct value, when the calling
 // server's version is outside the supported skew window. It never rejects.
 func (s *Server) noteServerVersion(v string) {
-	if v == "" || !s.peers.first(v) {
+	if !s.peers.first(v) {
 		return
 	}
 	if msg := SkewMessage(CheckSkew(v, LocalVersion), v, LocalVersion); msg != "" {

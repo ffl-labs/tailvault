@@ -57,6 +57,24 @@ runs `--every 1h` into a `tailvault-backups` volume (`deploy/compose.yaml`).
 Secrets never go on the command line. The recovery kit is read from `--kit-file` (a path, or `-`
 for stdin); target credentials come from the environment or a file as below.
 
+## Verify a snapshot
+
+`tailvault backup verify <file>` proves a snapshot file is restorable using only the recovery kit. It
+needs neither keyd nor a free disk path:
+
+```sh
+tailvault backup verify tailvault-20260101T000000Z.tvbk     # prompts: Recovery kit (input hidden)
+```
+
+The kit is read with hidden input from the terminal (a piped stdin also works for automation) and is
+never accepted as an argument or environment variable. The snapshot is decrypted and loaded into
+memory only (no plaintext is written to disk). The command then runs SQLite `integrity_check`, checks
+the stored master-key copies, verifies the audit chain and decrypts every stored secret version,
+discarding the values. It prints the number of paths, versions and audit events, then `RESULT: PASS`,
+or `RESULT: FAIL: <reason>` with exit status 3. Older snapshot formats are migrated in memory. It does
+not compare the snapshot with keyd's witnessed audit head (use `restore --keyd` for that) and never
+touches a live database. Run it on every new off-site copy and in the quarterly drill.
+
 ## Target: local directory
 
 ```sh

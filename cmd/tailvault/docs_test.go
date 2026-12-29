@@ -57,6 +57,7 @@ var flagSources = map[string][]string{
 	"restore":             {"runRestore"},
 	"backup":              {"runBackup"},
 	"recovery verify":     {"runRecoveryVerify"},
+	"backup verify":       {"runBackupVerify"},
 	"recovery regenerate": {"runRecoveryRegenerate"},
 	"import infisical":    {"CLI.Run"},
 	"import file":         {"CLI.RunFile", "common.register"},

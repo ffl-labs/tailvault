@@ -43,6 +43,11 @@ type Log struct {
 	Interval time.Duration
 	// OnError receives non-fatal checkpoint/push failures (may be nil).
 	OnError func(error)
+	// OnWitness, when set, receives every keyd-witness outcome (step is
+	// WitnessRegister or WitnessPush; err nil = success) instead of OnError,
+	// so the caller can rate-limit repeats and log recovery.
+	OnWitness func(step string, err error)
+	wit       witnessState
 
 	mu      sync.Mutex // serialises Append and checkpoint creation
 	lastCP  contract.Checkpoint
@@ -332,18 +337,18 @@ func (l *Log) flushPending(ctx context.Context) error {
 		cancel()
 		if err != nil {
 			err = fmt.Errorf("audit: push checkpoint %d to keyd: %w", l.pending[0].Seq, err)
-			l.report(err)
+			l.witness(WitnessPush, err)
 			return err
 		}
 		if !w.OK() {
 			err := &contract.ChainError{Seq: w.Head.Seq, Reason: "local chain does not contain keyd's witnessed checkpoint; refusing to witness it (restore the original database, or an operator may accept a rollback with 'tailvault restore --accept-rollback')"}
 			l.pending = nil
-			l.report(fmt.Errorf("audit: checkpoint push refused: %w", err))
+			l.witness(WitnessPush, fmt.Errorf("audit: checkpoint push refused: %w", err))
 			return err
 		}
 		if err := l.keyd.Checkpoint(ctx, l.pending[0]); err != nil {
 			err = fmt.Errorf("audit: push checkpoint %d to keyd: %w", l.pending[0].Seq, err)
-			l.report(err)
+			l.witness(WitnessPush, err)
 			var p *contract.Problem
 			if errors.As(err, &p) && p.Code == contract.CodeInvalidRequest {
 				// keyd permanently refused it (regression, fork, bad
@@ -354,6 +359,7 @@ func (l *Log) flushPending(ctx context.Context) error {
 			}
 			return err
 		}
+		l.witness(WitnessPush, nil)
 		l.pending = l.pending[1:]
 	}
 	return nil

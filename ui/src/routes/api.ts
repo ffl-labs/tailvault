@@ -314,9 +314,14 @@ export interface Status {
   sealed: boolean
   seal_reason?: string
   version: string
+  commit?: string
+  keyd_version?: string
   keyd_healthy: boolean
   keyd_seal?: 'tpm2' | 'software'
   keyd_mode?: 'production' | 'evaluation'
+  audit_witness?: { healthy: boolean; last_ok?: string; last_error?: string }
+  degraded?: boolean
+  warnings?: string[]
 }
 export interface Who {
   kind: string

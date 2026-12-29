@@ -74,6 +74,9 @@ func runServer(e *env, args []string) error {
 	o.Tailnet.Mode = tailnet.Mode(mode)
 	o.Tailnet.Tags = tailnet.SplitTags(tags)
 	o.Version = Version
+	if Commit != "unknown" {
+		o.Commit = Commit // "unknown" is the unstamped default; report no commit rather than that
+	}
 	o.MountMCP = mountMCP
 	o.Stdout = e.Stdout
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

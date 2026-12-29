@@ -51,14 +51,18 @@ export function SettingsScreen() {
           {s ? (
             <ul className="space-y-2 text-sm">
               <li className="flex items-center gap-2">Seal <Badge tone={s.sealed ? 'bad' : 'ok'}>{s.sealed ? 'sealed' : 'unsealed'}</Badge>{s.seal_reason && <span className="text-muted">{s.seal_reason}</span>}</li>
-              <li className="flex items-center gap-2">keyd <Badge tone={s.keyd_healthy ? 'ok' : 'bad'}>{s.keyd_healthy ? 'healthy' : 'unreachable'}</Badge></li>
+              <li className="flex items-center gap-2">keyd <Badge tone={s.keyd_healthy ? 'ok' : 'bad'}>{s.keyd_healthy ? 'healthy' : 'unreachable'}</Badge>{s.keyd_version !== undefined && <Mono>{s.keyd_version || 'no version'}</Mono>}</li>
               {s.keyd_seal && (
                 <li className="flex items-center gap-2">KEK seal <Badge tone={s.keyd_seal === 'tpm2' ? 'ok' : 'warn'}>{s.keyd_seal === 'tpm2' ? 'TPM' : 'software'}</Badge></li>
               )}
               {s.keyd_mode === 'evaluation' && (
                 <li className="flex items-center gap-2" role="alert"><Badge tone="bad">EVALUATION MODE</Badge><span className="text-muted">Not for production. Do not store real secrets.</span></li>
               )}
-              <li className="flex items-center gap-2">Version <Mono>{s.version}</Mono></li>
+              {s.audit_witness && (
+                <li className="flex items-center gap-2">Audit witness <Badge tone={s.audit_witness.healthy ? 'ok' : 'bad'}>{s.audit_witness.healthy ? 'healthy' : 'failing'}</Badge>{s.audit_witness.last_error && <span className="text-muted">{s.audit_witness.last_error}</span>}</li>
+              )}
+              <li className="flex items-center gap-2">Version <Mono>{s.version}</Mono>{s.commit && <Mono>{s.commit}</Mono>}{(!s.version || s.version === 'dev') && <Badge tone="warn">unstamped build</Badge>}</li>
+              {(s.warnings ?? []).map((w) => <li key={w} className="text-muted">⚠ {w}</li>)}
             </ul>
           ) : <p className="text-sm text-muted">Checking…</p>}
         </Section>

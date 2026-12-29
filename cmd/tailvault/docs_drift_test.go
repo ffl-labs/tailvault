@@ -34,7 +34,7 @@ var operatorOnly = map[string]bool{
 	"server": true, "policy": true, "audit": true, "rotate": true, "recovery": true, "keyd": true, "keyd init": true, "keyd reseal": true, "keyd rotate": true,
 	"policy apply": true, "policy diff": true, "policy export": true, "policy generate": true,
 	"audit tail": true, "audit verify": true,
-	"rotate mk": true, "restore": true, "backup": true,
+	"rotate mk": true, "restore": true, "backup": true, "backup verify": true,
 	"recovery verify": true, "recovery regenerate": true,
 	"version": true, "secret move": true,
 }

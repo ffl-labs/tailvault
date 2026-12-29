@@ -163,11 +163,12 @@ func (l *Log) registerKey(ctx context.Context) {
 			err = l.keyd.RegisterAuditKey(ctx, pub)
 		}
 		if err != nil {
-			l.report(fmt.Errorf("audit: register audit key with keyd: %w", err))
+			l.witness(WitnessRegister, fmt.Errorf("audit: register audit key with keyd: %w", err))
 			return
 		}
 	}
 	l.keyRegistered = true
+	l.witness(WitnessRegister, nil)
 }
 
 // replayTransitions pushes every recorded system.mk_rotate transition to keyd

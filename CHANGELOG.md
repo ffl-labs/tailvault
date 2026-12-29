@@ -15,11 +15,21 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-29
+
+### Added
+- `tailvault backup verify <file>`: checks a backup with your recovery kit in memory only (hidden kit input, no disk writes) — SQLite integrity, audit chain, decrypts every stored version — and prints counts and RESULT: PASS/FAIL.
+- Version stamping on every build; `/v1/system/status` warns when the server or keyd version is unknown (`dev`) instead of silently skipping the skew check.
+
 ### Changed
 
 - Release workflow: the CI re-run on a tag is skipped when the tagged commit already passed `ci` on `main`
   (new `ci-check` job; any doubt runs CI as before), and the post-release `reproduce` job is removed because
   CI's `repro` job already covers reproducible builds. `scripts/reproduce-release.sh` remains as a manual check.
+
+### Fixed
+- `/v1/system/status` reported `keyd_healthy: true` while the audit witness (audit-key registration / checkpoint push) was failing; status now has `audit_witness` health and reports `degraded`.
+- The repeated witness-failure warning is rate-limited (first failure, then periodic with a suppressed count, and one recovery line).
 
 ## [0.1.0] - 2026-12-29
 

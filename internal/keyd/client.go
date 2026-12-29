@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ffl-labs/tailvault/internal/contract"
@@ -26,6 +27,18 @@ type Client struct {
 	base  string
 	hc    *http.Client
 	peers peerNotes
+
+	pmu      sync.Mutex
+	peerVer  string // keyd's version from the last successful /v1/health
+	peerSeen bool
+}
+
+// PeerVersion returns keyd's reported version from the last successful
+// health check ("" when it reports none) and whether a check has succeeded.
+func (c *Client) PeerVersion() (string, bool) {
+	c.pmu.Lock()
+	defer c.pmu.Unlock()
+	return c.peerVer, c.peerSeen
 }
 
 var _ contract.KeyService = (*Client)(nil)
@@ -163,6 +176,9 @@ func (c *Client) Info(ctx context.Context) (contract.KeydInfo, error) {
 	if !out.OK {
 		return contract.KeydInfo{}, errors.New("keyd: unhealthy")
 	}
+	c.pmu.Lock()
+	c.peerVer, c.peerSeen = out.Version, true
+	c.pmu.Unlock()
 	if c.peers.first(out.Version) {
 		if msg := SkewMessage(CheckSkew(LocalVersion, out.Version), LocalVersion, out.Version); msg != "" {
 			slog.Warn(msg)

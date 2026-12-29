@@ -32,7 +32,7 @@ be upgraded at the same instant. Versions are `MAJOR.MINOR.PATCH`; patch levels 
 | Server **two or more minors ahead** of keyd | No | Warning logged by the server. |
 | keyd **ahead** of the server (any minor) | No | Warning logged by both sides. |
 | Different `MAJOR` | No | Warning logged; follow the release notes for that major. |
-| Either side is a `dev` build or reports no version | Not checked | No warning (older keyd builds report no version). |
+| Either side is a `dev` build or reports no version | Cannot be checked | **Warning** (logged once, and listed in `warnings` of `GET /v1/system/status`). Deploy stamped builds on both sides; an old keyd that reports no version triggers it too. |
 
 "Unsupported" means untested and unpromised, not blocked: the check never refuses a request,
 because refusing keyd traffic would seal the vault. It only warns.
@@ -69,8 +69,11 @@ There is no negotiation and no refusal; the check is advisory.
   problem is not a version problem.
 - Every server request carries a `Tailvault-Version` header. keyd logs one warning per
   distinct server version outside the window.
-- Release builds get their version from `-ldflags "-X main.Version=1.5.0"`. `tailvault version`
-  prints it. Check both nodes before and after the upgrade.
+- Release builds get their version from `-ldflags "-X main.Version=1.5.0 -X main.Commit=<sha>"`
+  (GoReleaser sets them for release builds; the `Dockerfile` takes
+  `--build-arg VERSION=... --build-arg COMMIT=...`). `tailvault version` prints them and warns on an unstamped build;
+  `GET /v1/system/status` carries `version`, `commit`, `keyd_version` and the skew `warnings`.
+  Check both nodes before and after the upgrade.
 
 The wrapped-key blob format has its own version byte (`wrapVersion`, currently 1) so blobs
 written by any supported keyd stay readable by any other supported keyd.

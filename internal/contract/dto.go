@@ -226,12 +226,34 @@ type KeydInfo struct {
 	Mode string // "production" or "evaluation"
 }
 
+// AuditWitnessStatus reports whether keyd is witnessing the audit chain.
+type AuditWitnessStatus struct {
+	Healthy bool `json:"healthy"`
+	// LastOK is the last successful key registration or checkpoint push.
+	LastOK *time.Time `json:"last_ok,omitempty"`
+	// LastError names the failing step and its error code (no URLs, no
+	// addresses); the full error is in the server log.
+	LastError string `json:"last_error,omitempty"`
+}
+
 // SystemStatus is GET /v1/system/status (unauthenticated on the tailnet).
 type SystemStatus struct {
 	Sealed      bool   `json:"sealed"`
 	SealReason  string `json:"seal_reason,omitempty"` // e.g. "keyd unreachable"
 	Version     string `json:"version"`
 	KeydHealthy bool   `json:"keyd_healthy"`
+	// Commit is the source commit the binary was stamped with ("" when not).
+	Commit string `json:"commit,omitempty"`
+	// KeydVersion is the version keyd reported on its last health check;
+	// empty when keyd reports none (an old or unstamped build).
+	KeydVersion string `json:"keyd_version,omitempty"`
+	// AuditWitness is the health of the audit-key registration and the
+	// checkpoint pushes to keyd. KeydHealthy is false while it is failing.
+	AuditWitness AuditWitnessStatus `json:"audit_witness"`
+	// Degraded is true when the vault is unsealed but something it relies on
+	// is failing (keyd unreachable, audit witness failing). Warnings explain.
+	Degraded bool     `json:"degraded"`
+	Warnings []string `json:"warnings,omitempty"`
 	// MemoryLocked reports whether the master key is pinned in RAM (mlock
 	// succeeded). False while sealed, and false when mlock failed (for
 	// example RLIMIT_MEMLOCK too low), in which case MK may reach swap.

@@ -23,6 +23,7 @@ import (
 
 	"github.com/ffl-labs/tailvault/internal/contract"
 	"github.com/ffl-labs/tailvault/internal/crypto"
+	"github.com/ffl-labs/tailvault/internal/keyd"
 )
 
 // system-table keys (SPEC §8) holding the two wrapped copies of MK.
@@ -52,6 +53,7 @@ type Manager struct {
 	log     *slog.Logger
 	audit   Auditor
 	version string
+	commit  string
 	minWait time.Duration // tests only: overrides Run's initial backoff
 
 	// serialises unlock attempts (keyd retry loop vs break-glass).
@@ -72,6 +74,7 @@ type Config struct {
 	Keyring    contract.Unsealer
 	Log        *slog.Logger
 	Version    string
+	Commit     string
 	// Audit, when set, receives a system.unseal event after every successful
 	// unseal (AUTH-9). The append happens after the keyring is unlocked.
 	Audit Auditor
@@ -121,7 +124,7 @@ func (m *Manager) NoteRejected() {
 // (callers start with a sealed keyring).
 func New(c Config) *Manager {
 	m := &Manager{keyd: c.KeyService, store: c.Store, ring: c.Keyring, log: c.Log, audit: c.Audit,
-		version: c.Version, sealed: true, reason: ReasonBooting}
+		version: c.Version, commit: c.Commit, sealed: true, reason: ReasonBooting}
 	if m.log == nil {
 		m.log = slog.Default()
 	}
@@ -139,12 +142,39 @@ func (m *Manager) Sealed() bool {
 func (m *Manager) Status() contract.SystemStatus {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	st := contract.SystemStatus{Sealed: m.sealed, Version: m.version, KeydHealthy: m.keydHealthy, BreakGlassRejected: m.rejected,
-		KeydSeal: m.keydInfo.Seal, KeydMode: m.keydInfo.Mode}
+	st := contract.SystemStatus{Sealed: m.sealed, Version: m.version, Commit: m.commit, KeydHealthy: m.keydHealthy, BreakGlassRejected: m.rejected,
+		KeydSeal: m.keydInfo.Seal, KeydMode: m.keydInfo.Mode,
+		AuditWitness: contract.AuditWitnessStatus{Healthy: true}}
 	if m.sealed {
 		st.SealReason = m.reason
 	} else if ml, ok := m.ring.(interface{ MemoryLocked() bool }); ok {
 		st.MemoryLocked = ml.MemoryLocked()
+	}
+	if w, ok := m.audit.(interface {
+		WitnessStatus() contract.AuditWitnessStatus
+	}); ok {
+		st.AuditWitness = w.WitnessStatus()
+	}
+	if p, ok := m.keyd.(interface{ PeerVersion() (string, bool) }); ok {
+		if pv, seen := p.PeerVersion(); seen {
+			st.KeydVersion = pv
+			if msg := keyd.SkewMessage(keyd.CheckSkew(m.version, pv), m.version, pv); msg != "" {
+				st.Warnings = append(st.Warnings, msg)
+			}
+		}
+	}
+	if !m.sealed {
+		if !m.keydHealthy {
+			st.Degraded = true
+			st.Warnings = append(st.Warnings, "keyd health check is failing")
+		}
+		if !st.AuditWitness.Healthy {
+			// keyd answering /health is not enough: it must also accept the
+			// witness calls, or the audit chain is not being witnessed.
+			st.KeydHealthy = false
+			st.Degraded = true
+			st.Warnings = append(st.Warnings, "audit witness is failing: "+st.AuditWitness.LastError)
+		}
 	}
 	return st
 }

@@ -34,6 +34,7 @@ backup
   --prune (default "true")
   --retention (default "0s")
   --target (default "")
+backup verify
 curl
   --H (default "")
   --X (default "")

@@ -8,6 +8,7 @@ import { Badge, Empty, ErrorNote, Mono, PageHeader } from './kit'
 import { countdown, httpLine, POLL_MS, useAuditFeed, useNow, usePending } from './hooks'
 import { isSecretUse, secretActivationTitle } from './secret-meta'
 import { SecurityAlerts } from './security-alerts'
+import { DegradedNote, StatusBadge } from './status-view'
 
 export const decisionTone = (d?: string) => (d === 'allow' ? 'ok' : d === 'deny' ? 'bad' : d ? 'warn' : 'mute') as 'ok' | 'bad' | 'warn' | 'mute'
 
@@ -23,14 +24,10 @@ export function PulseScreen() {
   return (
     <>
       <PageHeader title="Pulse">
-        {s && (
-          <Badge tone={s.sealed ? 'bad' : s.keyd_healthy ? 'ok' : 'warn'} className="gap-1.5" >
-            <span aria-hidden className="size-1.5 rounded-full bg-current" />
-            {s.sealed ? `Sealed${s.seal_reason ? `: ${s.seal_reason}` : ''}` : s.keyd_healthy ? 'Unsealed' : 'keyd unhealthy'}
-          </Badge>
-        )}
+        {s && <StatusBadge s={s} />}
       </PageHeader>
       <ErrorNote error={feed.error ?? pending.error ?? status.error} />
+      {s && <DegradedNote s={s} />}
 
       {s?.keyd_mode === 'evaluation' && (
         <div role="alert" className="mb-6 rounded-md border border-red-500/60 p-3 text-sm font-medium">

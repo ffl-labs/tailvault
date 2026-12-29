@@ -509,3 +509,80 @@ func limitOf(n int) int64 {
 	}
 	return int64(n)
 }
+
+// OpenMemory opens a database image held entirely in memory (no file is
+// created or touched): used by `backup verify` to inspect a decrypted
+// snapshot without writing plaintext to disk. The image must already be at
+// this binary's schema (nothing is migrated) and the handle is read-only.
+func OpenMemory(ctx context.Context, image []byte) (*Store, error) {
+	if len(image) == 0 {
+		return nil, errors.New("store: empty database image")
+	}
+	db, err := sql.Open("sqlite", "file::memory:")
+	if err != nil {
+		return nil, err
+	}
+	// One connection for life: an in-memory database exists per connection.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+	db.SetConnMaxIdleTime(0)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	err = conn.Raw(func(dc any) error {
+		d, ok := dc.(interface{ Deserialize([]byte) error })
+		if !ok {
+			return errors.New("store: sqlite driver cannot deserialize")
+		}
+		return d.Deserialize(image)
+	})
+	if err == nil {
+		_, err = conn.ExecContext(ctx, "PRAGMA query_only(1)")
+	}
+	_ = conn.Close() // back to the pool; the connection stays open
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: load in-memory image: %w", err)
+	}
+	var cur sql.NullInt64
+	if err := db.QueryRowContext(ctx, `SELECT max(version_id) FROM goose_db_version WHERE is_applied`).Scan(&cur); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: read schema version: %w", err)
+	}
+	if latest, err := LatestSchemaVersion(); err != nil || cur.Int64 != latest {
+		_ = db.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("store: snapshot schema is %d but this binary needs %d; verify with the binary that wrote it", cur.Int64, latest)
+	}
+	return &Store{w: db, r: db, wq: sqlcgen.New(db), rq: sqlcgen.New(db), path: ":memory:", readOnly: true}, nil
+}
+
+// IntegrityCheck runs PRAGMA integrity_check and returns an error naming
+// anything other than a single "ok".
+func (s *Store) IntegrityCheck(ctx context.Context) error {
+	rows, err := s.r.QueryContext(ctx, "PRAGMA integrity_check")
+	if err != nil {
+		return fmt.Errorf("store: integrity_check: %w", err)
+	}
+	defer rows.Close()
+	var msgs []string
+	for rows.Next() {
+		var m string
+		if err := rows.Scan(&m); err != nil {
+			return err
+		}
+		msgs = append(msgs, m)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(msgs) != 1 || msgs[0] != "ok" {
+		return fmt.Errorf("store: integrity_check failed: %s", strings.Join(msgs, "; "))
+	}
+	return nil
+}

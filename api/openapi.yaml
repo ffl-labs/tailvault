@@ -2515,16 +2515,32 @@ components:
       enum: [anonymous, agent, operator, server, system]
     SystemStatus:
       type: object
-      required: [sealed, version, keyd_healthy, memory_locked, breakglass_rejected]
+      required: [sealed, version, keyd_healthy, audit_witness, degraded, memory_locked, breakglass_rejected]
       properties:
         sealed: { type: boolean }
         seal_reason: { type: string }
-        version: { type: string }
-        keyd_healthy: { type: boolean }
+        version: { type: string, description: Build version; "dev" or empty means an unstamped build. }
+        commit: { type: string, description: Source commit the binary was stamped with; absent when unstamped. }
+        keyd_version: { type: string, description: Version keyd reported on its last health check; absent when keyd reports none (old or unstamped build). }
+        keyd_healthy: { type: boolean, description: keyd answers its health check AND accepts the audit witness calls; false while audit_witness.healthy is false. }
+        audit_witness: { $ref: '#/components/schemas/AuditWitnessStatus' }
+        degraded: { type: boolean, description: True when the vault is unsealed but keyd or the audit witness is failing. See warnings. }
+        warnings:
+          type: array
+          description: Human-readable problems, including version-skew warnings ("cannot be checked" for dev/unknown versions).
+          items: { type: string }
         memory_locked: { type: boolean, description: True when the master key is pinned in RAM (mlock succeeded); false while sealed or when mlock failed. }
         keyd_seal: { type: string, enum: [tpm2, software], description: How keyd protects its KEK; absent until the vault has reached keyd }
         keyd_mode: { type: string, enum: [production, evaluation], description: "evaluation = keyd runs in evaluation mode, not for production" }
         breakglass_rejected: { type: integer, format: int64, description: Rejected break-glass unseal attempts since boot }
+    AuditWitnessStatus:
+      type: object
+      required: [healthy]
+      description: Whether keyd is witnessing the audit chain (audit-key registration and checkpoint pushes).
+      properties:
+        healthy: { type: boolean }
+        last_ok: { type: string, format: date-time, description: Last successful registration or checkpoint push. }
+        last_error: { type: string, description: Failing step and error; no URLs or addresses. The full error is in the server log. }
     EnrollRequest:
       type: object
       required: [profile, public_key, ts, signature]

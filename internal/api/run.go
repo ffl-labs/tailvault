@@ -84,6 +84,7 @@ type Options struct {
 	// source address and lets a listen address bind every interface.
 	AllowNonTailnet bool
 	Version         string
+	Commit          string
 	Log             *slog.Logger
 	Stdout          io.Writer
 
@@ -222,7 +223,9 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 	idr := identity.New(d.LocalAPI)
 	alog := audit.New(d.Store, ring, d.Keyd, clock)
 	alog.OnError = func(err error) { log.Warn("audit checkpoint", "err", err) }
-	seal := unseal.New(unseal.Config{KeyService: d.Keyd, Store: d.Store, Keyring: ring, Log: log, Version: o.Version, Audit: alog})
+	warn := &audit.WarnLimiter{Log: log, Interval: WitnessWarnInterval}
+	alog.OnWitness = warn.Observe
+	seal := unseal.New(unseal.Config{KeyService: d.Keyd, Store: d.Store, Keyring: ring, Log: log, Version: o.Version, Commit: o.Commit, Audit: alog})
 	engine := policy.NewEngine()
 	if doc, err := d.Store.LatestPolicyDoc(ctx); err == nil {
 		if _, legacy, err := engine.LoadStored(ctx, doc.YAML); err != nil {
@@ -534,3 +537,7 @@ func warnTestOnlyFlags(log *slog.Logger, o Options) {
 		log.Warn("INSECURE: --allow-non-tailnet is set; requests from any source address are served and every interface is bound. Tests only: never use this against a real vault")
 	}
 }
+
+// WitnessWarnInterval is the minimum gap between repeated "audit witness
+// still failing" log lines (the first failure and the recovery always log).
+const WitnessWarnInterval = 10 * time.Minute

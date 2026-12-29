@@ -154,7 +154,8 @@ func commands() []command {
 			Example: "tailvault rotate mk --db vault.db --keyd https://keyd:8443",
 			Sub:     []command{{Name: "mk", Slice: "S1", Summary: "new master key: re-seal every secret, new keyd copy and recovery kit, audit transition", Example: "tailvault rotate mk --db vault.db --keyd https://keyd:8443", Run: explain(runRotateMK)}}},
 		{Name: "restore", Slice: "S20", Summary: "restore the vault database from an encrypted snapshot", Example: "tailvault restore --from dir:/backups --db /var/lib/tailvault/vault.db --keyd https://keyd:8443  (or --kit-file kit.txt)", Run: explain(runRestore)},
-		{Name: "backup", Slice: "S20", Summary: "take an encrypted snapshot to a target and prune old ones", Example: "tailvault backup --db vault.db --target s3://bkt/tv?endpoint=https://s3.example --keyd https://keyd:8443", Run: explain(runBackup)},
+		{Name: "backup", Slice: "S20", Summary: "take an encrypted snapshot to a target and prune old ones", Example: "tailvault backup --db vault.db --target s3://bkt/tv?endpoint=https://s3.example --keyd https://keyd:8443", Run: explain(runBackup),
+			Sub: []command{{Name: "verify", Slice: "OPS-REST-1", Summary: "prove a snapshot file restores (in memory, kit read hidden; RESULT: PASS/FAIL)", Example: "tailvault backup verify tailvault-20260101T000000Z.tvbk", Run: explain(runBackupVerify)}}},
 		{Name: "recovery", Slice: "S20", Summary: "check or regenerate the offline recovery kit",
 			Example: "tailvault recovery verify --db vault.db --kit-file kit.txt",
 			Sub: []command{

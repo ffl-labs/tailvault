@@ -39,7 +39,7 @@ func TestCheckSkew(t *testing.T) {
 		if got := CheckSkew(c.server, c.keyd); got != c.want {
 			t.Errorf("CheckSkew(%q,%q)=%v want %v", c.server, c.keyd, got, c.want)
 		}
-		if (c.want == SkewOK || c.want == SkewUnknown) != (SkewMessage(c.want, c.server, c.keyd) == "") {
+		if (c.want == SkewOK) != (SkewMessage(c.want, c.server, c.keyd) == "") {
 			t.Errorf("SkewMessage mismatch for %v", c)
 		}
 	}
@@ -93,7 +93,7 @@ func TestClientQuietWhenSupportedOrLegacyKeyd(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	for _, body := range []string{`{"ok":true,"version":"1.4.3"}`, `{"ok":true}`} {
+	for _, body := range []string{`{"ok":true,"version":"1.4.3"}`} {
 		hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
 		if err := NewClient(hs.URL, nil).Health(context.Background()); err != nil {
 			t.Fatal(err)
@@ -174,13 +174,40 @@ func TestPeerNotesKeyedAndCapped(t *testing.T) {
 	if !p.first("1.2.3") || p.first("v1.2.9-rc1") {
 		t.Fatal("same major.minor must be recorded once")
 	}
-	if p.first("garbage") || p.first("") {
-		t.Fatal("unparsable versions must not be recorded")
+	if !p.first("garbage") || p.first("") || p.first("dev") {
+		t.Fatal("all unparsable versions share one slot, warned once")
 	}
 	for i := range 1000 {
 		p.first("1." + strconv.Itoa(i) + ".0")
 	}
 	if len(p.seen) > maxPeerNotes {
 		t.Fatalf("set grew to %d, cap %d", len(p.seen), maxPeerNotes)
+	}
+}
+
+// An old keyd that reports no version, or an unstamped ("dev") server, is
+// warned about once and exposed through PeerVersion; it is never skipped.
+func TestClientWarnsOnceWhenKeydReportsNoVersion(t *testing.T) {
+	setLocal(t, "1.5.0")
+	var logs syncBuf
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"ok":true}`)) }))
+	defer hs.Close()
+	c := NewClient(hs.URL, nil)
+	if _, seen := c.PeerVersion(); seen {
+		t.Fatal("no health check yet")
+	}
+	for range 3 {
+		if err := c.Health(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v, seen := c.PeerVersion(); !seen || v != "" {
+		t.Fatalf("PeerVersion = %q, %v", v, seen)
+	}
+	if n := strings.Count(logs.String(), "version skew cannot be checked"); n != 1 {
+		t.Fatalf("want exactly 1 warning, got %d:\n%s", n, logs.String())
 	}
 }

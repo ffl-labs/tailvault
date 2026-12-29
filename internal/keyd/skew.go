@@ -12,7 +12,8 @@ import (
 
 // LocalVersion is this binary's release version. cmd/tailvault sets it from
 // its -ldflags "-X main.Version=..." value before constructing a Client or
-// Server. "" or "dev" disables skew checks (development builds).
+// Server. "" or "dev" marks an unstamped build: skew cannot be checked and the
+// pairing is reported as a warning (SkewUnknown), never silently skipped.
 var LocalVersion = "dev"
 
 // VersionHeader carries the sender's release version on every server->keyd
@@ -24,7 +25,7 @@ type Skew int
 
 const (
 	SkewOK        Skew = iota // same major.minor (any patch), or server exactly one minor ahead
-	SkewUnknown               // a version is "dev" / unparsable: not checked
+	SkewUnknown               // a version is "dev", empty or unparsable: cannot be checked (warned)
 	SkewServerFar             // server more than one minor ahead of keyd
 	SkewKeydAhead             // keyd is newer than the server
 	SkewMajor                 // different major versions
@@ -72,8 +73,17 @@ func SkewMessage(s Skew, server, keyd string) string {
 		return fmt.Sprintf("unsupported version skew: keyd %s is newer than server %s; upgrade the server first", keyd, server)
 	case SkewServerFar:
 		return fmt.Sprintf("unsupported version skew: server %s is more than one minor version ahead of keyd %s; upgrade keyd", server, keyd)
+	case SkewUnknown:
+		return fmt.Sprintf("version skew cannot be checked: server version %s, keyd version %s (an unstamped build, or a keyd that reports no version); deploy stamped builds on both sides", describeVer(server), describeVer(keyd))
 	}
 	return ""
+}
+
+func describeVer(v string) string {
+	if strings.TrimSpace(v) == "" {
+		return "unknown"
+	}
+	return fmt.Sprintf("%q", v)
 }
 
 // maxPeerNotes bounds the warned-about set so a peer cannot grow it without limit.
@@ -87,13 +97,14 @@ type peerNotes struct {
 	seen map[[2]int]bool
 }
 
-// first reports whether v is a parsable version not seen before.
+// first reports whether v is a version not seen before. Every unparsable
+// version (dev, empty, garbage) shares one slot, so it is warned about once.
 func (p *peerNotes) first(v string) bool {
 	maj, min, ok := parseVer(v)
-	if !ok {
-		return false
-	}
 	k := [2]int{maj, min}
+	if !ok {
+		k = [2]int{-1, -1}
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.seen == nil {

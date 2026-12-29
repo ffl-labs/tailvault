@@ -637,7 +637,13 @@ restore steps for each are in [`docs/backup.md`](../backup.md). Snapshots are ci
 restoring needs keyd or the recovery kit. Back up keyd separately from the vault host. Any two of
 {data, keyd KEK, recovery kit} recover the vault.
 
-**Version.** `tailvault version` (or `--json`) prints the build. Key rotation has its own section
+**Version.** `tailvault version` (or `--json`) prints the build and warns when it is unstamped (`dev`).
+Deploy only stamped builds (release archives and images are stamped by GoReleaser; for your own
+image pass `--build-arg VERSION=... --build-arg COMMIT=...`).
+`GET /v1/system/status` also reports `audit_witness` (is keyd accepting the audit-key registration and
+checkpoint pushes), `degraded` and `warnings` (a failing witness, an unreachable keyd, a version-skew
+that cannot be checked); `keyd_healthy` is false while the witness is failing. An old keyd that
+answers health but returns 404 for the witness endpoints shows up here. Key rotation has its own section
 below. Moving the vault to a replacement keyd is covered by `restore --rewrap-keyd` further down.
 
 ### Notifications and audit forwarding
@@ -782,6 +788,22 @@ tailvault restore --from dir:/srv/restore --db /srv/restore/vault.db --kit-file 
 Expect `unsealed via: keyd` or `recovery-kit` and `audit verified: true`. To bind the restored
 vault to a replacement keyd add `--rewrap-keyd http://<new keyd tailnet IP>:8443`. Do a drill
 every quarter (`scripts/restore-drill.sh`).
+
+**Verify a backup without restoring it.** `tailvault backup verify` proves a snapshot file is
+restorable using only the recovery kit, and needs neither keyd nor a free disk path:
+
+```sh
+tailvault backup verify tailvault-20260101T000000Z.tvbk     # prompts: Recovery kit (input hidden)
+```
+
+The kit is read with hidden input from the terminal (a piped stdin also works for automation); it is
+never accepted as an argument or environment variable. The snapshot is decrypted and loaded into
+memory only (no plaintext is written to disk), then the command runs SQLite `integrity_check`, checks
+the stored master-key copies, verifies the whole audit chain (signatures and checkpoints) and decrypts
+every stored secret version, discarding the values. It prints the number of paths, versions and audit
+events, then `RESULT: PASS`, or `RESULT: FAIL: <reason>` with exit status 3. It does not compare the
+snapshot with keyd's witnessed audit head (use `restore --keyd` for that) and does not touch the live
+database. Run it on every new off-site copy and in the quarterly drill.
 
 With `--keyd`, restore also compares the snapshot's audit head with keyd's witnessed head. A snapshot
 that is older is refused and the error names the audit events and agents or approvals that would
