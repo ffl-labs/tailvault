@@ -317,3 +317,14 @@ func TestNotifiersUseSuppliedDialer(t *testing.T) {
 		t.Fatalf("err=%v dialed=%q", err, dialed)
 	}
 }
+
+func TestHeaderSafeStripsCRLF(t *testing.T) {
+	for _, in := range []string{"a\r\nBcc: x@example.com", "a\nBcc: x", "a\rBcc: x"} {
+		if out := approval.HeaderSafe(in); strings.ContainsAny(out, "\r\n") {
+			t.Fatalf("CR/LF survived in %q", out)
+		}
+	}
+	if approval.HeaderSafe("plain subject") != "plain subject" {
+		t.Fatal("clean value altered")
+	}
+}

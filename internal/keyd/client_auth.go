@@ -156,18 +156,18 @@ func newTransportClient(verify PeerVerifier, pin []byte, timeout time.Duration, 
 		},
 	}
 	if pin != nil {
+		// Chain validation is replaced by an SPKI pin: the keyd certificate is
+		// self-issued, so there is no CA chain to verify. VerifyConnection (not
+		// VerifyPeerCertificate) is used because it also runs on resumed
+		// sessions, so the pin is checked on every connection.
 		tr.TLSClientConfig = &tls.Config{
 			MinVersion:         tls.VersionTLS12,
-			InsecureSkipVerify: true, // the SPKI pin replaces chain validation
-			VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-				if len(raw) == 0 {
+			InsecureSkipVerify: true, // #nosec G402 -- pin enforced in VerifyConnection below
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) == 0 {
 					return errors.New("keyd: no peer certificate")
 				}
-				cert, err := x509.ParseCertificate(raw[0])
-				if err != nil {
-					return err
-				}
-				if subtle.ConstantTimeCompare(SPKIPin(cert), pin) != 1 {
+				if subtle.ConstantTimeCompare(SPKIPin(cs.PeerCertificates[0]), pin) != 1 {
 					return errors.New("keyd: peer certificate does not match TAILVAULT_KEYD_PIN")
 				}
 				return nil

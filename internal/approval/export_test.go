@@ -13,3 +13,6 @@ func (s *Service) WaiterCount() int {
 	}
 	return n
 }
+
+// HeaderSafe exposes headerSafe to tests.
+func HeaderSafe(v string) string { return headerSafe(v) }

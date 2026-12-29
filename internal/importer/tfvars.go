@@ -146,7 +146,8 @@ func ParseTFVars(data []byte) ([]Pair, error) {
 							w = 8
 						}
 						if i+w < n {
-							if r, err := strconv.ParseUint(string(data[i+1:i+1+w]), 16, 32); err == nil && utf8.ValidRune(rune(r)) {
+							// bitSize 31 keeps r within int32 so rune(r) cannot overflow.
+							if r, err := strconv.ParseUint(string(data[i+1:i+1+w]), 16, 31); err == nil && utf8.ValidRune(rune(r)) {
 								sb.WriteRune(rune(r))
 								i += w
 								break

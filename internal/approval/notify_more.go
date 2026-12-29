@@ -215,7 +215,7 @@ func (s *SMTP) Notify(ctx context.Context, x Notification) error {
 	if err != nil {
 		return fmt.Errorf("approval: smtp data failed")
 	}
-	msg := "From: " + s.c.From + "\r\nTo: " + strings.Join(s.c.To, ", ") + "\r\nSubject: " + title +
+	msg := "From: " + headerSafe(s.c.From) + "\r\nTo: " + headerSafe(strings.Join(s.c.To, ", ")) + "\r\nSubject: " + headerSafe(title) +
 		"\r\nDate: " + time.Now().UTC().Format(time.RFC1123Z) +
 		"\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" +
 		strings.ReplaceAll(body, "\n", "\r\n") + "\r\n"
@@ -226,6 +226,12 @@ func (s *SMTP) Notify(ctx context.Context, x Notification) error {
 		return fmt.Errorf("approval: smtp delivery failed")
 	}
 	return c.Quit()
+}
+
+// headerSafe removes CR and LF so a value can never end a header line and
+// start a new one (SMTP header injection).
+func headerSafe(v string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ").Replace(v)
 }
 
 // permanent is implemented by errors that retrying cannot fix.
