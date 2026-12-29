@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { api } from './api'
 import { Badge, ErrorNote, Mono, PageHeader } from './kit'
+import { keydLabel } from './status-view'
 import { PasskeysPanel } from './passkeys'
 import { JoinCredentialPanel } from './join-credential'
 
@@ -51,7 +52,7 @@ export function SettingsScreen() {
           {s ? (
             <ul className="space-y-2 text-sm">
               <li className="flex items-center gap-2">Seal <Badge tone={s.sealed ? 'bad' : 'ok'}>{s.sealed ? 'sealed' : 'unsealed'}</Badge>{s.seal_reason && <span className="text-muted">{s.seal_reason}</span>}</li>
-              <li className="flex items-center gap-2">keyd <Badge tone={s.keyd_healthy ? 'ok' : 'bad'}>{s.keyd_healthy ? 'healthy' : 'unreachable'}</Badge>{s.keyd_version !== undefined && <Mono>{s.keyd_version || 'no version'}</Mono>}</li>
+              <li className="flex items-center gap-2">keyd <Badge tone={s.keyd_healthy ? 'ok' : 'bad'}>{keydLabel(s)}</Badge>{s.keyd_version !== undefined && <Mono>{s.keyd_version || 'no version'}</Mono>}</li>
               {s.keyd_seal && (
                 <li className="flex items-center gap-2">KEK seal <Badge tone={s.keyd_seal === 'tpm2' ? 'ok' : 'warn'}>{s.keyd_seal === 'tpm2' ? 'TPM' : 'software'}</Badge></li>
               )}

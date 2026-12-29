@@ -512,8 +512,8 @@ func limitOf(n int) int64 {
 
 // OpenMemory opens a database image held entirely in memory (no file is
 // created or touched): used by `backup verify` to inspect a decrypted
-// snapshot without writing plaintext to disk. The image must already be at
-// this binary's schema (nothing is migrated) and the handle is read-only.
+// snapshot without writing plaintext to disk. An older image is migrated in
+// memory; a newer one is refused with schema_too_new. The handle is read-only.
 func OpenMemory(ctx context.Context, image []byte) (*Store, error) {
 	if len(image) == 0 {
 		return nil, errors.New("store: empty database image")
@@ -539,9 +539,6 @@ func OpenMemory(ctx context.Context, image []byte) (*Store, error) {
 		}
 		return d.Deserialize(image)
 	})
-	if err == nil {
-		_, err = conn.ExecContext(ctx, "PRAGMA query_only(1)")
-	}
 	_ = conn.Close() // back to the pool; the connection stays open
 	if err != nil {
 		_ = db.Close()
@@ -552,12 +549,27 @@ func OpenMemory(ctx context.Context, image []byte) (*Store, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("store: read schema version: %w", err)
 	}
-	if latest, err := LatestSchemaVersion(); err != nil || cur.Int64 != latest {
+	latest, err := LatestSchemaVersion()
+	if err != nil {
 		_ = db.Close()
-		if err != nil {
+		return nil, err
+	}
+	if cur.Int64 > latest {
+		_ = db.Close()
+		return nil, SchemaTooNewError(cur.Int64, latest)
+	}
+	// An older snapshot is brought to this binary's schema in memory, as
+	// restore does (store.Open migrates); nothing touches disk.
+	if cur.Int64 < latest {
+		if err := Migrate(ctx, db); err != nil {
+			_ = db.Close()
 			return nil, err
 		}
-		return nil, fmt.Errorf("store: snapshot schema is %d but this binary needs %d; verify with the binary that wrote it", cur.Int64, latest)
+	}
+	// query_only is per connection and the pool holds exactly one.
+	if _, err := db.ExecContext(ctx, "PRAGMA query_only(1)"); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: set query_only: %w", err)
 	}
 	return &Store{w: db, r: db, wq: sqlcgen.New(db), rq: sqlcgen.New(db), path: ":memory:", readOnly: true}, nil
 }

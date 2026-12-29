@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Status } from './api'
-import { DegradedNote, StatusBadge } from './status-view'
+import { DegradedNote, StatusBadge, keydLabel } from './status-view'
 
 afterEach(cleanup)
 
@@ -31,5 +31,13 @@ describe('Pulse status', () => {
   it('still works against an older server that sends no witness fields', () => {
     render(<StatusBadge s={{ sealed: false, version: 'x', keyd_healthy: true }} />)
     expect(screen.getByText('Unsealed')).toBeTruthy()
+  })
+})
+
+describe('keyd label', () => {
+  it('is neutral when keyd is unhealthy only because the witness fails', () => {
+    expect(keydLabel(ok)).toBe('healthy')
+    expect(keydLabel(failing)).toBe('unhealthy')
+    expect(keydLabel(failing)).not.toMatch(/unreachable/)
   })
 })

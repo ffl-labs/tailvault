@@ -33,3 +33,8 @@ export function DegradedNote({ s }: { s: Status }) {
     </Card>
   )
 }
+
+/** Settings keyd badge text. keyd can answer /health yet be unhealthy because the witness fails, so never claim "unreachable". */
+export function keydLabel(s: Status): string {
+  return s.keyd_healthy ? 'healthy' : 'unhealthy'
+}
