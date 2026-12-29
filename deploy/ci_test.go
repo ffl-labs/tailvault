@@ -140,6 +140,7 @@ var permissionAllow = map[string]struct {
 	jobs map[string]perms
 }{
 	"ci.yml":        {top: readOnly},
+	"ci-macos.yml":  {top: readOnly},
 	"leak-gate.yml": {top: readOnly},
 	// CodeQL and gosec upload SARIF to code scanning.
 	"codeql.yml": {top: readOnly, jobs: map[string]perms{
@@ -292,7 +293,7 @@ func TestCIRequiredJobsPresent(t *testing.T) {
 	}
 	// build: the OS matrix is checked on the decoded strategy, not the raw text.
 	oses, _ := w.Jobs["build"].Strategy.Matrix["os"].([]any)
-	for _, want := range []string{"windows-latest", "macos-latest"} {
+	for _, want := range []string{"ubuntu-latest", "windows-latest"} {
 		got := false
 		for _, o := range oses {
 			if o == want {
@@ -302,6 +303,32 @@ func TestCIRequiredJobsPresent(t *testing.T) {
 		if !got {
 			t.Errorf("ci.yml job \"build\" strategy.matrix.os does not contain %q", want)
 		}
+	}
+	// macOS lives in ci-macos.yml so the release gate (which calls ci.yml) never waits on
+	// hosted macOS capacity; it must still build and vet there.
+	for _, o := range oses {
+		if s, _ := o.(string); strings.HasPrefix(s, "macos") {
+			t.Errorf("ci.yml job \"build\" runs %q; macOS belongs in ci-macos.yml, outside the release gate", s)
+		}
+	}
+	mw, mraw := loadWorkflow(t, wfDir+"ci-macos.yml")
+	mj, ok := mw.Jobs["build-macos"]
+	if !ok || !strings.Contains(mraw, "runs-on: macos-latest") {
+		t.Error(`ci-macos.yml has no "build-macos" job on macos-latest`)
+	}
+	for _, want := range []string{"go build ./...", "go vet ./..."} {
+		got := false
+		for _, st := range mj.Steps {
+			if strings.Contains(st.Run, want) {
+				got = true
+			}
+		}
+		if !got {
+			t.Errorf("ci-macos.yml job build-macos has no step running %q", want)
+		}
+	}
+	if strings.Contains(mraw, "workflow_call") {
+		t.Error("ci-macos.yml must not be callable: it stays outside the release gate")
 	}
 	_, cq := loadWorkflow(t, "../.github/workflows/codeql.yml")
 	for _, want := range []string{"github/codeql-action/init@", "github/codeql-action/analyze@", "gosec"} {

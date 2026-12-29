@@ -91,11 +91,12 @@ jobs:
       - run: go test -count=1 -run '^TestDrift' ./cmd/tailvault
 
   build:
-    # Cross-OS breakage: go build + go vet (tests included) on each OS, amd64.
+    # Cross-OS breakage: go build + go vet (tests included) on each OS, amd64. macOS runs in
+    # ci-macos.yml, outside the release gate (hosted macOS runners are often not assigned).
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     env:
       GOARCH: amd64

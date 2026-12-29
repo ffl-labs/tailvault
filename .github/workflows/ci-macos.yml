@@ -1,0 +1,33 @@
+name: ci-macos
+# The macOS leg of the ci `build` job (go build + go vet, GOARCH=amd64). It is a separate
+# workflow so that the release gate (release.yml calls ci.yml) does not depend on hosted
+# macOS runner capacity: a failure or a job no runner picks up shows here but blocks no release.
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # A go.mod/toolchain mismatch must fail loudly, never download a toolchain.
+  GOTOOLCHAIN: local
+jobs:
+  build-macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      GOARCH: amd64
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: go build ./...
+      - run: go vet ./...
