@@ -1,5 +1,7 @@
 # Tailvault security review: consolidated report
 
+> **Historical snapshot, not the current status.** This is an internal pentest report dated 2026-12-05 (UTC), written against product commit `3518d3b`. The **NO-GO** verdict and the "currently deployed instance" mitigations in it applied to that snapshot and to the deployment that existed then. Every finding is tracked with its current status in [`../security-review-2026.md`](../security-review-2026.md); use that file, not this one, to judge the present state. The text below is kept unchanged for history.
+
 | | |
 |---|---|
 | Product code reviewed | `3518d3b` (S29). `main` at `f45a320` adds only docs and `securityaudit`-tagged tests: `git diff 3518d3b f45a320` touches 20 `zz_*_test.go` files and 4 files under `docs/security/`, no product code |
