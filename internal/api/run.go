@@ -372,6 +372,7 @@ func Run(ctx context.Context, o Options) error {
 	if err := hardening.Apply(); err != nil {
 		o.Log.Warn("process hardening incomplete", "err", err)
 	}
+	warnTestOnlyFlags(o.Log, o)
 	if o.KeydURL == "" {
 		return errors.New("api: --keyd-url (or " + contract.EnvKeydURL + ") is required")
 	}
@@ -517,4 +518,19 @@ func enrollEnv(log *slog.Logger) (string, time.Duration) {
 		}
 	}
 	return tag, ttl
+}
+
+// warnTestOnlyFlags logs loudly when a flag that exists for tests only is on:
+// release binaries carry these flags too, so a production start that enables
+// one must not pass unnoticed.
+func warnTestOnlyFlags(log *slog.Logger, o Options) {
+	if log == nil {
+		return
+	}
+	if o.InsecureKeyd {
+		log.Warn("INSECURE: --insecure-keyd is set; keyd is not authenticated (no WhoIs tag, no TLS pin). Tests only: never use this against a real vault")
+	}
+	if o.AllowNonTailnet {
+		log.Warn("INSECURE: --allow-non-tailnet is set; requests from any source address are served and every interface is bound. Tests only: never use this against a real vault")
+	}
 }
