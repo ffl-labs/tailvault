@@ -88,6 +88,19 @@ gh attestation verify "oci://ghcr.io/${ORG}/tailvault:${VERSION}" \
   --signer-workflow "${ORG}/tailvault/.github/workflows/release.yml"
 ```
 
+`gh attestation verify` needs a signed-in `gh` (`gh auth login`, any GitHub account). Without
+one, fetch the attestation bundle from the public API and verify it locally; the checks are
+the same:
+
+```sh
+SUBJECT="sha256:$(sha256sum "$ARCHIVE" | cut -d' ' -f1)"   # for the image, use the image digest from step 4
+curl -fsSL "https://api.github.com/repos/${ORG}/tailvault/attestations/${SUBJECT}" \
+  | jq -c '.attestations[].bundle' > attestation.jsonl
+GH_TOKEN=unused gh attestation verify "$ARCHIVE" --bundle attestation.jsonl \
+  --repo "${ORG}/tailvault" \
+  --signer-workflow "${ORG}/tailvault/.github/workflows/release.yml"
+```
+
 Expected output: `Verification succeeded!` plus the matched attestation. Add `--format json` to
 see the predicate (builder, source repository, commit and tag). The generator is
 `actions/attest-build-provenance`, not `slsa-github-generator`, so use `gh attestation verify`;
