@@ -286,6 +286,8 @@ Container image gets its own attestation pushed to the registry (`push-to-regist
 1. `CGO_ENABLED=0`, `-trimpath`, `-ldflags "-s -w -buildid= ..."`, `-buildvcs` as default; fixed `GOTOOLCHAIN=local` and Go version pinned from `go.mod` (already enforced in CI).
 2. goreleaser `mod_timestamp: "{{ .CommitTimestamp }}"`, archive file mtimes the same, and `Date` ldflag derived from the commit timestamp (never `now`), `SOURCE_DATE_EPOCH` exported to the Docker build with buildx `--output rewrite-timestamp=true`.
 3. A `reproduce` job after release: a second runner rebuilds the tag and compares SHA-256 of every binary and the image digest. Fails the workflow (and flags the release) on mismatch. It starts as non-blocking for the first release, then blocking.
+> **Note (2026-12-29):** the post-release `reproduce` job (item 3) was removed from `release.yml`; CI's `repro` job already proves reproducible builds on every push, and `scripts/reproduce-release.sh` stays as a manual check of a published release. The release workflow also skips its CI re-run when the tagged commit already passed `ci.yml` as a `push` run on `main` (job `ci-check`, fails closed). See `docs/RELEASING.md`.
+
 Tradeoffs: strong supply-chain claim for a vault; cost is CI time and some friction (the image build must be reproducible too: digest-pinned bases already help, `apt`-free distroless helps). Archive reproducibility (tar/zip ordering, mtime) is goreleaser-handled; Docker layer timestamps are the hardest part and may need to be scoped to binaries only in v1. **Recommendation fallback:** binaries-only comparison in v1, image later.
 
 ### DECIDE-11: Packaging scope

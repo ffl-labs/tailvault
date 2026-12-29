@@ -49,6 +49,7 @@ type workflowJob struct {
 	Defaults        workflowDefaults  `yaml:"defaults"`
 	If              any               `yaml:"if"`
 	Secrets         any               `yaml:"secrets"`
+	Outputs         map[string]any    `yaml:"outputs"`
 	ContinueOnError any               `yaml:"continue-on-error"`
 	Steps           []workflowStep    `yaml:"steps"`
 	Strategy        struct {
@@ -157,9 +158,11 @@ var permissionAllow = map[string]struct {
 		"pr-title": {"pull-requests": "read"},
 	}},
 	// Only the release job may write: the GitHub release, GHCR, the OIDC token for keyless signing
-	// and the provenance attestations. Every other job (validate, dry-run, reproduce) is read-only.
+	// and the provenance attestations. Every other job (validate, dry-run) is read-only, and ci-check only reads
+	// workflow runs (actions: read).
 	"release.yml": {top: readOnly, jobs: map[string]perms{
-		"release": {"contents": "write", "packages": "write", "id-token": "write", "attestations": "write"},
+		"release":  {"contents": "write", "packages": "write", "id-token": "write", "attestations": "write"},
+		"ci-check": {"actions": "read", "contents": "read"},
 	}},
 }
 
@@ -981,7 +984,7 @@ func TestReleaseWorkflowGates(t *testing.T) {
 		}
 		return out
 	}
-	for _, job := range []string{"validate", "ci", "leak-gate", "release", "dry-run", "reproduce"} {
+	for _, job := range []string{"validate", "ci", "leak-gate", "release", "dry-run", "ci-check"} {
 		if _, ok := w.Jobs[job]; !ok {
 			t.Fatalf("release.yml missing job %q", job)
 		}
@@ -989,20 +992,58 @@ func TestReleaseWorkflowGates(t *testing.T) {
 	if w.Jobs["ci"].Uses != "./.github/workflows/ci.yml" || w.Jobs["leak-gate"].Uses != "./.github/workflows/leak-gate.yml" {
 		t.Error("ci and leak-gate jobs must call the local ci.yml and leak-gate.yml workflows")
 	}
-	for _, j := range []string{"ci", "leak-gate"} {
+	for _, j := range []string{"ci", "leak-gate", "ci-check"} {
 		if !slices.Contains(needs(j), "validate") {
 			t.Errorf("job %s must need validate", j)
 		}
 	}
 	for _, j := range []string{"release", "dry-run"} {
-		for _, n := range []string{"validate", "ci", "leak-gate"} {
+		for _, n := range []string{"validate", "ci-check", "ci", "leak-gate"} {
 			if !slices.Contains(needs(j), n) {
 				t.Errorf("job %s must need %s", j, n)
 			}
 		}
 	}
-	if !slices.Contains(needs("reproduce"), "release") {
-		t.Error("reproduce must run after release")
+	if !slices.Contains(needs("ci"), "ci-check") {
+		t.Error("ci must need ci-check")
+	}
+	if _, ok := w.Jobs["reproduce"]; ok {
+		t.Error("release.yml must not have a post-release reproduce job (CI's repro job covers reproducibility)")
+	}
+	for name, j := range w.Jobs {
+		for _, s := range j.Steps {
+			if strings.Contains(s.Run, "reproduce-release.sh") {
+				t.Errorf("job %s must not run scripts/reproduce-release.sh (it is a manual tool)", name)
+			}
+		}
+	}
+	// ci-check: skip the CI re-run only when the tagged commit already passed ci.yml as a push run on main.
+	cc := w.Jobs["ci-check"]
+	if cc.Uses != "" || cc.If != nil || cc.ContinueOnError != nil {
+		t.Error("ci-check must be a plain job: no uses, if or continue-on-error")
+	}
+	if cc.Outputs["passed"] != "${{ steps.check.outputs.passed }}" {
+		t.Errorf("ci-check must output passed from its check step, got %v", cc.Outputs)
+	}
+	var ccRun []string
+	for _, s := range cc.Steps {
+		if s.Uses != "" {
+			t.Errorf("ci-check must not use actions (gh and jq are preinstalled), got %q", s.Uses)
+		}
+		ccRun = append(ccRun, s.Run)
+	}
+	ccr := strings.Join(strings.Fields(strings.Join(ccRun, "\n")), " ")
+	for _, want := range []string{
+		"actions/workflows/ci.yml/runs", "head_sha=$GITHUB_SHA", "event=push", "branch=main", "status=success",
+		`.head_sha == $sha`, `.event == "push"`, `.head_branch == "main"`, `.conclusion == "success"`,
+		"passed=false", "passed=true", `[ "$EVENT" = push ]`, `>> "$GITHUB_OUTPUT"`,
+	} {
+		if !strings.Contains(ccr, want) {
+			t.Errorf("ci-check must contain %q", want)
+		}
+	}
+	if strings.Count(ccr, "passed=true") != 1 {
+		t.Error("ci-check must set passed=true in exactly one place (fail closed)")
 	}
 	if !strings.Contains(raw, `^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`) {
 		t.Error("validate must check the tag format")
@@ -1011,13 +1052,31 @@ func TestReleaseWorkflowGates(t *testing.T) {
 		t.Error("validate must check that the tag commit is reachable from main")
 	}
 	for job, want := range map[string]string{
-		"release":   "${{ github.event_name == 'push' }}",
-		"dry-run":   "${{ github.event_name == 'workflow_dispatch' }}",
-		"reproduce": "${{ github.event_name == 'push' }}",
+		"release": "push",
+		"dry-run": "workflow_dispatch",
 	} {
-		if got, _ := w.Jobs[job].If.(string); got != want {
-			t.Errorf("job %s: if must be exactly %q (no always()/!cancelled() bypass), got %v", job, want, w.Jobs[job].If)
+		got, _ := w.Jobs[job].If.(string)
+		for _, sub := range []string{
+			"!cancelled()",
+			"github.event_name == '" + want + "'",
+			"needs.validate.result == 'success'",
+			"needs.leak-gate.result == 'success'",
+			"(needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.ci-check.outputs.passed == 'true'))",
+		} {
+			if !strings.Contains(got, sub) {
+				t.Errorf("job %s: if must contain %q, got %v", job, sub, w.Jobs[job].If)
+			}
 		}
+		if strings.Contains(got, "always()") || strings.Contains(got, "||") && !strings.Contains(got, "&& (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.ci-check.outputs.passed == 'true'))") {
+			t.Errorf("job %s: if has an unexpected bypass: %v", job, w.Jobs[job].If)
+		}
+		wantIf := "${{ !cancelled() && github.event_name == '" + want + "' && needs.validate.result == 'success' && needs.leak-gate.result == 'success' && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.ci-check.outputs.passed == 'true')) }}"
+		if got != wantIf {
+			t.Errorf("job %s: if must be exactly %q, got %q", job, wantIf, got)
+		}
+	}
+	if got, _ := w.Jobs["ci"].If.(string); got != "${{ needs.ci-check.outputs.passed != 'true' }}" {
+		t.Errorf("ci must run unless ci-check passed, got %v", w.Jobs["ci"].If)
 	}
 	for _, job := range []string{"validate", "release", "dry-run"} {
 		if w.Jobs[job].ContinueOnError != nil {
@@ -1073,20 +1132,6 @@ func TestReleaseWorkflowGates(t *testing.T) {
 	}
 	if !snap {
 		t.Error("dry-run must run `make snapshot` (goreleaser --snapshot)")
-	}
-	rp := w.Jobs["reproduce"]
-	if rp.ContinueOnError != true {
-		t.Error("reproduce must be continue-on-error until it has proven itself (spec D10.3)")
-	}
-	var runs []string
-	for _, s := range rp.Steps {
-		runs = append(runs, s.Run)
-	}
-	rr := strings.Join(strings.Fields(strings.Join(runs, "\n")), " ")
-	for _, want := range []string{"gh release download", "goreleaser release --clean", "--skip=publish", "scripts/reproduce-release.sh"} {
-		if !strings.Contains(rr, want) {
-			t.Errorf("reproduce must run %q", want)
-		}
 	}
 }
 

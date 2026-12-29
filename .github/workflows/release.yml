@@ -7,8 +7,10 @@ name: release
 #   - a CycloneDX SBOM per archive (goreleaser `sboms:`, syft).
 # Gates (docs/design/oss-3-release-engineering.md §3.3): the tag must be a version tag, the tagged
 # commit must be reachable from main, and the full CI workflow and the leak gate must pass on it
-# before anything is published. A post-release `reproduce` job rebuilds the tag on a fresh runner
-# and compares SHA-256 with the PUBLISHED archives (non-blocking for now).
+# before anything is published. CI is not re-run when the tagged commit already has a successful
+# `push` run of ci.yml on main (job ci-check); any doubt (API error, no such run, dry run) runs it.
+# Reproducible builds are proven by CI's `repro` job; there is no post-release rebuild job.
+# scripts/reproduce-release.sh remains a manual check of a published release.
 # The keyless certificate identity is THIS file at the tag ref; renaming it or the repo changes
 # the identity that docs/VERIFYING.md tells users to check.
 on:
@@ -71,10 +73,46 @@ jobs:
           fi
           echo "tag $REF_NAME at $GITHUB_SHA is valid and reachable from main"
 
+  ci-check:
+    # Did the tagged commit already pass the whole CI workflow as a `push` run on main? Fails
+    # closed: any API error, missing run or doubt gives passed=false and the ci job runs.
+    # A manual (dry-run) invocation always gets false.
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -uo pipefail
+          passed=false
+          if [ "$EVENT" = push ]; then
+            if runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=push&branch=main&status=success&per_page=100")"; then
+              n="$(printf '%s' "$runs" | jq --arg sha "$GITHUB_SHA" '[.workflow_runs[]
+                | select(.head_sha == $sha and .event == "push" and .head_branch == "main"
+                         and .status == "completed" and .conclusion == "success")] | length')" || n=0
+              if [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -ge 1 ]; then
+                passed=true
+              fi
+            else
+              echo "::warning::could not query CI runs; running CI on the tag"
+            fi
+          fi
+          echo "ci already green on $GITHUB_SHA: $passed"
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+
   ci:
     # The whole CI workflow (lint, license, leakcheck, govulncheck, race tests, OS and cross builds,
-    # UI, OpenAPI, repro) on the tagged commit.
-    needs: validate
+    # UI, OpenAPI, repro) on the tagged commit, unless ci-check found it already green on main.
+    needs: [validate, ci-check]
+    if: ${{ needs.ci-check.outputs.passed != 'true' }}
     uses: ./.github/workflows/ci.yml   # needs no secrets: none are passed
 
   leak-gate:
@@ -84,8 +122,10 @@ jobs:
     secrets: inherit
 
   release:
-    needs: [validate, ci, leak-gate]
-    if: ${{ github.event_name == 'push' }}
+    # Runs only if validate and leak-gate passed and CI either passed here or was skipped because
+    # ci-check found it green on main. !cancelled() is needed because ci may be skipped.
+    needs: [validate, ci-check, ci, leak-gate]
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.validate.result == 'success' && needs.leak-gate.result == 'success' && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.ci-check.outputs.passed == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write       # create the GitHub release and upload assets
@@ -160,8 +200,9 @@ jobs:
   dry-run:
     # workflow_dispatch rehearsal: the same build as a snapshot (`make snapshot` =
     # goreleaser --snapshot, no publish, no signing, no image). Read-only token.
-    needs: [validate, ci, leak-gate]
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+    # Same gate as release (ci-check is always false for a dry run, so ci runs).
+    needs: [validate, ci-check, ci, leak-gate]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && needs.validate.result == 'success' && needs.leak-gate.result == 'success' && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.ci-check.outputs.passed == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -182,38 +223,3 @@ jobs:
         run: |
           ls -l dist/*.tar.gz dist/*.zip
           cat dist/checksums.txt
-
-  reproduce:
-    # D10.3: rebuild the tag on a fresh runner and compare SHA-256 with the PUBLISHED archives and
-    # their binaries. Non-blocking for now (the release is already out): a red run here is a
-    # finding to triage, and the job becomes a required gate once it has been green for a few releases.
-    needs: release
-    if: ${{ github.event_name == 'push' }}
-    continue-on-error: true
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Download the published release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/published"
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published" \
-            --pattern 'checksums.txt' --pattern 'tailvault_*.tar.gz' --pattern 'tailvault_*.zip'
-      - name: Rebuild the tag (nothing is published, signed or attested)
-        env:
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
-        run: >
-          go tool -modfile=tools/go.mod goreleaser release --clean
-          --skip=publish,sign,docker,sbom,announce
-      - name: Compare with the published files
-        run: scripts/reproduce-release.sh "$RUNNER_TEMP/published" dist

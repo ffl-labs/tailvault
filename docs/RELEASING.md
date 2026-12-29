@@ -28,7 +28,7 @@ signed image with an SBOM attestation; users check them with [VERIFYING.md](VERI
 Builds are `CGO_ENABLED=0 -trimpath`; file times and the build date come from the commit, never from
 the clock, and archive entries are normalised (mtime = commit time, owner `root:root`), so the same
 commit produces the same binaries **and** the same archives and `checksums.txt`. `make repro`
-checks this locally and the `reproduce` job checks the published release (below).
+checks this locally, and the `repro` job of the `ci` workflow checks it on every push and pull request.
 
 ## Version policy
 
@@ -110,9 +110,12 @@ Requirements: push access to `main`, a clean checkout of `main`, Go as pinned in
 
    The `release` workflow is gated. Nothing is published unless: the tag matches
    `vMAJOR.MINOR.PATCH[-prerelease]`; the tagged commit is reachable from `main`; the full `ci`
-   workflow and the `leak-gate` pass on that commit. Afterwards the non-blocking `reproduce` job
-   rebuilds the tag on a fresh runner and compares SHA-256 with the **published** archives and the
-   binaries inside them; a red run is a finding to triage. To rehearse the workflow without a tag,
+   workflow and the `leak-gate` pass on that commit. To save time, the `ci-check` job first asks the
+   GitHub API whether the tagged commit already has a successful `push` run of `ci.yml` on `main`
+   (same commit SHA); if so the `ci` re-run is skipped, otherwise (no such run, a failed run, an API
+   error, or a manual run) `ci` runs in full, so the check fails closed. `leak-gate` always runs.
+   There is no post-release rebuild job; to compare a published release with a fresh rebuild, run
+   `scripts/reproduce-release.sh` by hand (below). To rehearse the workflow without a tag,
    run it by hand (Actions > release > Run workflow): `dry_run` builds a snapshot only.
 7. **Verify** the release: all six archives, `checksums.txt`, its `.sigstore.json` bundle and the
    per-archive `.cdx.json` SBOMs (each with its own `.sigstore.json` bundle) are attached. Then run every command in
@@ -138,7 +141,7 @@ Rehearse a workflow change on a release candidate tag (for example `vX.Y.Z-rc.1`
 | Validate the config | `make goreleaser-check` |
 | Local snapshot of all targets | `make snapshot` (builds the pinned syft first; `goreleaser release --snapshot --clean --skip=docker,sign,publish`) |
 | Reproducibility check of the build | `make repro` (`REPRO_PERTURB=1` is the negative control) |
-| Compare a rebuilt tag with the published release | `scripts/reproduce-release.sh <published-dir> dist` (the `reproduce` job runs it) |
+| Compare a rebuilt tag with the published release | `scripts/reproduce-release.sh <published-dir> dist` (manual; no workflow runs it) |
 | Dry run of the release workflow | Actions > release > Run workflow (`dry_run`, a snapshot) |
 | Version of a binary | `tailvault version` / `tailvault version --json` |
 | Stamped variables | `main.Version`, `main.Commit`, `main.Date` |

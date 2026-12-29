@@ -55,7 +55,7 @@ the `release` job `contents`, `packages`, `id-token` and `attestations: write`),
 | `code-scanning` / `codeql` | CodeQL for `go` and `javascript-typescript`; also weekly | tool error (findings go to the Security tab) | |
 | `code-scanning` / `gosec` | gosec (pinned in `tools/`), SARIF uploaded to code scanning | tool error (findings go to the Security tab) | `make gosec` |
 | `pr-title` | Conventional Commits check of the PR title (reads the event only) | the title is not conventional | |
-| `release` | tag-gated release, see [`docs/RELEASING.md`](docs/RELEASING.md): tag format, tag reachable from `main`, `ci` and `leak-gate` green on the tagged commit; then GoReleaser, signing, attestations, image; a non-blocking `reproduce` job afterwards. A manual run is a dry run (`--snapshot`). | a bad tag, a commit outside `main`, a red `ci` or `leak-gate` | `make snapshot` |
+| `release` | tag-gated release, see [`docs/RELEASING.md`](docs/RELEASING.md): tag format, tag reachable from `main`, `ci` and `leak-gate` green on the tagged commit (`ci` is skipped when that commit already passed `ci` on `main`, checked by the `ci-check` job); then GoReleaser, signing, attestations, image. A manual run is a dry run (`--snapshot`). | a bad tag, a commit outside `main`, a red `ci` or `leak-gate` | `make snapshot` |
 
 The `ci` and `leak-gate` are also callable workflows: the `release` workflow runs both on the tagged commit before it publishes anything. The `leak-gate` denylist reads patterns from the `LEAK_DENYLIST` repository secret or an untracked
 `.leak-denylist` file, never from committed values. The two code-scanning jobs are not blocking on

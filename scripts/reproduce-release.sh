@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 The Tailvault Authors
 
-# Reproducibility check against a PUBLISHED release (spec D10.3).
+# Reproducibility check against a PUBLISHED release (spec D10.3). Run manually; no workflow
+# calls it (CI's `repro` job covers reproducible builds on every push).
 #
 #   scripts/reproduce-release.sh <published-dir> <rebuilt-dist>
 #

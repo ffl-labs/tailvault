@@ -15,6 +15,12 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+### Changed
+
+- Release workflow: the CI re-run on a tag is skipped when the tagged commit already passed `ci` on `main`
+  (new `ci-check` job; any doubt runs CI as before), and the post-release `reproduce` job is removed because
+  CI's `repro` job already covers reproducible builds. `scripts/reproduce-release.sh` remains as a manual check.
+
 ## [0.1.0] - 2026-12-29
 
 First public release. Everything below is new in this release; nothing was shipped before it.
