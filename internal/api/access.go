@@ -327,7 +327,7 @@ func (s *Server) getAccessSecret(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	p := q.Get("path")
 	if !validAccessPath(p) {
-		pr := contract.NewProblem(contract.CodeInvalidRequest, "path must be a secret path or folder like shared/prod/dns (no wildcards, no leading or trailing slash)")
+		pr := contract.NewProblem(contract.CodeInvalidRequest, "path must be a secret path or folder like shared/dns (no wildcards, no leading or trailing slash)")
 		pr.Errors = []contract.ValidationError{{Path: "/path", Message: "invalid path"}}
 		fail(w, pr)
 		return

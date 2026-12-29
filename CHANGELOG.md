@@ -17,8 +17,23 @@ surfaces, which may be breaking).
 
 Initial development. No versions have been released yet. The current state:
 
+### Known limitations
+
+- **Beta:** tsnet mode and the MagicDNS-certificate quickstart steps are not yet live-verified on a public tailnet.
+- The signing, provenance and image steps in the release workflow have not yet run on GitHub; the first release candidate exercises them (`docs/VERIFYING.md`).
+
 ### Added
 
+- Release engineering: `.goreleaser.yaml` builds the `tailvault` binary for linux, darwin
+  and windows on amd64 and arm64 (reproducible archives, `checksums.txt`), `make snapshot` for a local
+  rehearsal, and `docs/RELEASING.md` (semver policy and the release steps).
+- Signed releases: keyless cosign signature of `checksums.txt`, SLSA build provenance, a CycloneDX SBOM per
+  archive and a multi-arch distroless image on GHCR; check them with `docs/VERIFYING.md`. The `release`
+  workflow only runs for a `vX.Y.Z[-pre]` tag that is reachable from `main` and whose CI and leak gate
+  passed, and a post-release `reproduce` job rebuilds the tag and compares SHA-256 with the published files.
+- `tailvault version` now prints the commit and build date (and `--json` gains `commit`,
+  `date`, `go`, `os`, `arch`; `version` is unchanged). `go install` builds report the module
+  version or VCS revision instead of `dev`.
 - Schema versions to date (no release has shipped them yet): 0001 init, 0002 agent secrets, 0003 session credentials, 0004 envelope AAD v2,
   0005 enrollments, 0006 access requests, 0007 secret aliases. Each has a fixture in `internal/store/testdata/fixtures/`; see `docs/RELEASING.md`.
 - Reference deployments: `deploy/compose/` (minimal and production-shaped compose, sidecar and

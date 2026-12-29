@@ -47,13 +47,13 @@ CRYPTO-2 PoC (now a normal test, no build tag), skip unless `TAILVAULT_E2E_TPM=1
 |---|---|---|---|---|
 | Critical | 0 | 0 | 0 | 0 |
 | High | 2 | 2 | 0 | 0 |
-| Medium | 14 | 11 | 0 | 3 |
-| Low | 19 | 17 | 1 | 1 |
+| Medium | 14 | 13 | 0 | 1 |
+| Low | 19 | 18 | 1 | 0 |
 | Info | 2 | 0 | 2 | 0 |
-| **Total** | **37** | **30** | **3** | **4** |
+| **Total** | **37** | **33** | **3** | **1** |
 
-Both High findings and every item the review marked "must fix before release" are fixed. 4
-findings (3 Medium, 1 Low) are still open, and each is tracked for remediation. None of the open
+Both High findings and every item the review marked "must fix before release" are fixed. 1
+finding (Medium) is still open, and it is tracked for remediation. None of the open
 findings lets a party with no foothold reach secret values. Each needs at least one of:
 - write access to the vault database;
 - control of a tailnet node with a keyd grant;
@@ -93,10 +93,15 @@ Dependabot covers every ecosystem. `deploy/ci_test.go` enforces all of this. A v
 copy that the code editor bundled into the web UI was replaced, and
 `internal/ui/dompurify_test.go` checks the shipped bundle.
 
-**Still open.** CI does not yet audit the npm dependencies or rebuild the committed UI bundle to
-detect drift. Release binaries and images are not signed yet (planned with the release pipeline). The
-sample compose file's Tailscale sidecar image lags the Tailscale library version. The optional restic
-backup target inherits the server's whole environment and puts the repository URL on the command line.
+**Also fixed.** The CI `ui` job runs `npm audit` on the UI dependencies, rebuilds the committed UI
+bundle from a clean install and fails on drift; `deploy/ci_test.go` enforces both (with a mutation
+table). The sample compose file's Tailscale sidecar tag and digest now match the Tailscale library
+version, and `deploy/sidecar_skew_test.go` fails when they drift more than one minor apart. The
+optional restic backup target now runs restic with an allow-listed environment (never `TAILVAULT_*`
+or `TS_*`) and passes the repository as `RESTIC_REPOSITORY`, not on the command line.
+`internal/backup/restic_env_test.go` checks both with a fake restic binary.
+
+**Still open.** Release binaries and images are not signed yet (planned with the release pipeline).
 
 ### Human-approval integrity (Medium, fixed)
 
@@ -313,7 +318,7 @@ See [threat model §5](threat-model.md#5-what-tailvault-does-not-protect-against
 
 | Area | Findings (severity) |
 |---|---|
-| Supply chain | UI not audited or rebuilt in CI (Medium); unsigned releases (Medium); sidecar version skew (Medium); restic environment and argv (Low) |
+| Supply chain | unsigned releases (Medium; SUPPLY-5): the keyless signing, SLSA provenance and SBOM pipeline (`.github/workflows/release.yml`) and the signature and provenance check in `deploy/KEYD-INSTALL.md` are in the tree; the finding closes once the first signed release candidate has been run and verified on GitHub (`docs/VERIFYING.md`) |
 
 ## Coverage gaps
 

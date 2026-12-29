@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -76,7 +77,9 @@ func TestBackupEveryScheduler(t *testing.T) {
 		}
 	}
 	// The snapshot is written after the signal handler is installed; SIGTERM must end the loop with 0.
-	syscall.Kill(syscall.Getpid(), syscall.SIGTERM)
+	if p, err := os.FindProcess(os.Getpid()); err == nil {
+		_ = p.Signal(syscall.SIGTERM)
+	}
 	select {
 	case c := <-done:
 		if c != 0 {

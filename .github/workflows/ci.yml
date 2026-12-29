@@ -3,14 +3,23 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The release workflow runs this whole workflow against the tag commit before publishing.
+  workflow_call:
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  # A go.mod/toolchain mismatch must fail loudly, never download a toolchain.
+  GOTOOLCHAIN: local
+# Every job only reads the repo (workflow-level contents: read); none needs more.
+# Tools are pinned in tools/go.mod and tools/package-lock.json (see Makefile).
+# setup-go caches the module cache and build cache keyed on go.sum + tools/go.sum.
 jobs:
-  ci:
+  lint:
+    # gofmt, SPDX license headers (OSS-2) and staticcheck
     runs-on: ubuntu-latest
-    env:
-      # A go.mod/toolchain mismatch must fail loudly, never download a toolchain.
-      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -18,8 +27,151 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: make fmt-check license-check staticcheck
+
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: make govulncheck
+
+  test:
+    # go test -race ./... plus the SPEC p95 broker-overhead gate (measured without -race).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: CGO_ENABLED=1 go test -race ./...
+      - run: make e2e-p95
+
+  docs-drift:
+    # The doc-drift tests (docs and llms.txt vs commands, error codes and OpenAPI routes).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: go test -count=1 -run '^TestDrift' ./cmd/tailvault
+
+  build:
+    # Cross-OS breakage: go build + go vet (tests included) on each OS, amd64.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      GOARCH: amd64
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: go build ./...
+      - run: go vet ./...
+
+  cross-build:
+    # The six release targets must compile (windows and macOS on arm64 included).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - run: |
+          set -eu
+          for t in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
+            echo "build $t"
+            CGO_ENABLED=0 GOOS=${t%/*} GOARCH=${t#*/} go build -trimpath -o /dev/null ./cmd/tailvault
+          done
+
+  ui:
+    # typecheck, vitest, Playwright e2e (single Chromium) and the sign-in/passkey journey.
+    # The journey's Playwright webServer is `go run ../e2e/passkeyjourney`, so the job needs Go as
+    # well as Node (GOTOOLCHAIN=local would refuse the runner's preinstalled Go).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      # Tools are pinned in tools/go.mod and tools/package-lock.json (see Makefile).
-      - run: make ci
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - name: npm audit and clean rebuild (SUPPLY-4)
+        run: cd ui && npm ci && npm audit --audit-level=high && npm run build
+      - name: committed dist must match a clean rebuild (SUPPLY-4)
+        run: git diff --exit-code -- internal/ui/dist && test -z "$(git status --porcelain -- internal/ui/dist)"
+      - run: make ui-test
+
+  openapi:
+    # redocly lint (exact-version, lockfile-pinned in tools/)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: tools/package-lock.json
+      - run: make openapi-lint
+
+  repro:
+    # Two goreleaser builds (the release flags, incl. Commit and Date) from two worktrees with
+    # separate build caches; sha256 must match. The negative control proves the check can fail.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: TARGETS="linux/amd64 darwin/amd64 windows/amd64" scripts/repro-build.sh
+      - name: negative control (must detect a perturbed build)
+        run: |
+          if REPRO_PERTURB=1 scripts/repro-build.sh; then
+            echo "repro check did not detect a perturbed build" >&2
+            exit 1
+          fi

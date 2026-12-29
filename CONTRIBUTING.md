@@ -29,6 +29,37 @@ make ui-test      # UI typecheck, unit tests, Playwright e2e and sign-in/passkey
 
 Offline `govulncheck`: `make govulncheck GOVULNCHECK_DB=file://<unzipped vulndb>`.
 
+### CI jobs
+
+CI runs on every pull request and on pushes to `main`. All actions are pinned to commit SHAs
+(`deploy/ci_test.go` enforces it), every workflow's top-level `permissions` is `contents: read`, and the
+exceptions are an explicit per-workflow, per-job allow-list in `deploy/ci_test.go` (code-scanning jobs
+`security-events: write`, dependency-submission jobs `contents: write`, `pr-title` `pull-requests: read`,
+the `release` job `contents`, `packages`, `id-token` and `attestations: write`), and Go modules are cached by `setup-go`.
+
+| Workflow / job | What it runs | Fails when | Local |
+|---|---|---|---|
+| `ci` / `lint` | gofmt, SPDX license headers, staticcheck | unformatted code, a missing license header or a staticcheck finding | `make fmt-check license-check staticcheck` |
+| `ci` / `govulncheck` | govulncheck (pinned in `tools/`) | a reachable known vulnerability | `make govulncheck` |
+| `ci` / `test` | `go test -race ./...`, then the p95 broker-overhead gate | a test fails or a data race | `make test e2e-p95` |
+| `ci` / `docs-drift` | the `TestDrift*` doc-drift tests | docs disagree with commands, error codes or OpenAPI routes | `go test -run '^TestDrift' ./cmd/tailvault` |
+| `ci` / `build` | `go build` and `go vet` on ubuntu, macOS (Intel) and Windows, amd64 | code that does not compile or vet on one OS | `GOOS=windows go vet ./...` |
+| `ci` / `cross-build` | builds `cmd/tailvault` for linux, darwin and windows on amd64 and arm64 | a target does not compile | |
+| `ci` / `ui` | `make ui-test`: typecheck, vitest, Playwright e2e, passkey journey (needs Go as well as Node: the journey runs `go run`) | any UI test fails | `make ui-test` |
+| `ci` / `openapi` | redocly lint of `api/openapi.yaml` | a lint error | `make openapi-lint` |
+| `ci` / `repro` | `scripts/repro-build.sh`: two `goreleaser build`s (the release flags, incl. commit and date) from two worktrees with separate build caches; compares sha256. A negative control (`REPRO_PERTURB=1`) must be detected. | hashes differ, or the control is not detected | `make repro` |
+| `leak-gate` | gitleaks over full history, generic `*.ts.net`/CGNAT check, private denylist hook ([`docs/ci.md`](docs/ci.md)) | a secret or homelab identifier is committed | `make leakcheck` |
+| `code-scanning` / `codeql` | CodeQL for `go` and `javascript-typescript`; also weekly | tool error (findings go to the Security tab) | |
+| `code-scanning` / `gosec` | gosec (pinned in `tools/`), SARIF uploaded to code scanning | tool error (findings go to the Security tab) | `make gosec` |
+| `pr-title` | Conventional Commits check of the PR title (reads the event only) | the title is not conventional | |
+| `release` | tag-gated release, see [`docs/RELEASING.md`](docs/RELEASING.md): tag format, tag reachable from `main`, `ci` and `leak-gate` green on the tagged commit; then GoReleaser, signing, attestations, image; a non-blocking `reproduce` job afterwards. A manual run is a dry run (`--snapshot`). | a bad tag, a commit outside `main`, a red `ci` or `leak-gate` | `make snapshot` |
+
+The `ci` and `leak-gate` are also callable workflows: the `release` workflow runs both on the tagged commit before it publishes anything. The `leak-gate` denylist reads patterns from the `LEAK_DENYLIST` repository secret or an untracked
+`.leak-denylist` file, never from committed values. The two code-scanning jobs are not blocking on
+findings until the first triage reaches zero; then make them required checks in branch protection.
+CodeQL and gosec upload SARIF, which needs a write token, so they are skipped on pull requests from
+forks.
+
 ### Integration tests
 
 Plain `go test ./...` runs the in-process suite, including `e2e/suite`, with fakes standing in for the

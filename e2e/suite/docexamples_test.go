@@ -38,8 +38,8 @@ profiles:
       rotate: { paths: ["agents/**", "apps/**", "github/pat-acme"], activate: auto }
       use:
         paths: ["agents/**"]
-        operator_paths: ["shared/prod/dns/*", "shared/prod/tailscale/*", "apps/myapp/*"]
-        approve_operator_paths: ["shared/prod/cloudflare/CF_API_TOKEN"]
+        operator_paths: ["shared/dns/*", "shared/tailscale/*", "apps/myapp/*"]
+        approve_operator_paths: ["shared/cloudflare/CF_API_TOKEN"]
       kinds: [api_key, password, generic]
       rate: 1000/h
       max_secrets: 100
@@ -151,11 +151,11 @@ func docFields(s string) []string {
 
 func TestDocExamplesRunAgainstThrowawayVault(t *testing.T) {
 	canaries := map[string]string{
-		"shared/prod/dns/CF_API_TOKEN":        "tvcanary-doc-cf-6a1f",
-		"shared/prod/tailscale/TS_AUTHKEY":    "tvcanary-doc-ts-92be",
-		"shared/prod/cloudflare/CF_API_TOKEN": "tvcanary-doc-cfa-3c40",
-		"apps/myapp/db-password":              "tvcanary-doc-db-0e77",
-		"github/pat-acme":                     "tvcanary-doc-gh-b5d2",
+		"shared/dns/CF_API_TOKEN":        "tvcanary-doc-cf-6a1f",
+		"shared/tailscale/TS_AUTHKEY":    "tvcanary-doc-ts-92be",
+		"shared/cloudflare/CF_API_TOKEN": "tvcanary-doc-cfa-3c40",
+		"apps/myapp/db-password":         "tvcanary-doc-db-0e77",
+		"github/pat-acme":                "tvcanary-doc-gh-b5d2",
 	}
 	docs := map[string]string{
 		"internal/api/llms.txt":          api.LLMSTxt(),
@@ -184,7 +184,7 @@ func TestDocExamplesRunAgainstThrowawayVault(t *testing.T) {
 			for _, f := range []string{"new-token", "gateway.map", "secrets.map", "names.map"} {
 				content := "tvdoc-file-value\n"
 				if strings.HasSuffix(f, ".map") {
-					content = "# names and paths only\nTS_AUTHKEY=shared/prod/tailscale/TS_AUTHKEY\nCF_API_TOKEN=shared/prod/dns/CF_API_TOKEN\n"
+					content = "# names and paths only\nTS_AUTHKEY=shared/tailscale/TS_AUTHKEY\nCF_API_TOKEN=shared/dns/CF_API_TOKEN\n"
 				}
 				if err := os.WriteFile(filepath.Join(work, f), []byte(content), 0o600); err != nil {
 					t.Fatal(err)

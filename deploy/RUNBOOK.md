@@ -142,7 +142,8 @@ cannot be authenticated (no tailscaled socket and no `TAILVAULT_KEYD_PIN`); see 
 
 Tailscale image: `docker buildx imagetools inspect tailscale/tailscale:vX.Y.Z` → update the tag and digest in every `deploy/compose/compose*.yaml` that uses it.
 Keep the tag within one minor of the `tailscale.com` version in `go.mod`: `TestTailscaleSidecarMatchesModule` fails past that (SUPPLY-6). Bump both together.
-Build/runtime bases: update the `ARG GO_IMAGE` / `ARG RUNTIME_IMAGE` digests in `Dockerfile`
+Build/runtime bases: update the `ARG GO_IMAGE` / `ARG RUNTIME_IMAGE` digests in `Dockerfile` and the `FROM` digests in
+`deploy/release/Dockerfile` (keep the distroless digest identical in both)
 (`docker buildx imagetools inspect gcr.io/distroless/static-debian13:nonroot`). `go test ./deploy/`
 fails when a reference is not digest-pinned. Do not use `:latest`.
 
@@ -171,13 +172,18 @@ make ci GOVULNCHECK_DB=file://$PWD/vulndb                    # may run under `un
 ### Building keyd release binaries
 
 Build keyd only from a clean checkout of the release tag, **after** `make ci` has passed using the locked
-tools above. Until SUPPLY-5 (signed releases) lands, record the digest next to the release tag:
+tools above. Prefer the signed release archive (SUPPLY-5: cosign signature and provenance, see
+[docs/VERIFYING.md](../docs/VERIFYING.md) and `KEYD-INSTALL.md` section 2). A binary you build yourself
+needs its digest recorded next to the release tag. It will NOT match the SHA-256 of the signed release: a plain
+`go build` lacks the release flags (`-s -w`, version stamps), and `checksums.txt` lists archives. To check that
+the signed release is reproducible, use the goreleaser rebuild and `scripts/reproduce-release.sh` instead
+(`KEYD-INSTALL.md` section 2):
 
 ```sh
 git status --porcelain            # must be empty
 make ci
 go build -trimpath -o tailvault ./cmd/tailvault
-sha256sum tailvault | tee tailvault-vX.Y.Z.sha256   # publish with the tag; verify on the keyd host before install
+sha256sum tailvault | tee tailvault-vX.Y.Z.sha256   # your own build's digest; verify on the keyd host before install
 ```
 
 ## Live check procedure

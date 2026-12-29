@@ -32,7 +32,8 @@ import (
 	"github.com/ffl-labs/tailvault/internal/keyd"
 )
 
-// Version is overridden at build time: -ldflags "-X main.Version=1.0.0".
+// Version is overridden at build time: -ldflags "-X main.Version=1.0.0"
+// (Commit and Date are declared in version.go).
 var Version = "dev"
 
 // Exit statuses besides contract.ErrorCode.ExitCode (10+).
@@ -100,7 +101,7 @@ func commands() []command {
 		{Name: "run", Slice: "S16", Summary: "run a command with a lease or secrets injected into its environment (values go to the child only)",
 			Example: "tailvault run --lease pg-analytics --reason \"nightly report\" -- psql -c 'select 1'",
 			MoreExamples: []string{
-				"tailvault run --secret shared/prod/tailscale/TS_AUTHKEY -- ./join.sh   (env name defaults to the last path segment: TS_AUTHKEY)",
+				"tailvault run --secret shared/tailscale/TS_AUTHKEY -- ./join.sh   (env name defaults to the last path segment: TS_AUTHKEY)",
 				"tailvault run --secret apps/myapp/db-password=DB_PASSWORD --wait -- ./migrate.sh",
 				"tailvault run --secrets-from ./secrets.map -- ./deploy.sh   (file lines: ENV_NAME=path; never values)",
 			}, Run: cliRun(cli.RunRun)},
@@ -110,7 +111,7 @@ func commands() []command {
 				{Name: "create", Slice: "S26", Summary: "create a secret (--generate, --from-stdin or --from-file)", Example: "tailvault secret create agents/me/token --generate --reason \"ci token\"", Run: cliRun(cli.RunSecretCreate)},
 				{Name: "rotate", Slice: "S26", Summary: "add a new version of an existing secret", Example: "tailvault secret rotate agents/me/token --generate --reason \"scheduled\"", Run: cliRun(cli.RunSecretRotate)},
 				{Name: "list", Slice: "S26", Summary: "list the secrets you may write or use (metadata only)", Example: "tailvault secret list --json", Run: cliRun(cli.RunSecretList)},
-				{Name: "ls", Slice: "MIG-4", Summary: "list secrets under a path prefix (names and metadata only, never values)", Example: "tailvault secret ls shared/prod/tailscale", Run: cliRun(cli.RunSecretList)},
+				{Name: "ls", Slice: "MIG-4", Summary: "list secrets under a path prefix (names and metadata only, never values)", Example: "tailvault secret ls shared/tailscale", Run: cliRun(cli.RunSecretList)},
 				{Name: "move", Slice: "MV-1", Summary: "operator: rename secrets and rewrite the policy that names them in one transaction (dry run by default; --apply needs a passkey step-up)",
 					Example:      "tailvault secret move --map mapping.tsv   (dry run: every old -> new path, collisions, policy diff)",
 					MoreExamples: []string{"tailvault secret move --map mapping.tsv --apply --grace-days 7   (one passkey for the whole batch; old paths keep working 7 days, every use is audited)", "tailvault secret move shared/prod/dns/TOKEN shared/dns/TOKEN"},
@@ -123,14 +124,14 @@ func commands() []command {
 				{Name: "revoke", Slice: "S16", Summary: "revoke a lease", Example: "tailvault lease revoke lse_123", Run: cliRun(cli.RunLeaseRevoke)},
 			}},
 		{Name: "access", Slice: "C11", Summary: "ask the operator for access to secrets you were refused",
-			Example: "tailvault access request shared/prod/dns/TOKEN --reason \"update the DNS record\" --wait",
+			Example: "tailvault access request shared/dns/TOKEN --reason \"update the DNS record\" --wait",
 			Run: func(e *env, _ []string) error {
 				return &cli.ExitError{Code: cli.ExitUsage, Msg: "tailvault access needs a subcommand: request"}
 			},
 			Sub: []command{
 				{Name: "request", Slice: "C11", Summary: "file an access request for exact secret paths (a trailing / names a folder); prints the id and what to tell the operator",
-					Example:      "tailvault access request shared/prod/dns/TOKEN --reason \"update the DNS record\" --wait",
-					MoreExamples: []string{"tailvault access request shared/prod/dns/ shared/prod/tailscale/AUTHKEY --reason \"rotate DNS and rejoin the node\"   (folder/ = the secrets directly inside it; you never pick a tier)"},
+					Example:      "tailvault access request shared/dns/TOKEN --reason \"update the DNS record\" --wait",
+					MoreExamples: []string{"tailvault access request shared/dns/ shared/tailscale/AUTHKEY --reason \"rotate DNS and rejoin the node\"   (folder/ = the secrets directly inside it; you never pick a tier)"},
 					Run:          cliRun(cli.RunAccessRequest)},
 			}},
 		{Name: "approve", Slice: "S16", Summary: "list or decide pending approvals",
@@ -320,11 +321,6 @@ type usageErrorOutput struct {
 	Hint  string `json:"hint"`
 }
 
-// versionOutput is the --json output of `tailvault version`.
-type versionOutput struct {
-	Version string `json:"version"`
-}
-
 func fail(e *env, status int, msg, hint string) int {
 	if e.JSON {
 		_ = json.NewEncoder(e.Stdout).Encode(usageErrorOutput{Error: msg, Hint: hint})
@@ -344,9 +340,9 @@ func usage(w io.Writer, cmds []command) {
 
 func runVersion(e *env, _ []string) error {
 	if e.JSON {
-		_ = json.NewEncoder(e.Stdout).Encode(versionOutput{Version: Version})
+		_ = json.NewEncoder(e.Stdout).Encode(currentVersion())
 	} else {
-		fmt.Fprintf(e.Stdout, "%s %s\n", contract.BinaryName, Version)
+		fmt.Fprintln(e.Stdout, humanVersion(contract.BinaryName, currentVersion()))
 	}
 	return nil
 }

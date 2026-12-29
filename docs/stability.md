@@ -83,7 +83,7 @@ exit code.
 | Command | Class |
 |---|---|
 | `enroll`, `whoami`, `services`, `curl`, `run`, `lease` (`list`, `revoke`), `mcp`, `skill install`, `version` | **stable** |
-| `secret` (`create`, `rotate`, `list`/`ls`), `run --secret`, `approve`, `access request` | experimental |
+| `secret` (`create`, `rotate`, `list`/`ls`, `move`), `run --secret`, `approve`, `access request` | experimental |
 | `server`, `keyd`, `policy`, `audit`, `import`, `backup`, `restore`, `rotate`, `recovery` | experimental (operator commands) |
 
 Stable CLI means: command and subcommand names, flag names and meaning, the

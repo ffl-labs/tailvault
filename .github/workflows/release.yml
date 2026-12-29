@@ -1,0 +1,219 @@
+name: release
+# Tag-triggered release: archives, checksums, the multi-arch container image on GHCR and the
+# supply-chain artifacts (see .goreleaser.yaml, docs/RELEASING.md and docs/VERIFYING.md):
+#   - checksums.txt signed with keyless cosign (GitHub OIDC; no key, no secret),
+#   - the image signed by digest and carrying a CycloneDX SBOM as a cosign attestation,
+#   - SLSA build provenance (actions/attest-build-provenance) for the archives and the image,
+#   - a CycloneDX SBOM per archive (goreleaser `sboms:`, syft).
+# Gates (docs/design/oss-3-release-engineering.md §3.3): the tag must be a version tag, the tagged
+# commit must be reachable from main, and the full CI workflow and the leak gate must pass on it
+# before anything is published. A post-release `reproduce` job rebuilds the tag on a fresh runner
+# and compares SHA-256 with the PUBLISHED archives (non-blocking for now).
+# The keyless certificate identity is THIS file at the tag ref; renaming it or the repo changes
+# the identity that docs/VERIFYING.md tells users to check.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Rehearse only: goreleaser --snapshot, nothing is published, signed or attested'
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  # A go.mod/toolchain mismatch must fail loudly, never download a toolchain.
+  GOTOOLCHAIN: local
+jobs:
+  validate:
+    # Tag format and main-reachability. A dry run from a branch only checks that it is a dry run.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # the main-reachability check needs history and origin/main
+          persist-credentials: false
+      - name: Validate the tag and that it is reachable from main
+        env:
+          EVENT: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = workflow_dispatch ] && [ "$DRY_RUN" != true ]; then
+            echo "::error::a manual run is a dry run only; publish by pushing a version tag" >&2
+            exit 1
+          fi
+          if [ "$REF_TYPE" != tag ]; then
+            [ "$EVENT" = workflow_dispatch ] || { echo "::error::not a tag: $REF_NAME" >&2; exit 1; }
+            echo "dry run from branch $REF_NAME: no tag to validate"
+            exit 0
+          fi
+          if ! [[ "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag '$REF_NAME' is not vMAJOR.MINOR.PATCH[-prerelease]" >&2
+            exit 1
+          fi
+          # fetch-depth: 0 already fetched refs/remotes/origin/*; no credentials here, so no fetch.
+          if ! git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+            echo "::error::refs/remotes/origin/main is missing; cannot check reachability from main" >&2
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main; then
+            echo "::error::tag $REF_NAME ($GITHUB_SHA) is not reachable from main" >&2
+            exit 1
+          fi
+          echo "tag $REF_NAME at $GITHUB_SHA is valid and reachable from main"
+
+  ci:
+    # The whole CI workflow (lint, license, leakcheck, govulncheck, race tests, OS and cross builds,
+    # UI, OpenAPI, repro) on the tagged commit.
+    needs: validate
+    uses: ./.github/workflows/ci.yml   # needs no secrets: none are passed
+
+  leak-gate:
+    # Full-history gitleaks, generic identifier scan and the denylist, on the tagged commit.
+    needs: validate
+    uses: ./.github/workflows/leak-gate.yml
+    secrets: inherit
+
+  release:
+    needs: [validate, ci, leak-gate]
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write       # create the GitHub release and upload assets
+      packages: write       # push ghcr.io/<owner>/tailvault with GITHUB_TOKEN
+      id-token: write       # OIDC token for Sigstore keyless signing and the provenance attestations
+      attestations: write   # store the build-provenance attestations
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # goreleaser needs tags and history for the changelog
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # cosign and syft are built from the versions pinned in tools/go.mod (no floating version, no
+      # third-party installer action) and put on PATH for goreleaser's `signs:` and `sboms:`.
+      - name: Build pinned cosign and syft
+        run: |
+          make release-tools
+          echo "$GITHUB_WORKSPACE/bin" >> "$GITHUB_PATH"
+      - name: GoReleaser
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The release repo (release.github in .goreleaser.yaml) and the image name
+          # ghcr.io/<owner>/tailvault (lower-cased there) come from the environment.
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: go tool -modfile=tools/go.mod goreleaser release --clean
+      # SLSA build provenance for every archive: checksums.txt lists them all.
+      - name: Attest archive provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
+      # The image is signed, attested and given an SBOM by digest, never by tag.
+      - name: Resolve image digest
+        id: image
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tailvault"
+          digest="$(docker buildx imagetools inspect "$image:${TAG#v}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "unexpected image digest: $digest" >&2; exit 1; }
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Sign image and attach SBOM attestation (cosign keyless)
+        env:
+          IMAGE: ${{ steps.image.outputs.name }}@${{ steps.image.outputs.digest }}
+        run: |
+          cosign sign --yes "$IMAGE"
+          syft scan "$IMAGE" --output cyclonedx-json=image.cdx.json
+          cosign attest --yes --type cyclonedx --predicate image.cdx.json "$IMAGE"
+      - name: Attest image provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ steps.image.outputs.name }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+      - name: Attach image SBOM to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mv image.cdx.json "tailvault_${TAG#v}_image.cdx.json"
+          gh release upload "$TAG" "tailvault_${TAG#v}_image.cdx.json"
+
+  dry-run:
+    # workflow_dispatch rehearsal: the same build as a snapshot (`make snapshot` =
+    # goreleaser --snapshot, no publish, no signing, no image). Read-only token.
+    needs: [validate, ci, leak-gate]
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Snapshot build
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: make snapshot
+      - name: Show the artifacts
+        run: |
+          ls -l dist/*.tar.gz dist/*.zip
+          cat dist/checksums.txt
+
+  reproduce:
+    # D10.3: rebuild the tag on a fresh runner and compare SHA-256 with the PUBLISHED archives and
+    # their binaries. Non-blocking for now (the release is already out): a red run here is a
+    # finding to triage, and the job becomes a required gate once it has been green for a few releases.
+    needs: release
+    if: ${{ github.event_name == 'push' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Download the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/published"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/published" \
+            --pattern 'checksums.txt' --pattern 'tailvault_*.tar.gz' --pattern 'tailvault_*.zip'
+      - name: Rebuild the tag (nothing is published, signed or attested)
+        env:
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+        run: >
+          go tool -modfile=tools/go.mod goreleaser release --clean
+          --skip=publish,sign,docker,sbom,announce
+      - name: Compare with the published files
+        run: scripts/reproduce-release.sh "$RUNNER_TEMP/published" dist

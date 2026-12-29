@@ -31,7 +31,7 @@ secrets, and only to those the operator lists explicitly:
 ```yaml
       use:
         paths: ["agents/hermes/**"]                    # agent-written secrets (unchanged)
-        operator_paths: ["shared/prod/dns/*", "hermes/prod/*"]   # operator-imported secrets, folder by folder
+        operator_paths: ["shared/dns/*", "hermes/*"]   # operator-imported secrets, folder by folder
 ```
 
 - `operator_paths` entries are validated at compile time: every segment is literal except an optional final `*`, with at least a project and a folder (two literal segments). `**`, `*/*/*`, `shared/*/x`, `ab*` are rejected. `ssh_ca` and `db_admin` secrets are never released through `operator_paths` (not_found), so lease backends keep their short-lived-lease guarantee. `use.paths` alone still never releases an operator secret.

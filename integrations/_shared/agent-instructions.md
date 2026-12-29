@@ -11,7 +11,7 @@ credential only to the process that needs it.
    `tailvault curl github /repos/acme/x/pulls --reason "why"`
 3. Prefer the broker. If a tool really needs a secret in its environment, inject it
    into that one command (the value never comes back to you):
-   `tailvault run --secret shared/prod/dns/CF_API_TOKEN --reason "why" -- ./update-dns.sh`
+   `tailvault run --secret shared/dns/CF_API_TOKEN --reason "why" -- ./update-dns.sh`
    `PATH=ENV_NAME` picks the variable name (default: the last path segment);
    `tailvault run --secrets-from ./names.map -- ./svc` takes ENV_NAME=path lines.
    Operator-imported secrets work only where the operator allowed their folder; if
@@ -30,7 +30,7 @@ credential only to the process that needs it.
 5. Exit 19 (pending_approval) means a human must approve. Re-run with `--wait`
    to block until they decide, or tell the user the approval id.
 5b. Exit 17 (path_not_allowed) on `run --secret` for a secret you need to use? Do not stop or guess other paths:
-   `tailvault access request shared/prod/dns/TOKEN --reason "why" --wait`
+   `tailvault access request shared/dns/TOKEN --reason "why" --wait`
    files a request (exact paths; a trailing / is a folder), prints the id and the one
    sentence to tell the operator (approve it in the console under Approvals), then waits.
    Exit 17 on a secret create or rotate is different: a request cannot fix it, so tell the operator.

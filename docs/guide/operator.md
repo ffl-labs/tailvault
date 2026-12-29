@@ -318,7 +318,7 @@ These views read the policy and change nothing; they never show a value.
 For scripts and tests, the same answers are three operator-session GETs (an agent credential is
 refused, nothing is audited):
 
-- `GET /v1/access/secret?path=shared/prod/dns/TOKEN` (add `&scope=folder` for a folder's direct
+- `GET /v1/access/secret?path=shared/dns/TOKEN` (add `&scope=folder` for a folder's direct
   children): per profile, the tier, the deciding entry (`via`), `protected`, and the bound agents.
 - `GET /v1/access/agent/{id}`: what the agent reaches, the agents that share its profile, and how it
   is bound (`enrollment` row, or `legacy` ACL grant).
@@ -436,7 +436,7 @@ says so. Constraints:
 ### Access requests from agents
 
 An agent that is refused a secret path asks you instead of giving up:
-`tailvault access request shared/prod/dns/TOKEN --reason "..." --wait` (exact paths, or `folder/` for the
+`tailvault access request shared/dns/TOKEN --reason "..." --wait` (exact paths, or `folder/` for the
 secrets directly inside it; at most 10 entries; reason 8 to 280 plain characters, shown to you as
 untrusted text). Requests wait on the **Approvals** screen, in a section headed **Access requests
 (n)**; the Agents list marks agents with a request waiting.
@@ -558,6 +558,8 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
 - **Reveal** (Secrets → pick secret → Reveal value): needs passkey step-up, is written to the
   audit log *before* the value is returned, and the plaintext hides itself after 30 seconds.
   API: `POST /v1/secrets/{id}/reveal`. Agents can never do this.
+- **Copy value** (next to Reveal): same passkey step-up and audit entry as Reveal, but the value goes straight to the
+  clipboard and is never rendered on the page.
 - **Rotate** (Secrets → Rotate): needs passkey step-up. Paste the new value; it becomes a new version and the old
   versions are kept for 30 days for rollback. Services bound to that path use the new
   version. API: `POST /v1/secrets/{id}/versions`. Rotating at the upstream provider (issuing the new token) is still your job; do that first.
@@ -920,15 +922,15 @@ profiles:
     secrets:
       use:
         operator_paths:                       # released at once, audited
-          - "shared/prod/tailscale/TS_AUTHKEY"
-          - "shared/prod/linkwarden/*"
+          - "shared/tailscale/TS_AUTHKEY"
+          - "shared/linkwarden/*"
         approve_operator_paths:               # a human approves each use
-          - "shared/prod/cloudflare/CF_API_TOKEN"
+          - "shared/cloudflare/CF_API_TOKEN"
       kinds: [api_key, password, generic]
       rate: 30/h
 ```
 
-An agent that runs `tailvault run --secret shared/prod/cloudflare/CF_API_TOKEN --reason "dns" -- ./dns.sh`
+An agent that runs `tailvault run --secret shared/cloudflare/CF_API_TOKEN --reason "dns" -- ./dns.sh`
 gets `pending_approval` (exit 19) and its child does not start. The request appears in the
 Approvals inbox (see [§5](#5-approvals-inbox)); after you approve, the same command (or the
 original with `--wait`) releases the value once. Paths the gateway loads at start must stay out

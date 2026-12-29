@@ -1,6 +1,6 @@
 # CI: the leak gate
 
-`.github/workflows/leak-gate.yml` runs on every push and pull request. It fails on a
+`.github/workflows/leak-gate.yml` runs on every push and pull request (the full CI job list is in `CONTRIBUTING.md`). It fails on a
 committed secret or a homelab-identifying string. Run it locally with `make leakcheck`.
 
 | Step | What it catches | Config |

@@ -4,6 +4,7 @@
 
 #
 # Tailvault server image: static Go binary on distroless, non-root (65532).
+# The release image published to GHCR uses deploy/release/Dockerfile (prebuilt binaries).
 # Both base images are pinned by digest; bump them together with deploy/compose/compose.sidecar.yaml
 # (see deploy/RUNBOOK.md "Updating pins"). The UI is committed prebuilt in
 # internal/ui/dist, so no Node stage is needed.
@@ -17,8 +18,10 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
 ARG VERSION=dev
+ARG COMMIT=unknown
+ARG DATE=unknown
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
-RUN go build -ldflags "-s -w -X main.Version=${VERSION}" -o /out/tailvault ./cmd/tailvault \
+RUN go build -ldflags "-s -w -X main.Version=${VERSION} -X main.Commit=${COMMIT} -X main.Date=${DATE}" -o /out/tailvault ./cmd/tailvault \
  && mkdir -p /out/data /out/backups
 # CLI matrix served unauthenticated at GET /download/<name> (agents fetch their
 # binary from the vault they will talk to; see internal/api/download.go).
@@ -32,9 +35,17 @@ RUN mkdir -p /out/download \
  && chmod 0444 /out/download/*
 
 FROM ${RUNTIME_IMAGE}
+ARG VERSION=dev
+ARG COMMIT=unknown
+ARG DATE=unknown
+ARG SOURCE=
 LABEL org.opencontainers.image.title="tailvault" \
       org.opencontainers.image.description="Tailscale-native secrets vault broker for AI agents" \
-      org.opencontainers.image.licenses="Apache-2.0"
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.source="${SOURCE}" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${COMMIT}" \
+      org.opencontainers.image.created="${DATE}"
 COPY --from=build /out/tailvault /usr/local/bin/tailvault
 COPY --from=build /out/download /usr/share/tailvault/download
 # Seeds the named volume with a directory the nonroot user owns.

@@ -19,3 +19,6 @@ __pycache__/
 # Local secrets for the reference compose deployment (see deploy/compose/.env.example)
 .env
 deploy/compose/.env
+# GoReleaser output and the generated release-notes header
+dist/
+.release-header.md

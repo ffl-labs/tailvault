@@ -93,7 +93,7 @@ the raw leases you may request, and under `secrets` the folders you may write
 approves each use (`use_approve`). `services` lists brokered services. `secret ls`
 (GET /v1/agent/secrets) lists secrets you may write or use: path, kind, version,
 a keyed fingerprint and whether use needs approval. Never a value. Trust these
-answers over guessing; `tailvault secret ls shared/prod` filters by path prefix.
+answers over guessing; `tailvault secret ls shared` filters by path prefix.
 (`tailvault secret list` is the same command.)
 
 ## 2. Call a service (the normal path)
@@ -116,7 +116,7 @@ Send the request to `<base_url>/<upstream path>` from whoami, for example
 Prefer section 2: ask the operator to bind the secret to a service. When a tool
 really needs the value in its environment, inject it into that one process:
 
-    tailvault run --secret shared/prod/dns/CF_API_TOKEN --reason "dns update" -- ./update-dns.sh
+    tailvault run --secret shared/dns/CF_API_TOKEN --reason "dns update" -- ./update-dns.sh
     tailvault run --secret apps/myapp/db-password=DB_PASSWORD -- ./migrate up
     tailvault run --secrets-from ./gateway.map --retry-for 2m -- ./gateway
 
@@ -145,9 +145,9 @@ request naming the exact paths and why. Nothing changes until the operator appro
 A refused secret write (create/rotate) is different: approval only grants use, so a
 request cannot fix it; tell the operator instead.
 
-    tailvault access request shared/prod/dns/TOKEN --reason "update the DNS record for the demo" --wait
+    tailvault access request shared/dns/TOKEN --reason "update the DNS record for the demo" --wait
 
-- Name exact secret paths; a trailing `/` (`shared/prod/dns/`) asks for the secrets directly
+- Name exact secret paths; a trailing `/` (`shared/dns/`) asks for the secrets directly
   inside that folder. No wildcards, at most 10 entries. You never choose a tier or write policy:
   the operator picks it (the default is "ask me each time") and approves with a passkey.
 - The reason is 8 to 280 characters of plain text and is shown to the operator as untrusted

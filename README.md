@@ -284,6 +284,7 @@ the [operator guide](docs/guide/operator.md)).
 | choosing how keyd protects its key (TPM vs software), or trying Tailvault on one machine (`keyd --eval`, not for production) | [`docs/keyd.md`](docs/keyd.md) |
 | curious about the design and trust model | [`docs/SPEC.md`](docs/SPEC.md), plus the addenda: [agent writes](docs/SPEC-addendum-agent-writes.md), [on-demand use](docs/SPEC-addendum-on-demand-use.md), [security hardening](docs/SPEC-addendum-security-hardening.md) |
 | building on Tailvault: what is stable, what is experimental | [`docs/stability.md`](docs/stability.md) |
+| verify a release (checksums, cosign signatures, SLSA provenance, SBOMs) | [`docs/VERIFYING.md`](docs/VERIFYING.md) |
 | reviewing the security posture and known findings | [`docs/security-review-2026.md`](docs/security-review-2026.md) |
 | locked out (lost every passkey) | [`operator.md`](docs/guide/operator.md#lost-every-passkey-recovery) |
 

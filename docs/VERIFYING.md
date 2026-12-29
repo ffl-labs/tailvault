@@ -1,0 +1,163 @@
+# Verifying a Tailvault release
+
+Every tagged release is built by `.github/workflows/release.yml` on GitHub Actions and ships
+these supply-chain artifacts. No long-lived signing key exists anywhere: signatures are
+[Sigstore](https://www.sigstore.dev/) keyless signatures bound to the workflow's GitHub OIDC
+identity and recorded in the public Rekor transparency log.
+
+| Artifact | What it is | How to check it |
+|---|---|---|
+| `checksums.txt` | SHA-256 of every archive | [step 1](#1-check-the-archive-checksum) |
+| `checksums.txt.sigstore.json` | cosign keyless signature bundle (signature, Fulcio certificate, Rekor entry) for `checksums.txt` | [step 2](#2-verify-the-checksums-signature) |
+| container image `ghcr.io/<org>/tailvault` | multi-arch, signed by digest with cosign keyless | [step 4](#4-verify-the-container-image) |
+| SLSA build provenance | GitHub attestation for every archive and for the image | [step 3](#3-verify-the-slsa-build-provenance) |
+| `tailvault_<version>_<os>_<arch>.<ext>.cdx.json` | CycloneDX SBOM per archive, with its own `.sigstore.json` signature bundle | [step 5](#5-inspect-the-sbom) |
+| image SBOM | CycloneDX SBOM, attached to the image as a cosign attestation and to the release as `tailvault_<version>_image.cdx.json` | [step 5](#5-inspect-the-sbom) |
+
+Replace `<org>` with the GitHub organisation or user that owns the repository, and `<version>`
+with the release version without the leading `v` (for example `0.3.0`). Pre-release versions
+look like `0.3.0-rc.1`.
+
+You need [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/) v3 (the
+signature bundle uses the Sigstore bundle format), and for step 3 the
+[GitHub CLI](https://cli.github.com/) (`gh`).
+
+All commands below set the same two variables; set them once.
+
+```sh
+export ORG='<org>'
+export VERSION='<version>'                 # no leading "v"
+export TAG="v${VERSION}"
+
+# Only a build of this repository's release workflow, at a version tag, is accepted.
+export CERT_IDENTITY_RE="^https://github\.com/${ORG}/tailvault/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\$"
+export CERT_OIDC_ISSUER='https://token.actions.githubusercontent.com'
+```
+
+The repository must be named `tailvault`: GoReleaser publishes to `$GITHUB_REPOSITORY` of the release
+workflow, and the identity above contains that name.
+
+If you fork the project, `ORG` is your fork's owner and the identity is that of your fork's
+workflow. A repository rename or transfer changes the identity; verify against the name the
+release was built under.
+
+## 1. Check the archive checksum
+
+Download the archive for your platform and `checksums.txt` from the release page, then:
+
+```sh
+ARCHIVE="tailvault_${VERSION}_linux_amd64.tar.gz"     # or _darwin_arm64.tar.gz, _windows_amd64.zip, ...
+curl -fsSLO "https://github.com/${ORG}/tailvault/releases/download/${TAG}/${ARCHIVE}"
+curl -fsSLO "https://github.com/${ORG}/tailvault/releases/download/${TAG}/checksums.txt"
+sha256sum -c checksums.txt --ignore-missing
+```
+
+Expected output: `tailvault_<version>_linux_amd64.tar.gz: OK`. On macOS without GNU coreutils use
+`shasum -a 256 -c checksums.txt --ignore-missing`. A checksum alone only detects corruption;
+step 2 proves who produced `checksums.txt`.
+
+## 2. Verify the checksums signature
+
+```sh
+curl -fsSLO "https://github.com/${ORG}/tailvault/releases/download/${TAG}/checksums.txt.sigstore.json"
+cosign verify-blob \
+  --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp "$CERT_IDENTITY_RE" \
+  --certificate-oidc-issuer "$CERT_OIDC_ISSUER" \
+  checksums.txt
+```
+
+Expected output: `Verified OK`. This succeeds only if `checksums.txt` was signed by a
+certificate issued to this repository's `release.yml` workflow at a `v*` tag. Run step 1 and
+step 2 together: step 2 vouches for `checksums.txt`, which in turn vouches for every archive.
+
+## 3. Verify the SLSA build provenance
+
+The workflow publishes SLSA build provenance with `actions/attest-build-provenance`; the
+attestations are stored by GitHub. The check also pins the workflow that built the artifact.
+
+```sh
+# Archive (run from the directory holding the downloaded archive)
+gh attestation verify "$ARCHIVE" \
+  --repo "${ORG}/tailvault" \
+  --signer-workflow "${ORG}/tailvault/.github/workflows/release.yml"
+
+# Container image (needs `docker login ghcr.io` or a public package)
+gh attestation verify "oci://ghcr.io/${ORG}/tailvault:${VERSION}" \
+  --repo "${ORG}/tailvault" \
+  --signer-workflow "${ORG}/tailvault/.github/workflows/release.yml"
+```
+
+Expected output: `Verification succeeded!` plus the matched attestation. Add `--format json` to
+see the predicate (builder, source repository, commit and tag). The generator is
+`actions/attest-build-provenance`, not `slsa-github-generator`, so use `gh attestation verify`;
+`slsa-verifier` does not apply to these attestations.
+
+## 4. Verify the container image
+
+Always verify and pull by digest, never by tag. Resolve the digest of the version you want,
+then verify the signature on that digest:
+
+```sh
+IMAGE="ghcr.io/${ORG}/tailvault"
+DIGEST="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+echo "$DIGEST"        # sha256:<64 hex digits>; pin this in your compose file or Helm values
+
+cosign verify \
+  --certificate-identity-regexp "$CERT_IDENTITY_RE" \
+  --certificate-oidc-issuer "$CERT_OIDC_ISSUER" \
+  "${IMAGE}@${DIGEST}"
+```
+
+Expected output: the checks that were performed, then a JSON array whose
+`critical.image.docker-manifest-digest` equals `$DIGEST`. Then run exactly that digest:
+`docker run --rm "${IMAGE}@${DIGEST}" version`.
+
+## 5. Inspect the SBOM
+
+Every archive has a CycloneDX JSON SBOM next to it on the release page. The image SBOM is a
+signed cosign attestation (it is also attached to the release as
+`tailvault_<version>_image.cdx.json`).
+
+```sh
+# Archive SBOM
+curl -fsSLO "https://github.com/${ORG}/tailvault/releases/download/${TAG}/${ARCHIVE}.cdx.json"
+jq -r '.bomFormat, .specVersion' "${ARCHIVE}.cdx.json"                    # CycloneDX, then the spec version
+jq -r '.components[] | "\(.name)\t\(.version)"' "${ARCHIVE}.cdx.json"     # every dependency and its version
+
+# The SBOMs are signed one by one (they are not listed in checksums.txt): check the bundle
+curl -fsSLO "https://github.com/${ORG}/tailvault/releases/download/${TAG}/${ARCHIVE}.cdx.json.sigstore.json"
+cosign verify-blob --bundle "${ARCHIVE}.cdx.json.sigstore.json" \
+  --certificate-identity-regexp "$CERT_IDENTITY_RE" \
+  --certificate-oidc-issuer "$CERT_OIDC_ISSUER" \
+  "${ARCHIVE}.cdx.json"
+
+# Image SBOM: verify the attestation signature, then extract the predicate
+cosign verify-attestation --type cyclonedx \
+  --certificate-identity-regexp "$CERT_IDENTITY_RE" \
+  --certificate-oidc-issuer "$CERT_OIDC_ISSUER" \
+  "${IMAGE}@${DIGEST}" \
+  | jq -r '.payload' | base64 -d | jq '.predicate' > image.cdx.json
+jq -r '.components | length' image.cdx.json
+```
+
+To scan an SBOM for known vulnerabilities, feed it to a scanner such as
+[`grype`](https://github.com/anchore/grype) (`grype sbom:./image.cdx.json`) or import it into
+Dependency-Track.
+
+## If verification fails
+
+Do not run the artifact. Re-download it (a truncated download fails step 1). If step 2, 3 or 4
+fails with an identity or issuer mismatch, the artifact was not produced by this repository's
+release workflow. Report it privately as described in [`SECURITY.md`](../SECURITY.md).
+
+## For maintainers
+
+- The signing identity is the `release.yml` workflow path at the tag ref; see
+  [RELEASING.md](RELEASING.md) and the design in
+  [`design/oss-3-release-engineering.md`](design/oss-3-release-engineering.md) (D7 to D9).
+- `make release-local-verify` rehearses checksums, SBOMs and the `sha256sum`/`cosign verify-blob`
+  commands offline, with a throwaway key instead of OIDC. It cannot prove the certificate
+  identity, the Rekor entry, the image steps or the provenance attestation; only a run of the
+  workflow on a pre-release tag (for example `v0.0.0-rc.1` on a test repository) does. Run every
+  command in this page against that run before the first public tag.

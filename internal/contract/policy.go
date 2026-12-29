@@ -94,7 +94,7 @@ type SecretUse struct {
 	// OperatorPaths lists operator-imported secrets (never agent-written
 	// ones) that `tailvault run --secret` may inject into a child process
 	// environment. Each entry must name its folder explicitly: "**" is
-	// rejected, "*" is one segment ("shared/prod/dns/*"). Every release is
+	// rejected, "*" is one segment ("shared/dns/*"). Every release is
 	// audited; the agent still can never read a value back (no MCP tool, no
 	// --json, no list output).
 	OperatorPaths []string `json:"operator_paths,omitempty" yaml:"operator_paths,omitempty"`

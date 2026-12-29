@@ -24,8 +24,8 @@ import (
 )
 
 const (
-	reqSecretPath   = "shared/prod/example/TOKEN"
-	reqSecretOther  = "shared/prod/example/OTHER"
+	reqSecretPath   = "shared/example/TOKEN"
+	reqSecretOther  = "shared/example/OTHER"
 	reqSecretCanary = "tvcanary_access_request_TOKEN_77aa31c0de"
 )
 
@@ -179,7 +179,7 @@ func TestAccessRequestE2EApproveAsAsk(t *testing.T) {
 		t.Fatalf("an unrequested path became usable: exit %d", code)
 	}
 	after, _ := ee.policy()
-	if !strings.Contains(after, reqSecretPath) || strings.Contains(after, reqSecretOther) || strings.Contains(after, "shared/prod/example/*") {
+	if !strings.Contains(after, reqSecretPath) || strings.Contains(after, reqSecretOther) || strings.Contains(after, "shared/example/*") {
 		t.Fatalf("policy after approval is not the literal grant:\n%s", after)
 	}
 
@@ -252,7 +252,7 @@ func TestAccessRequestE2EPrintsIdAndSentence(t *testing.T) {
 		t.Fatalf("%d pending requests, want 1", n)
 	}
 	// A glob never leaves the host; a malformed path is invalid_request (25).
-	if _, _, code := h.run(cli.RunAccessRequest, "shared/prod/*", "--reason", "refresh the demo token"); code != cli.ExitUsage {
+	if _, _, code := h.run(cli.RunAccessRequest, "shared/*", "--reason", "refresh the demo token"); code != cli.ExitUsage {
 		t.Errorf("glob: exit %d, want %d", code, cli.ExitUsage)
 	}
 	if _, _, code := h.run(cli.RunAccessRequest, "Bad Path/x", "--reason", "refresh the demo token"); code != contract.CodeInvalidRequest.ExitCode() {

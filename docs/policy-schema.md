@@ -90,15 +90,15 @@ it with `secrets.use.sets`:
 version: 1
 secret_sets:
   dns-ops:
-    operator_paths: ["shared/prod/example-dns/*"]
-    approve_operator_paths: ["shared/prod/example-app/EXAMPLE_API_TOKEN"]
+    operator_paths: ["shared/example-dns/*"]
+    approve_operator_paths: ["shared/example-app/EXAMPLE_API_TOKEN"]
 profiles:
   agent-b:
     tailnet: { tags: ["tag:agent-b"] }
     secrets:
       use:
         sets: [dns-ops]
-        operator_paths: ["agents/prod/example-ref/*"]   # this profile's own extras
+        operator_paths: ["shared/example-ref/*"]   # this profile's own extras
   agent-a:
     tailnet: { tags: ["tag:agent-a"] }
     secrets:

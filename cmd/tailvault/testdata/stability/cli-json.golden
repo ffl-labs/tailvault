@@ -96,6 +96,11 @@
 ## tailvault lease revoke --json  (cli.LeaseRevokeOutput)
 .revoked string
 ## tailvault version --json  (main.versionOutput)
+.arch string
+.commit string
+.date string
+.go string
+.os string
 .version string
 ## tailvault rotate mk --json  (main.rotateMKOutput)
 .audit_seq int64

@@ -253,6 +253,65 @@ func TestImagesPinnedByDigest(t *testing.T) {
 			t.Errorf("FROM must use a pinned ARG: %q", line)
 		}
 	}
+	// The release Dockerfile uses literal image:tag@sha256 FROM lines (so Dependabot can bump them),
+	// with the tag repeated in the comment line above.
+	lines := strings.Split(read(t, "release/Dockerfile"), "\n")
+	n := 0
+	for i, line := range lines {
+		if !strings.HasPrefix(line, "FROM ") {
+			continue
+		}
+		n++
+		fields := strings.Fields(line)
+		img := fields[1]
+		if strings.HasPrefix(img, "--platform") {
+			img = fields[2]
+		}
+		tag, _, _ := strings.Cut(img, "@")
+		if !digestRe.MatchString(img) || !strings.Contains(tag, ":") {
+			t.Errorf("release/Dockerfile: FROM must be image:tag@sha256:<digest>: %q", line)
+			continue
+		}
+		if i == 0 || !strings.HasPrefix(lines[i-1], "# "+tag) {
+			t.Errorf("release/Dockerfile: FROM %q needs a comment starting %q on the line above", img, "# "+tag)
+		}
+	}
+	if n == 0 {
+		t.Error("release/Dockerfile: no FROM lines found")
+	}
+}
+
+// The release image (built by GoReleaser from prebuilt binaries) stays distroless and non-root,
+// shares the runtime base with the root Dockerfile, and is published to ghcr.io/<owner>/tailvault.
+func TestReleaseImage(t *testing.T) {
+	rel := read(t, "release/Dockerfile")
+	for _, want := range []string{
+		"gcr.io/distroless/static", "USER 65532:65532", "EXPOSE 8443 8080",
+		`ENTRYPOINT ["/usr/local/bin/tailvault"]`, "COPY ${TARGETPLATFORM}/tailvault",
+	} {
+		if !strings.Contains(rel, want) {
+			t.Errorf("release/Dockerfile missing %q", want)
+		}
+	}
+	rootRe := regexp.MustCompile(`(?m)^ARG RUNTIME_IMAGE=(\S+)$`)
+	relRe := regexp.MustCompile(`(?m)^FROM (gcr\.io/distroless/\S+)`)
+	if a, b := rootRe.FindStringSubmatch(read(t, "../Dockerfile")), relRe.FindStringSubmatch(rel); a == nil || b == nil || a[1] != b[1] {
+		t.Errorf("runtime base differs between Dockerfile and release/Dockerfile: %v vs %v", a, b)
+	}
+	gr := read(t, "../.goreleaser.yaml")
+	for _, want := range []string{
+		"dockers_v2:", "dockerfile: deploy/release/Dockerfile",
+		"ghcr.io/{{ tolower .Env.GITHUB_REPOSITORY_OWNER }}/tailvault",
+		"platforms: [linux/amd64, linux/arm64]",
+		"org.opencontainers.image.licenses: Apache-2.0",
+		"org.opencontainers.image.source", "org.opencontainers.image.version",
+		"org.opencontainers.image.revision", "org.opencontainers.image.created",
+		"{{ if and (not .IsSnapshot) (not .Prerelease) }}latest{{ end }}",
+	} {
+		if !strings.Contains(gr, want) {
+			t.Errorf(".goreleaser.yaml missing %q", want)
+		}
+	}
 }
 
 // Distroless, non-root, ports 8443/8080 and the server entrypoint.

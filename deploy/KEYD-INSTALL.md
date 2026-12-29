@@ -26,9 +26,48 @@ example with a Proxmox vTPM: [docs/examples/proxmox-vtpm-keyd.md](../docs/exampl
 
 ## 2. Install the binary and unit
 
-Build `tailvault` (`CGO_ENABLED=0 go build -trimpath -o tailvault ./cmd/tailvault`) or copy
-it from the image (`docker create` + `docker cp`), verify its SHA-256 against the release,
-then:
+keyd holds the KEK path, so install only a binary whose origin you have verified. A SHA-256
+alone proves nothing about who built it: check the **signature and the build provenance** of the
+release first (SUPPLY-5; full explanation in [docs/VERIFYING.md](../docs/VERIFYING.md)). This needs
+[`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/) v3 and the GitHub CLI
+(`gh`) on any machine; the verified archive can then be copied to the keyd host.
+
+```sh
+export ORG='<org>' VERSION='<version>'        # the repository owner and the release, no leading "v"
+export TAG="v${VERSION}" ARCHIVE="tailvault_${VERSION}_linux_amd64.tar.gz"     # or _linux_arm64
+for f in "$ARCHIVE" checksums.txt checksums.txt.sigstore.json; do
+  curl -fsSLO "https://github.com/${ORG}/tailvault/releases/download/${TAG}/$f"
+done
+# 1. checksums.txt was signed by this repository's release workflow at a version tag:
+cosign verify-blob --bundle checksums.txt.sigstore.json \
+  --certificate-identity-regexp "^https://github\.com/${ORG}/tailvault/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\$" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+# 2. the archive is the one checksums.txt lists:
+sha256sum -c checksums.txt --ignore-missing
+# 3. SLSA provenance: built by that workflow from this repository:
+gh attestation verify "$ARCHIVE" --repo "${ORG}/tailvault" \
+  --signer-workflow "${ORG}/tailvault/.github/workflows/release.yml"
+tar -xzf "$ARCHIVE" tailvault
+```
+
+Do not continue if any of the three commands fails. If you build from source instead, rebuild the release the
+way CI does and compare against the signed `checksums.txt`. A plain `go build` never matches: the release
+binary carries `-s -w`, version `-X` stamps and a fixed mod_timestamp, and `checksums.txt` lists the
+ARCHIVES, not bare binaries.
+
+```sh
+git checkout vX.Y.Z && git status --porcelain        # clean checkout of the tag
+make ci
+GITHUB_REPOSITORY=<org>/tailvault GITHUB_REPOSITORY_OWNER=<org> \
+  go tool -modfile=tools/go.mod goreleaser release --clean --skip=publish,sign,docker,sbom,announce
+# the downloaded, verified release (steps 1-3 above) is in ./release-dl; this also compares the binaries:
+scripts/reproduce-release.sh ./release-dl dist
+```
+
+The rebuilt `dist/checksums.txt` lines must equal the signed one (`docs/RELEASING.md`). From the container
+image, verify the image by
+digest first (`cosign verify`, VERIFYING.md step 4) and only then `docker create` + `docker cp`.
+Then:
 
 ```sh
 sudo install -m 0755 tailvault /usr/local/bin/tailvault

@@ -27,7 +27,8 @@ one host: the vault in tsnet mode and keyd on the host's own tailscaled are two 
   Headscale notes are there too).
 - The `tailvault` binary on each host: build it with
   `CGO_ENABLED=0 go build -trimpath -o tailvault ./cmd/tailvault`, or copy it out of the release
-  image; check its SHA-256 against the release before installing.
+  image; verify the release signature and provenance (cosign, `gh attestation verify`) before
+  installing: [deploy/KEYD-INSTALL.md](../KEYD-INSTALL.md) section 2, [docs/VERIFYING.md](../../docs/VERIFYING.md).
 - Host K only: Tailscale installed and joined with the keyd tag
   (`sudo tailscale up --hostname tailvault-keyd --advertise-tags=tag:tailvault-keyd`), plus a TPM 2.0
   at `/dev/tpmrm0` if you want a hardware-sealed KEK.

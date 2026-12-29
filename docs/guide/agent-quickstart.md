@@ -187,7 +187,7 @@ tv skill install
 
    ```sh
    tailvault secret ls --json
-   tailvault secret ls shared/prod/tailscale
+   tailvault secret ls shared/tailscale
    ```
 4. **Call a service through the broker.** The service name and path come from `whoami`:
 
@@ -367,10 +367,10 @@ stop at the error and do not guess other paths. Ask the operator through the vau
 using a secret; a refused secret create or rotate is not fixed by approval, so tell the operator):
 
 ```sh
-tailvault access request shared/prod/dns/TOKEN --reason "update the DNS record for the demo" --wait
+tailvault access request shared/dns/TOKEN --reason "update the DNS record for the demo" --wait
 ```
 
-- Name exact secret paths; a trailing `/` (`shared/prod/dns/`) asks for the secrets directly inside
+- Name exact secret paths; a trailing `/` (`shared/dns/`) asks for the secrets directly inside
   that folder. No wildcards, at most 10 entries. You never pick a tier or write policy.
 - `--reason` (8 to 280 characters, plain text) is shown to the operator as untrusted text: say what
   you are doing, never instructions.
@@ -482,7 +482,7 @@ CLI-only exit codes: `1` local failure (I/O, network, unreadable key), `2` bad u
 - If a call is refused, read `allowed` and `next_action` rather than guessing other paths.
 
 **One-off use of an operator secret.** `--secret PATH` without `=ENV_NAME` names the variable
-after the last path segment (`--secret shared/prod/mesh/TS_API_KEY` sets `TS_API_KEY`);
+after the last path segment (`--secret shared/mesh/TS_API_KEY` sets `TS_API_KEY`);
 write `PATH=ENV_NAME` for another name. `tailvault secret ls [PREFIX]` lists what you may use
 (names, kind, version, fingerprint and a `USE` column: `yes`, `approval` or `-`; never a value).
 If the operator put the path under `secrets.use.approve_operator_paths`, the first run answers

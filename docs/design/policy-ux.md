@@ -56,10 +56,10 @@ the §3.3 own-folder action and the advanced form.
 Facts the UI must get right, because the YAML rules force them:
 
 1. **Approval wins.** A path in both lists needs approval. So "ask" on a secret that a broader *immediate* entry already covers is
-   stored as an extra `approve_operator_paths` entry, and the secret view shows "immediately via `shared/prod/*`, overridden to *ask*
-   by `shared/prod/dns/TOKEN`". "Immediately" on a secret currently *ask* removes that approve entry, and only if no immediate entry
+   stored as an extra `approve_operator_paths` entry, and the secret view shows "immediately via `shared/*`, overridden to *ask*
+   by `shared/dns/TOKEN`". "Immediately" on a secret currently *ask* removes that approve entry, and only if no immediate entry
    covers it does it also add one.
-2. **A folder entry covers direct children only.** `shared/prod/dns/*` is one segment deep; `**` is rejected. Granting a folder in the tree
+2. **A folder entry covers direct children only.** `shared/dns/*` is one segment deep; `**` is rejected. Granting a folder in the tree
    therefore means "the N secrets directly in it". Subfolders are listed ("3 subfolders are *not* included") with an *include subfolders*
    checkbox, which expands to **one literal entry per existing subfolder at apply time**. New subfolders created later are *not*
    covered. The confirmation says so.
@@ -70,7 +70,7 @@ Facts the UI must get right, because the YAML rules force them:
    `restricted/` targets itself, so the new surface is safe on its own, but raw YAML and the form editor can still write them.
    `ssh_ca` and `db_admin` secrets are never released via `operator_paths`: the barrier is a kind filter in `secretwrite`, not policy.
    The UI disables the grant for those kinds and says why, and does not offer "ask me each time", because even approval cannot release them.
-4. **There is no deny rule.** "No" cannot carve a hole in a broader entry. Revoking `shared/prod/dns/TOKEN` while `shared/prod/dns/*` is
+4. **There is no deny rule.** "No" cannot carve a hole in a broader entry. Revoking `shared/dns/TOKEN` while `shared/dns/*` is
    granted offers: *replace the folder entry with the other N-1 secrets as literal entries* (cap 25 entries; above the cap the action is
    refused and the operator is told to narrow the folder entry by hand). The diff states that future secrets in the folder will not be
    covered.
@@ -113,7 +113,7 @@ the same intent.
 ```json
 { "action": "grant",
   "profile": "ops-agent",                       // resolved from the agent on the agent screen; shown as "ops-agent (2 agents)"
-  "targets": [ { "path": "shared/prod/dns", "kind": "folder", "include_subfolders": false } ],
+  "targets": [ { "path": "shared/dns", "kind": "folder", "include_subfolders": false } ],
   "tier": "immediate" | "ask" | "none",
   "acknowledge": [ "protected_immediate", "wide_reach" ]   // only the flags the operator ticked on this preview
 }
@@ -129,7 +129,7 @@ Dialog, in this order:
 3. **Plain-English diff**, e.g.
 
    ```
-   + ops-agent may now request approved injection of operator-imported secrets at: shared/prod/dns/*
+   + ops-agent may now request approved injection of operator-imported secrets at: shared/dns/*
    Reach: 12 secrets become usable by ops-agent (ask each time). 0 become usable immediately.
    Also affects: builder-agent (shares profile ops-agent)   [Give only to this agent]
    ```
@@ -231,7 +231,7 @@ It resolves exactly which entries to drop and handles the two traps from §2 (ap
   "action": "grant",
   "diff": [ /* policy.Change rows; unchanged shape, plus optional "via" */ ],
   "diff_text": "+ ops-agent may now request approved injection ... \n",   // policy.FormatDiff(diff), verbatim
-  "reach": { "newly_usable": [ { "path": "shared/prod/dns/TOKEN", "tier": "ask" }, ... ],   // capped at 200, then "total" only
+  "reach": { "newly_usable": [ { "path": "shared/dns/TOKEN", "tier": "ask" }, ... ],   // capped at 200, then "total" only
              "no_longer_usable": [], "tier_changed": [], "total_newly_usable": 12, "truncated": false },
   "affects": { "profiles": ["ops-agent"], "agents": [ { "id": "...", "name": "ops-agent", "origin": "legacy" } ], "can_split": false },
   "flags": [ "protected_immediate", "wide_reach", "shared_profile", "grants_missing_path" ]
@@ -247,9 +247,9 @@ Location: the detail pane of `secrets.tsx` for a secret *and* for a folder node 
 `docs/ux/secrets-list.md`). A new section "Who can use this", below the metadata and above Versions.
 
 ```
-Who can use this                                     shared/prod/dns/TOKEN
-  Immediately     ops-agent (2 agents)             via shared/prod/dns/*          [Change] [Remove]
-  Ask each time   builder-agent (1 agent) via shared/prod/dns/TOKEN      [Change] [Remove]
+Who can use this                                     shared/dns/TOKEN
+  Immediately     ops-agent (2 agents)             via shared/dns/*          [Change] [Remove]
+  Ask each time   builder-agent (1 agent) via shared/dns/TOKEN      [Change] [Remove]
   Nobody else. 3 other profiles have no access.                                [Give access...]
   Not released to agents under any policy: (shown for restricted/ and ssh_ca / db_admin)
 ```
@@ -272,9 +272,9 @@ Location: the existing `agents.tsx` agent page grows a section (or tab) **Access
 ```
 ops-agent     Active · node host-a.example.ts.net · profile ops-agent   (shared with: builder-agent)    [Change profile]
 Access
-  Ask each time (4)      shared/prod/cloudflare/CF_API_TOKEN   protected      via set dns-ops           [Change] [Remove]
-  Immediately (83)       shared/prod/notes/*  (11)                       via ops-agent (own entries)
-                         shared/prod/tailscale/TS_AUTHKEY                     via set ops-agent-core
+  Ask each time (4)      shared/cloudflare/CF_API_TOKEN   protected      via set dns-ops           [Change] [Remove]
+  Immediately (83)       shared/notes/*  (11)                       via ops-agent (own entries)
+                         shared/tailscale/TS_AUTHKEY                     via set ops-agent-core
                          ... 81 more, grouped by folder, collapsed
   Can write              agents/ops-agent/**   new versions go live after I approve
   Services (3) · Leases (1)   [open in Policy]
@@ -317,15 +317,15 @@ one, is a structural hazard, and copying (§3.2 *Copy*) makes the duplication wo
 version: 1
 secret_sets:
   dns-ops:
-    operator_paths: ["shared/prod/notes/*"]
-    approve_operator_paths: ["shared/prod/cloudflare/CF_API_TOKEN"]
+    operator_paths: ["shared/notes/*"]
+    approve_operator_paths: ["shared/cloudflare/CF_API_TOKEN"]
 profiles:
   ops-agent:
     tailnet: { tags: ["tag:agent-ops-agent"] }
     secrets:
       use:
         sets: [dns-ops]
-        operator_paths: ["agents/prod/example-ref/*"]    # this profile's extras
+        operator_paths: ["shared/example-ref/*"]    # this profile's extras
   builder-agent:
     tailnet: { tags: ["tag:agent-ccb"] }
     secrets:
@@ -475,7 +475,7 @@ import and is the same hazard at every future non-console writer (including anyt
 
 ## 8. Agent-requested access
 
-An enrolled agent hits `path_not_allowed` (or just knows it needs `shared/prod/example/TOKEN`). Today it can only tell the human in
+An enrolled agent hits `path_not_allowed` (or just knows it needs `shared/example/TOKEN`). Today it can only tell the human in
 prose. This adds a request the console can act on.
 
 ### 8.1 Why not reuse `POST /v1/approvals`
@@ -496,7 +496,7 @@ and offers the split.
 
 ```
 POST /v1/agent/access-requests          (agent auth, signed like other agent calls; Reason header/body required)
-  { "paths": [ { "path": "shared/prod/example/TOKEN" } | { "folder": "shared/prod/example" } ],   // 1..10 entries, exact; no globs
+  { "paths": [ { "path": "shared/example/TOKEN" } | { "folder": "shared/example" } ],   // 1..10 entries, exact; no globs
     "reason": "string, 8..280 chars, shown to the operator as untrusted text" }
   -> 202 { id, status: "pending", poll_after_s, expires_at }
 

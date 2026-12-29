@@ -1,0 +1,196 @@
+# GoReleaser configuration (docs/design/oss-3-release-engineering.md, D0=A, D1, D6, D10).
+#
+# One binary, `tailvault`, carries the CLI, agent, server and keyd. It is built
+# for six targets; server/keyd are supported on linux only. Checksums, keyless cosign signing of them (D7), syft
+# SBOMs (D9) and the container image are produced here; provenance (D8) and the image
+# signature and SBOM attestation are steps in .github/workflows/release.yml.
+#
+# The release trigger lives in .github/workflows/release.yml (not part of this
+# file). Local rehearsal: `make snapshot`.
+version: 2
+
+project_name: tailvault
+
+# Never touch the working tree's dist/ outside this directory.
+dist: dist
+
+before:
+  hooks:
+    - go mod download
+    - 'scripts/release-header.sh "{{ .Version }}"{{ if not .IsSnapshot }} --require{{ end }}'
+
+report_sizes: true
+
+builds:
+  - id: tailvault
+    main: ./cmd/tailvault
+    binary: tailvault
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.Version={{ .Version }}
+      - -X main.Commit={{ .FullCommit }}
+      - -X main.Date={{ .CommitDate }}
+    # Reproducible: file mtime and the Date stamp come from the commit, never from "now".
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: tailvault
+    ids: [tailvault]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    # Reproducible archives (D10.2): every entry gets the commit time and root:root ownership,
+    # never the checkout mtime or the building user. `files` entries need their own `info`
+    # (they are not covered by `builds_info`).
+    files:
+      - src: LICENSE
+        info: &entry
+          owner: root
+          group: root
+          mtime: "{{ .CommitDate }}"
+      - src: NOTICE
+        info: *entry
+      - src: README.md
+        info: *entry
+      - src: CHANGELOG.md
+        info: *entry
+    builds_info:
+      owner: root
+      group: root
+      mtime: "{{ .CommitDate }}"
+
+# Multi-arch container image (linux/amd64 + linux/arm64) from the binaries built above.
+# <org> comes from the environment: GitHub Actions sets GITHUB_REPOSITORY_OWNER, and the
+# Makefile snapshot/check targets default it. Tags: the version always; major.minor and latest
+# only for stable (non-pre-release, non-snapshot) releases. Empty tags render to nothing.
+dockers_v2:
+  - id: tailvault
+    ids: [tailvault]
+    dockerfile: deploy/release/Dockerfile
+    images:
+      - "ghcr.io/{{ tolower .Env.GITHUB_REPOSITORY_OWNER }}/tailvault"
+    tags:
+      - "{{ .Version }}"
+      - "{{ if and (not .IsSnapshot) (not .Prerelease) }}{{ .Major }}.{{ .Minor }}{{ end }}"
+      - "{{ if and (not .IsSnapshot) (not .Prerelease) }}latest{{ end }}"
+    platforms: [linux/amd64, linux/arm64]
+    labels:
+      org.opencontainers.image.title: tailvault
+      org.opencontainers.image.description: Tailscale-native secrets vault broker for AI agents
+      org.opencontainers.image.licenses: Apache-2.0
+      org.opencontainers.image.source: "https://github.com/{{ .Env.GITHUB_REPOSITORY }}"
+      org.opencontainers.image.version: "{{ .Version }}"
+      org.opencontainers.image.revision: "{{ .FullCommit }}"
+      org.opencontainers.image.created: "{{ .CommitDate }}"
+
+# checksums.txt lists the archives only (ids: [tailvault]). The SBOM documents are not in it: syft
+# stamps each one with a random serial number and the current time, so they would make
+# checksums.txt differ between two builds of one commit (D10.2). They are signed one by one instead
+# (`signs:` below).
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+  ids: [tailvault]
+
+# One CycloneDX JSON SBOM per archive (D9), via syft pinned in tools/go.mod (`make release-tools`
+# puts the pinned syft and cosign on PATH). Attached to the
+# release as <archive>.cdx.json. The image SBOM is generated and attested by the workflow.
+sboms:
+  - id: archives
+    artifacts: archive
+    cmd: syft
+    args:
+      - scan
+      - "file:$artifact"
+      - --output
+      - "cyclonedx-json=$document"
+    documents:
+      - "${artifact}.cdx.json"
+
+# Keyless cosign (D7): signs checksums.txt, which covers every archive. The Fulcio
+# certificate is bound to the release workflow's GitHub OIDC identity and recorded in Rekor;
+# there is no key and no secret. The single bundle holds signature, certificate and log entry.
+# Needs `id-token: write` (release.yml). Local rehearsal without OIDC:
+# scripts/release-local-verify.sh.
+signs:
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --yes
+      - "--bundle=${signature}"
+      - "${artifact}"
+  # Each SBOM gets its own bundle (<archive>.cdx.json.sigstore.json): they are not covered by
+  # checksums.txt.
+  - id: sboms
+    cmd: cosign
+    artifacts: sbom
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - --yes
+      - "--bundle=${signature}"
+      - "${artifact}"
+
+# The OpenAPI document is a version-stamped release asset.
+release:
+  # The release goes to the repository the workflow runs in: GitHub Actions sets
+  # GITHUB_REPOSITORY (<owner>/<repo>), the same repo `gh release upload` (release.yml) and
+  # docs/VERIFYING.md use. Never hard-code it here, and never rely on a local origin remote. The
+  # Makefile defaults the variable for `check` and `snapshot`.
+  github:
+    owner: '{{ index (split .Env.GITHUB_REPOSITORY "/") 0 }}'
+    name: '{{ index (split .Env.GITHUB_REPOSITORY "/") 1 }}'
+  extra_files:
+    - glob: api/openapi.yaml
+  prerelease: auto
+  # The curated CHANGELOG.md section for this version is prepended to the generated notes.
+  # scripts/release-header.sh (a before hook) writes it and, for real releases, fails
+  # when the section is missing.
+  header: '{{ readFile ".release-header.md" }}'
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot-{{ .ShortCommit }}"
+
+# Release notes body: generated from conventional commits. CHANGELOG.md itself is
+# hand-curated (D6) and is never written by this tool.
+changelog:
+  sort: asc
+  use: git
+  abbrev: 7
+  groups:
+    - title: "Breaking changes"
+      regexp: '^.*?(feat|fix|perf|refactor)(\([[:word:]]+\))?!:.+$'
+      order: 0
+    - title: "Features"
+      regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$'
+      order: 1
+    - title: "Bug fixes"
+      regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$'
+      order: 2
+    - title: "Performance"
+      regexp: '^.*?perf(\([[:word:]]+\))??!?:.+$'
+      order: 3
+    - title: "Security"
+      regexp: '^.*?sec(urity)?(\([[:word:]]+\))??!?:.+$'
+      order: 4
+    - title: "Other"
+      order: 999
+  filters:
+    exclude:
+      - '^docs?(\([[:word:]]+\))?:'
+      - '^test(\([[:word:]]+\))?:'
+      - '^ci(\([[:word:]]+\))?:'
+      - '^chore(\([[:word:]]+\))?:'
+      - '^style(\([[:word:]]+\))?:'
+      - "^Merge (pull request|branch)"
