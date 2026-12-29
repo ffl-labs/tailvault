@@ -49,6 +49,17 @@ jobs:
   test:
     # go test -race ./... plus the SPEC p95 broker-overhead gate (measured without -race).
     runs-on: ubuntu-latest
+    services:
+      # Disposable Postgres for internal/lease/pg: the embedded-postgres download from Maven
+      # Central is flaky on hosted runners. Throwaway credentials, this job only.
+      postgres:
+        image: postgres:18.3@sha256:7e32e9833a6fb1c92c32552794cb6ed569d51b445a54907d35fc112ef39684db
+        env:
+          POSTGRES_PASSWORD: ci-throwaway
+          POSTGRES_DB: app
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -60,6 +71,8 @@ jobs:
             go.sum
             tools/go.sum
       - run: CGO_ENABLED=1 go test -race -timeout 30m ./...
+        env:
+          TAILVAULT_TEST_PG_DSN: postgres://postgres:ci-throwaway@127.0.0.1:5432/app?sslmode=disable
       - run: make e2e-p95
 
   docs-drift:
