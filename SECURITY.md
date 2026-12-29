@@ -76,7 +76,7 @@ Out of scope:
 If you are unsure whether something is in scope, report it privately anyway.
 
 No independent security audit has been done yet; the review so far was internal
-([`docs/security-review-2026.md`](docs/security-review-2026.md)). An external review is planned before 1.0.
+([`docs/security-review-2026.md`](docs/security-review-2026.md)).
 
 ## Credit
 
