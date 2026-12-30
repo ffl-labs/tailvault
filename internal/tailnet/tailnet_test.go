@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -189,5 +190,37 @@ func TestTSNetWhoIs(t *testing.T) {
 	}
 	if len(c.Caps["tailvault.local/cap/agent"]) != 1 || len(c.Caps) != 1 {
 		t.Errorf("caps = %s (want only tailvault.local/cap/agent)", b)
+	}
+}
+
+func TestAuthKeyFileMissing(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "gone")
+	var buf strings.Builder
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+
+	// Stored node state: warn and continue without a key.
+	state := t.TempDir()
+	if err := os.WriteFile(filepath.Join(state, "tailscaled.state"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	k, err := (Config{AuthKeyFile: missing}).authKeyFor(state, log)
+	if err != nil || k != "" {
+		t.Fatalf("with stored state: key=%q err=%v, want no error", k, err)
+	}
+	if !strings.Contains(buf.String(), "level=WARN") || !strings.Contains(buf.String(), EnvAuthKeyFile) {
+		t.Fatalf("no warning logged: %q", buf.String())
+	}
+
+	// No stored state (also an empty state file): still the clear error.
+	for _, dir := range []string{t.TempDir(), filepath.Join(t.TempDir(), "absent")} {
+		_, err = (Config{AuthKeyFile: missing}).authKeyFor(dir, log)
+		if err == nil || !strings.Contains(err.Error(), "read auth key file") {
+			t.Fatalf("no state (%s): err=%v, want read auth key file error", dir, err)
+		}
+	}
+
+	// Other read failures are not masked even with stored state.
+	if _, err := (Config{AuthKeyFile: t.TempDir()}).authKeyFor(state, log); err == nil {
+		t.Fatal("unreadable key file with state must still fail")
 	}
 }

@@ -14,10 +14,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -134,6 +136,28 @@ func (c Config) authKey() (string, error) {
 	return strings.TrimSpace(c.AuthKey), nil
 }
 
+// hasNodeState reports whether dir already holds a tsnet node identity.
+func hasNodeState(dir string) bool {
+	fi, err := os.Stat(filepath.Join(dir, "tailscaled.state"))
+	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0
+}
+
+// authKeyFor is authKey with one allowance: a key file that is gone is not an
+// error when dir already holds node state, because the auth key is only used
+// for the first join (tsnet ignores it afterwards). The operator deleted it
+// as the docs advise; log a warning and continue. With no stored state a
+// missing file stays an error.
+func (c Config) authKeyFor(dir string, log *slog.Logger) (string, error) {
+	key, err := c.authKey()
+	if err != nil && errors.Is(err, fs.ErrNotExist) && hasNodeState(dir) {
+		if log != nil {
+			log.Warn("tailnet: auth key file not found; continuing with the stored tsnet node state (the key is only needed for the first join). Remove "+EnvAuthKeyFile+" from the environment to silence this", "state_dir", dir)
+		}
+		return "", nil
+	}
+	return key, err
+}
+
 // Node is the vault's attachment to the tailnet.
 type Node struct {
 	Mode Mode
@@ -167,10 +191,6 @@ func Start(ctx context.Context, c Config) (*Node, error) {
 		return &Node{Mode: ModeSidecar, LC: lc}, nil
 	}
 
-	key, err := c.authKey()
-	if err != nil {
-		return nil, err
-	}
 	dir := c.StateDir
 	if dir == "" {
 		if c.DataDir == "" {
@@ -178,16 +198,20 @@ func Start(ctx context.Context, c Config) (*Node, error) {
 		}
 		dir = c.DataDir + "/tsnet"
 	}
+	log := c.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	key, err := c.authKeyFor(dir, log)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("tailnet: state dir: %w", err)
 	}
 	host := c.Hostname
 	if host == "" {
 		host = "tailvault"
-	}
-	log := c.Log
-	if log == nil {
-		log = slog.Default()
 	}
 	s := &tsnet.Server{
 		Dir: dir, Hostname: host, AuthKey: key, ControlURL: c.ControlURL, Ephemeral: c.Ephemeral, AdvertiseTags: c.Tags,
