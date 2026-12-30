@@ -14,7 +14,7 @@
 # root Dockerfile.
 
 # busybox:1.37.0-musl (creates empty directories and the download set; runs on the build host, never on the target arch)
-FROM --platform=$BUILDPLATFORM busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 AS seed
+FROM --platform=$BUILDPLATFORM busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c AS seed
 COPY dist /dist
 # CLI matrix served unauthenticated at GET /download/<name>, as in the root Dockerfile.
 # Names must match api.DownloadFiles; SHA256SUMS lists every binary.
