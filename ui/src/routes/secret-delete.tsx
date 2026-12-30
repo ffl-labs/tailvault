@@ -1,0 +1,110 @@
+// Bulk delete (POST /v1/secrets/delete): paste secret paths (a trailing / names a folder), preview (no passkey,
+// nothing deleted), read the plan, then ONE passkey for the whole batch. All or nothing: a referenced or unknown
+// secret refuses the batch. No value is read or shown.
+import { useEffect, useMemo, useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { api, type SecretBulkDeleteResult } from './api'
+import { Badge, ErrorNote, Field, inputCls, Mono } from './kit'
+
+const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
+
+/** One path or folder/ per line; blank lines and `#` comments are ignored, only the first column is used. */
+export function parseDeleteLines(text: string): { paths: string[]; prefixes: string[] } {
+  const seen = new Set<string>()
+  const paths: string[] = []
+  const prefixes: string[] = []
+  for (const line of text.split('\n')) {
+    const t = line.trim()
+    if (!t || t.startsWith('#')) continue
+    const first = t.split(/\s+/)[0]
+    if (seen.has(first)) continue
+    seen.add(first)
+    ;(first.endsWith('/') ? prefixes : paths).push(first)
+  }
+  return { paths, prefixes }
+}
+
+export function DeleteSecrets({ initial = '', onDone }: { initial?: string; onDone: () => void }) {
+  const qc = useQueryClient()
+  const [text, setText] = useState(initial)
+  const sel = useMemo(() => parseDeleteLines(text), [text])
+  const key = JSON.stringify(sel)
+  const count = sel.paths.length + sel.prefixes.length
+  const [plan, setPlan] = useState<{ key: string; result: SecretBulkDeleteResult } | null>(null)
+  const [done, setDone] = useState<SecretBulkDeleteResult | null>(null)
+  const preview = useMutation({ mutationFn: () => api.previewDeleteSecrets(sel), onSuccess: (result) => setPlan({ key, result }) })
+  const apply = useMutation({
+    mutationFn: () => api.applyDeleteSecrets(sel),
+    onSuccess: async (result) => {
+      setDone(result)
+      setPlan(null)
+      await Promise.all([qc.invalidateQueries({ queryKey: ['secrets'] }), qc.invalidateQueries({ queryKey: ['services'] })])
+    },
+  })
+  // Editing the list invalidates the preview: what is deleted is what was shown.
+  useEffect(() => {
+    if (plan && plan.key !== key) setPlan(null)
+  }, [plan, key])
+  const current = plan && plan.key === key ? plan.result : null
+  const canPreview = count > 0 && !preview.isPending && !apply.isPending
+  const canApply = !!current && current.ok && current.secrets.length > 0 && !apply.isPending
+
+  if (done) {
+    return (
+      <Card className="mb-6 flex flex-col gap-3 p-4" aria-label="Delete secrets">
+        <p role="status" data-testid="delete-done">Deleted {plural(done.secrets.length, 'secret')}.</p>
+        <div><Button size="sm" onClick={onDone}>Done</Button></div>
+      </Card>
+    )
+  }
+  return (
+    <Card className="mb-6 flex flex-col gap-4 p-4" aria-label="Delete secrets">
+      <div>
+        <h2 className="text-sm font-medium">Delete secrets</h2>
+        <p className="mt-1 text-xs text-muted">
+          One path per line; a path ending in <Mono>/</Mono> deletes every secret below that folder. The batch is all or nothing: a secret that a service or lease still uses refuses it.
+          Deleting cannot be undone. No value is read or shown.
+        </p>
+      </div>
+      <Field label="Secrets">
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          rows={Math.min(14, Math.max(4, count + 2))}
+          spellCheck={false}
+          placeholder={'shared/old/\ntmp/TOKEN'}
+          className={inputCls + ' h-auto py-2 font-mono text-xs'}
+        />
+      </Field>
+      <p className="text-xs text-muted" data-testid="delete-count">{plural(sel.paths.length, 'path')}, {plural(sel.prefixes.length, 'folder')}</p>
+      <ErrorNote error={preview.error} />
+      {current && (
+        <section aria-label="Plan" data-testid="delete-plan" className="flex flex-col gap-3">
+          {current.problems.length > 0 && (
+            <div role="alert" data-testid="delete-problems" className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-sm text-bad">
+              <p className="font-medium">{plural(current.problems.length, 'problem')}: nothing can be deleted until these are fixed.</p>
+              <ul className="mt-1 list-disc pl-5">
+                {current.problems.map((p, i) => <li key={i}><Mono>{p.path ?? p.id ?? ''}</Mono> <Badge tone="bad">{p.code}</Badge> {p.detail}</li>)}
+              </ul>
+            </div>
+          )}
+          {current.secrets.length > 0 && (
+            <ul className="max-h-64 overflow-auto rounded-md border border-border p-2 text-xs" aria-label="Secrets to delete">
+              {current.secrets.map((s) => <li key={s.id}><Mono>{s.path}</Mono></li>)}
+            </ul>
+          )}
+        </section>
+      )}
+      <ErrorNote error={apply.error} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="secondary" disabled={!canPreview} onClick={() => preview.mutate()}>Preview</Button>
+        <Button type="button" className="text-bad" disabled={!canApply} onClick={() => apply.mutate()} data-testid="delete-apply">
+          {current ? `Delete ${plural(current.secrets.length, 'secret')} with one passkey` : 'Delete'}
+        </Button>
+        <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
+      </div>
+    </Card>
+  )
+}

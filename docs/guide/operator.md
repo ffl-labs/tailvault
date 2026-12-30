@@ -571,6 +571,11 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   lists every old → new path, collisions and the policy diff; `--apply` needs one passkey step-up for the whole batch. The policy is
   rewritten in the same transaction, ids and versions are kept, and old paths keep working for `--grace-days` (default 7), each use
   audited as `secret.alias_use`. Design: [secret-move.md](../design/secret-move.md).
+- **Bulk delete** (Secrets → Delete secrets, or `tailvault secret delete PATH|FOLDER/ ... [--file LIST] [--apply]`): operator-only,
+  all or nothing. A path ending in `/` selects every secret below that folder. The default is a dry run that lists what would go and
+  anything blocking it (an unknown secret, or one still used by a policy service, a lease or a stored service); `--apply` needs one
+  passkey step-up for the whole batch. Each deleted secret is audited as `secret.delete` with `bulk: true`. Deleting cannot be undone;
+  versions go with the secret. API: `POST /v1/secrets/delete` (`?dry_run=true` to preview).
 
 Rotate every credential after a suspected leak, and rotate every imported credential after a
 migration (see [migrate-from-infisical.md](migrate-from-infisical.md)).

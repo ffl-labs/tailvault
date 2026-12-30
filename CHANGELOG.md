@@ -15,6 +15,10 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+### Added
+
+- Bulk secret delete: `tailvault secret delete PATH|FOLDER/ ... [--file LIST] [--apply]`, Console **Secrets → Delete secrets**, and `POST /v1/secrets/delete`. All or nothing in one transaction; a dry run by default that lists what would go and anything still referenced; applying takes one passkey step-up for the whole batch. Each deletion is audited as `secret.delete` (`bulk: true`).
+
 ### Changed
 
 - Setup and operator recovery need **one** passkey instead of two, so a hardware key is no longer a prerequisite. The

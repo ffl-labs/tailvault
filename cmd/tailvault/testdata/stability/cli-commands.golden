@@ -348,6 +348,11 @@ secret create
   --url (default "")
   --wait (default "false")
   --wait-timeout (default "15m0s")
+secret delete
+  --apply (default "false")
+  --cookie-file (default "")
+  --file (default "")
+  --url (default "")
 secret list
   --url (default "")
 secret ls

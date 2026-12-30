@@ -86,6 +86,7 @@ POST   /v1/policy/diff                               experimental   diffPolicy
 POST   /v1/policy/profiles                           experimental   createPolicyProfile
 POST   /v1/policy/services                           experimental   createPolicyService
 POST   /v1/secrets                                   experimental   createSecret
+POST   /v1/secrets/delete                            experimental   bulkDeleteSecrets
 POST   /v1/secrets/move                              experimental   moveSecrets
 POST   /v1/secrets/{id}/reveal                       experimental   revealSecret
 POST   /v1/secrets/{id}/rollback                     experimental   rollbackSecret

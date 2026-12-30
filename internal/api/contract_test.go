@@ -269,6 +269,19 @@ func scenarios() map[string]scenario {
 				{method: "DELETE", target: "/v1/secrets/" + s.ID, who: "op", expect: 404},
 			}
 		}),
+		"bulkDeleteSecrets": agentScen(func(t *testing.T, e *env, _ *agent) []call {
+			a := secretFixture(t, e, "contract/bulk/a")
+			secretFixture(t, e, "contract/bulk/b")
+			return []call{
+				jsonCall("POST", "/v1/secrets/delete?dry_run=true", "opstale", 200, map[string]any{"prefixes": []string{"contract/bulk/"}}),
+				jsonCall("POST", "/v1/secrets/delete", "opstale", 401, map[string]any{"ids": []string{a.ID}}),
+				jsonCall("POST", "/v1/secrets/delete", "op", 400, map[string]any{}),
+				jsonCall("POST", "/v1/secrets/delete", "op", 400, map[string]any{"prefixes": []string{"contract/bulk"}}),
+				jsonCall("POST", "/v1/secrets/delete", "op", 409, map[string]any{"ids": []string{a.ID, "sec_missing"}}),
+				jsonCall("POST", "/v1/secrets/delete", "op", 200, map[string]any{"prefixes": []string{"contract/bulk/"}}),
+				jsonCall("POST", "/v1/secrets/delete", "op", 409, map[string]any{"prefixes": []string{"contract/bulk/"}}),
+			}
+		}),
 		"rotateSecret": {env: seededAgentEnv, negative: "all", calls: func(t *testing.T, e *env, _ *agent) []call {
 			s := secretFixture(t, e, "contract/rot")
 			return []call{jsonCall("POST", "/v1/secrets/"+s.ID+"/versions", "op", 200, map[string]any{"value": "second"}),

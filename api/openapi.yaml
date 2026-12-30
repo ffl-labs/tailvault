@@ -657,6 +657,36 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SecretMoveResult' }
         default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/delete:
+    post:
+      tags: [admin]
+      operationId: bulkDeleteSecrets
+      x-stability: experimental
+      summary: Delete a batch of secrets in one transaction (operator; step-up for a real run)
+      description: |
+        Select secrets by `ids`, exact `paths` and folder `prefixes` (each ends with `/`). The batch is all-or-nothing:
+        when any selected secret is unknown or still referenced by the policy, a lease or a stored service, nothing is
+        deleted and a real run answers 409. `dry_run=true` needs only an operator session and writes nothing; a real run
+        needs one fresh passkey assertion for the whole batch. Every deleted secret is audited (`secret.delete`, `bulk: true`).
+        Paths and ids only; no value is read or returned.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretBulkDeleteRequest' }
+      responses:
+        '200':
+          description: The plan (dry run; `ok` false lists the problems) or the applied deletion.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretBulkDeleteResult' }
+        default: { $ref: '#/components/responses/Problem' }
   /v1/secrets/aliases:
     get:
       tags: [admin]
@@ -3378,6 +3408,37 @@ components:
     VersionStatus:
       type: string
       enum: [active, pending_activation, rejected]
+    SecretBulkDeleteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        ids: { type: array, maxItems: 1000, items: { type: string } }
+        paths: { type: array, maxItems: 1000, items: { type: string }, description: Exact secret paths. }
+        prefixes: { type: array, maxItems: 1000, items: { type: string }, description: 'Folders; each ends with `/`. Selects every secret below it.' }
+    SecretBulkDeleteResult:
+      type: object
+      required: [dry_run, ok, secrets, problems]
+      properties:
+        dry_run: { type: boolean }
+        ok: { type: boolean, description: 'False when the batch has problems; a real run then answers 409 and deletes nothing.' }
+        secrets:
+          type: array
+          items:
+            type: object
+            required: [id, path]
+            properties:
+              id: { type: string }
+              path: { type: string }
+        problems:
+          type: array
+          items:
+            type: object
+            required: [code, detail]
+            properties:
+              id: { type: string }
+              path: { type: string }
+              code: { type: string }
+              detail: { type: string }
     SecretMoveRequest:
       type: object
       additionalProperties: false

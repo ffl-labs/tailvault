@@ -331,6 +331,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/secrets", s.listSecrets)
 	mux.HandleFunc("POST /v1/secrets", s.createSecret)
 	mux.HandleFunc("POST /v1/secrets/move", s.moveSecrets)
+	mux.HandleFunc("POST /v1/secrets/delete", s.bulkDeleteSecrets)
 	mux.HandleFunc("GET /v1/secrets/aliases", s.listSecretAliases)
 	mux.HandleFunc("GET /v1/secrets/{id}", s.getSecret)
 	mux.HandleFunc("DELETE /v1/secrets/{id}", s.deleteSecret)

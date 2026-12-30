@@ -67,6 +67,12 @@ export interface Secret {
   agent_written?: boolean
 }
 export interface SecretMoveItem { secret_id: string; from: string; to: string; kind: SecretKind; versions: number; resealed: number }
+export interface SecretBulkDeleteResult {
+  dry_run: boolean
+  ok: boolean
+  secrets: { id: string; path: string }[]
+  problems: { id?: string; path?: string; code: string; detail: string }[]
+}
 export interface SecretMoveProblem { from?: string; to?: string; code: string; detail: string }
 export interface SecretMovePolicyEdit { where: string; old: string; new: string[] }
 /** POST /v1/secrets/move: the preview (dry_run) and the applied result share this shape. */
@@ -521,6 +527,10 @@ export const api = {
     withStepUp(() =>
       req<SecretMoveResult>('POST', '/v1/secrets/move', { moves, ...(graceDays === undefined ? {} : { grace_days: graceDays }), plan_digest: plan.plan_digest }, 'application/json', { 'If-Match': `"${plan.policy_sha256}"` }),
     ),
+  /** Bulk delete dry run: what would go and what blocks it. No passkey, nothing deleted. */
+  previewDeleteSecrets: (sel: { paths: string[]; prefixes: string[] }) => req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete?dry_run=true', sel),
+  /** The real run: ONE passkey ceremony for the whole batch; all or nothing. */
+  applyDeleteSecrets: (sel: { paths: string[]; prefixes: string[] }) => withStepUp(() => req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete', sel)),
   secretAliases: () => req<SecretAlias[]>('GET', '/v1/secrets/aliases'),
   accessSecret: (path: string, scope: 'secret' | 'folder') => req<AccessSecretView>('GET', `/v1/access/secret?path=${encodeURIComponent(path)}&scope=${scope}`),
   accessAgent: (id: string) => req<AccessAgentView>('GET', `/v1/access/agent/${enc(id)}`),

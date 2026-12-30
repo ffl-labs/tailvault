@@ -12,6 +12,7 @@ import { useNow } from './hooks'
 import { SecretTree, type RevealRequest } from './secret-tree-view'
 import { WhoCanUse } from './access-view'
 import { MoveSecrets } from './secret-move'
+import { DeleteSecrets } from './secret-delete'
 
 export const REVEAL_SECONDS = 30
 const COPIED_MS = 2000
@@ -364,6 +365,7 @@ export function SecretsScreen() {
   const [nonce, setNonce] = useState(0)
   const [moving, setMoving] = useState<string | null>(null)
   const [moveNonce, setMoveNonce] = useState(0)
+  const [deleting, setDeleting] = useState(false)
   const openMove = (initial: string) => {
     setMoving(initial)
     setMoveNonce((n) => n + 1)
@@ -383,10 +385,12 @@ export function SecretsScreen() {
     <>
       <PageHeader title="Secrets">
         <Button size="sm" variant="secondary" onClick={() => openMove('')}>Move secrets</Button>
+        <Button size="sm" variant="secondary" onClick={() => setDeleting(true)}>Delete secrets</Button>
         <Button size="sm" onClick={() => openNew()}><Plus aria-hidden className="size-4" />New secret</Button>
       </PageHeader>
       <ErrorNote error={secrets.error} />
       {moving !== null && <MoveSecrets key={moving + ':' + moveNonce} initial={moving} onDone={() => setMoving(null)} />}
+      {deleting && <DeleteSecrets onDone={() => setDeleting(false)} />}
       {adding && (
         <NewSecret
           initialPath={prefix}

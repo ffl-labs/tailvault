@@ -43,6 +43,7 @@ var flagSources = map[string][]string{
 	"secret list":         {"RunSecretList"},
 	"secret ls":           {"RunSecretList"},
 	"secret move":         {"RunSecretMove"},
+	"secret delete":       {"RunSecretDelete"},
 	"lease":               {"RunLease", "leaseFlags.register"},
 	"lease list":          {"RunLeaseList"},
 	"lease revoke":        {"RunLeaseRevoke"},
