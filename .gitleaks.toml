@@ -43,6 +43,9 @@ regexes = [
   # Throwaway age identity and wrapped-key value of the frozen v0.1.0-format1 backup fixture.
   '''^AGE\-SECRET\-KEY\-1ZAM4X63V48A3DJXA7L4V2KPXXCLSTP8FULXHJX7346LZS00Y4P0QD9NXCN$''',
   '''^AiYsVEmqEZvU6dtGklseEgzsbeFWfkCIcp8RAs1zoJRyNj7Dl7s7L6MmDGNlGEh5BOO2R7QIWIFj85HiIg==$''',
+  # Same, for the frozen v0.2.0-format1 backup fixture.
+  '''^AGE\-SECRET\-KEY\-1JJTCQGDJM3EWD09W2H094CRSKZE04ATFXQEYT52V0QJM2C9PD9CQG93SEH$''',
+  '''^AuU2GL/UPxWmK3KSLJCuYH4/CdG1IsVTUnHcvXGVivCLJ3EQgjx4O07K9W0JSJFldHxlYlEirsNd1I0wAA==$''',
 ]
 
 # False positives of generic-api-key in docs, the built UI and the policy tests.

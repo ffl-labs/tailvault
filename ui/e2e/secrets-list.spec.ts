@@ -59,7 +59,7 @@ test('large vault: collapsed groups with counts, expand/collapse, search, persis
   await expect(page.getByRole('heading', { name: 'dev/queue/key-7' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Reveal value' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Rotate' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Delete secret' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete secret', exact: true })).toBeVisible()
 })
 
 for (const theme of ['dark', 'light'] as const) {
