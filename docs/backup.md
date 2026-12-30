@@ -285,6 +285,37 @@ a replacement keyd (or with the offline `restore` command only) unless the live 
 Restore always goes into a **fresh** database path, never over the live deployment. Do a drill every
 quarter (`scripts/restore-drill.sh`).
 
+## Restore the whole machine
+
+Two kinds of restore behave differently. Know which one you are doing.
+
+| Restore | Keeps the vault's node identity | Unseals by itself |
+|---|---|---|
+| **Whole machine** (a full backup of the VM, container or disk, including the tsnet state directory `<data>/tsnet`) | yes | yes, through keyd, without the recovery kit |
+| **Database restore** (`tailvault restore` from a snapshot into a fresh data directory, or onto a new node) | no: the vault joins as a new node | not through keyd: keyd ties the wrapped master key to the old node. Use the recovery kit; the sections above on tsnet mode cover what comes next |
+
+keyd binds the wrapped master key to the vault's tailnet node ID. A whole-machine restore brings
+back the same node state, so keyd sees the same node and answers. This was proven once with the
+vault and keyd in one container, including a reboot after the restore.
+
+To restore the whole machine:
+
+1. **Keep the original off.** Stop it and leave it off. Two copies of one node identity must never
+   run together. Do not delete the vault's device in the Tailscale admin console; the restored
+   machine uses it.
+2. Restore the machine from the backup (for example under a new VM or container ID) and start it.
+   If keyd runs on another machine, keyd must be up first. The shipped keyd unit starts after
+   `tailscaled` ([`deploy/systemd/`](../deploy/systemd/README.md)); a keyd unit without that ordering
+   can leave the vault sealed after a cold boot.
+3. Check `GET /v1/system/status` shows `"sealed": false`, then run `tailvault audit verify` on your
+   own device.
+
+Anything written after the backup is lost: new secrets, audit events and approvals. keyd may have
+witnessed audit checkpoints newer than the restored database; if so, `audit verify` reports
+`log truncated below witnessed checkpoint`. That is expected after a rollback. Read
+the paragraph on audit checkpoints in [keyd material](#keyd-material-and-what-is-lost-without-it) before running the restored copy
+against a live keyd. For Proxmox, see [Proxmox vzdump to PBS](examples/proxmox-pbs-backup.md#restore-the-whole-guest).
+
 ## Example: Proxmox Backup Server
 
 PBS is one possible home for snapshots; Tailvault has no special PBS support.

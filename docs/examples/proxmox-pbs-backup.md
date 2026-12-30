@@ -22,6 +22,13 @@ Back up the **keyd** VM to a *different* datastore than the Docker host's. Any t
 {data, keyd KEK, recovery kit} recover the vault. VM backups of a keyd VM that uses a vTPM include the vTPM
 state: see [proxmox-vtpm-keyd.md](proxmox-vtpm-keyd.md).
 
+## Restore the whole guest
+
+Restoring the entire guest from PBS (not just the `.tvbk` files) keeps the vault's node identity, so the
+vault unseals by itself without the recovery kit. Leave the original guest off, because two copies of one
+identity must never run together, and expect to lose anything written after the backup. The steps and the
+difference from a database restore are in [Restore the whole machine](../backup.md#restore-the-whole-machine).
+
 ## Restore path (never over the live deployment)
 
 1. Proxmox UI → Datacenter → Storage `<pbs-storage>` → Content → pick the guest backup → **File Restore** →
