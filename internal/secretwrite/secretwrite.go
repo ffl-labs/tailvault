@@ -1038,6 +1038,25 @@ func agentVersionReleasable(v contract.SecretVersion, c contract.Caller, use con
 	return writerReleasable(WriterOf(v), c, use)
 }
 
+// ownPendingOnly reports whether sec was created by the calling agent itself and every one of its
+// versions is still pending activation. It is the only case in which Env says more than the generic
+// not_found: the caller already knows it wrote the secret, so nothing about any other secret leaks.
+func (s *Service) ownPendingOnly(ctx context.Context, c contract.Caller, sec contract.Secret) bool {
+	if sec.Origin != contract.OriginAgent || sec.CreatedBy == "" || sec.CreatedBy != c.AgentID {
+		return false
+	}
+	vs, err := s.cfg.Store.ListSecretVersions(ctx, sec.ID)
+	if err != nil || len(vs) == 0 {
+		return false
+	}
+	for _, v := range vs {
+		if v.Status != contract.VersionPending {
+			return false
+		}
+	}
+	return true
+}
+
 // Env resolves `tailvault run --secret path=ENV` items into child-process
 // environment material. It is the only path on which a value leaves the
 // vault toward an agent. Agent-written secrets need a `use.paths` match;
@@ -1109,6 +1128,10 @@ func (s *Service) Env(ctx context.Context, c contract.Caller, req contract.Secre
 		sec, err := s.cfg.Store.GetSecretByPath(ctx, lookup)
 		notFound := contract.NewProblem(contract.CodeNotFound, "no usable secret at "+it.Path+" that this profile may use")
 		if err != nil || !sec.Usable() {
+			if err == nil && s.ownPendingOnly(ctx, c, sec) {
+				// Only the creator, who already passed the use-rule check above, learns this.
+				return zero, contract.NewProblem(contract.CodeNotFound, "a version of "+it.Path+" is waiting for operator approval; the operator approves it in the console, then retry")
+			}
 			return zero, notFound
 		}
 		ver, err := s.cfg.Store.GetSecretVersion(ctx, sec.ID, sec.CurrentVersion)
