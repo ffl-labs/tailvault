@@ -209,7 +209,7 @@ func (s *Server) authorize(r *http.Request, action string) (contract.Caller, err
 		return deny("peer identity unknown")
 	}
 	if !c.HasTag(contract.ServerTag()) {
-		return c, contract.Problemf(contract.CodeNotGranted, "peer must carry %s", contract.ServerTag())
+		return c, contract.Problemf(contract.CodeNotGranted, "keyd refused the caller: it does not carry %s, the tag keyd expects for the vault server (keyd reads it from %s; set it on keyd to the tag your vault node carries, default %s)", contract.ServerTag(), contract.EnvTagServer, contract.DefaultTagServer)
 	}
 	grants, err := contract.CapValues[contract.CapKeydGrant](c, contract.CapKeydName())
 	if err != nil || len(grants) == 0 {

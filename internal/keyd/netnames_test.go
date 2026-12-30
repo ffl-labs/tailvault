@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ffl-labs/tailvault/internal/contract"
@@ -129,5 +130,22 @@ func TestAuthenticatedClientRequiresConfiguredKeydTag(t *testing.T) {
 	}
 	if err := try(contract.DefaultTagKeyd); err == nil {
 		t.Fatal("peer with the default keyd tag accepted although a custom tag is configured")
+	}
+}
+
+// The refusal names what happened (keyd refused the caller), the tag keyd
+// expects, and the variable that sets it.
+func TestWrongTagRefusalNamesTagAndVariable(t *testing.T) {
+	useCustomNames(t)
+	bad := caller([]string{"tag:other-node"}, customGrant(true))
+	r := newRig(t, &bad)
+	resp, body := post(t, r.hs.URL+"/v1/wrap", blob{Data: []byte("x")})
+	if resp.StatusCode != http.StatusForbidden || problemCode(t, body) != contract.CodeNotGranted {
+		t.Fatalf("want 403 not_granted, got %d %s", resp.StatusCode, body)
+	}
+	for _, want := range []string{"keyd refused the caller", customNames.TagServer, "TAILVAULT_TAG_SERVER"} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("body lacks %q: %s", want, body)
+		}
 	}
 }
