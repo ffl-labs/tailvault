@@ -241,6 +241,16 @@ type AuditWitnessStatus struct {
 	Rollback string `json:"rollback,omitempty"`
 }
 
+// BackupStatus is the in-server scheduled backup (TAILVAULT_BACKUP_TARGET).
+type BackupStatus struct {
+	Enabled      bool       `json:"enabled"`
+	Every        string     `json:"every,omitempty"`
+	LastSuccess  *time.Time `json:"last_success,omitempty"`
+	LastSnapshot string     `json:"last_snapshot,omitempty"`
+	LastError    string     `json:"last_error,omitempty"`
+	LastErrorAt  *time.Time `json:"last_error_at,omitempty"`
+}
+
 // SystemStatus is GET /v1/system/status (unauthenticated on the tailnet).
 type SystemStatus struct {
 	Sealed      bool   `json:"sealed"`
@@ -259,6 +269,8 @@ type SystemStatus struct {
 	// is failing (keyd unreachable, audit witness failing). Warnings explain.
 	Degraded bool     `json:"degraded"`
 	Warnings []string `json:"warnings,omitempty"`
+	// Backup is present only when scheduled in-server backups are enabled.
+	Backup *BackupStatus `json:"backup,omitempty"`
 	// MemoryLocked reports whether the master key is pinned in RAM (mlock
 	// succeeded). False while sealed, and false when mlock failed (for
 	// example RLIMIT_MEMLOCK too low), in which case MK may reach swap.

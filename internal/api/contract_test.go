@@ -269,6 +269,13 @@ func scenarios() map[string]scenario {
 				{method: "DELETE", target: "/v1/secrets/" + s.ID, who: "op", expect: 404},
 			}
 		}),
+		"rewrapKeyd": agentScen(func(t *testing.T, e *env, _ *agent) []call {
+			return []call{
+				jsonCall("POST", "/v1/system/keyd-rewrap", "opstale", 401, map[string]any{}),
+				// The contract env has no keyd re-wrap wired.
+				jsonCall("POST", "/v1/system/keyd-rewrap", "op", 403, map[string]any{}),
+			}
+		}),
 		"bulkDeleteSecrets": agentScen(func(t *testing.T, e *env, _ *agent) []call {
 			a := secretFixture(t, e, "contract/bulk/a")
 			secretFixture(t, e, "contract/bulk/b")

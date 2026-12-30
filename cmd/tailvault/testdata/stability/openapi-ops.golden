@@ -91,6 +91,7 @@ POST   /v1/secrets/move                              experimental   moveSecrets
 POST   /v1/secrets/{id}/reveal                       experimental   revealSecret
 POST   /v1/secrets/{id}/rollback                     experimental   rollbackSecret
 POST   /v1/secrets/{id}/versions                     experimental   rotateSecret
+POST   /v1/system/keyd-rewrap                        experimental   rewrapKeyd
 POST   /v1/system/operator-recovery                  experimental   operatorRecovery
 POST   /v1/system/unseal                             experimental   unsealWithRecoveryKit
 POST   /v1/unwrap                                    internal       keydUnwrap

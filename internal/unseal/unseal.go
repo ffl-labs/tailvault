@@ -15,6 +15,7 @@ package unseal
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -62,6 +63,7 @@ type Manager struct {
 	commit     string
 	minWait    time.Duration // tests only: overrides Run's initial backoff
 	onUnsealed func()
+	backup     interface{ Status() contract.BackupStatus }
 
 	// serialises unlock attempts (keyd retry loop vs break-glass).
 	attempt sync.Mutex
@@ -88,6 +90,8 @@ type Config struct {
 	// OnUnsealed, when set, runs in its own goroutine after every unseal
 	// (keyd, recovery kit or init). It must not block the caller's serving.
 	OnUnsealed func()
+	// Backup, when set, supplies the scheduled-backup outcome for status.
+	Backup interface{ Status() contract.BackupStatus }
 }
 
 // Auditor is the slice of audit.Log the Manager needs.
@@ -134,7 +138,7 @@ func (m *Manager) NoteRejected() {
 // (callers start with a sealed keyring).
 func New(c Config) *Manager {
 	m := &Manager{keyd: c.KeyService, store: c.Store, ring: c.Keyring, log: c.Log, audit: c.Audit,
-		version: c.Version, commit: c.Commit, onUnsealed: c.OnUnsealed, sealed: true, reason: ReasonBooting}
+		version: c.Version, commit: c.Commit, onUnsealed: c.OnUnsealed, backup: c.Backup, sealed: true, reason: ReasonBooting}
 	if m.log == nil {
 		m.log = slog.Default()
 	}
@@ -173,7 +177,15 @@ func (m *Manager) Status() contract.SystemStatus {
 			}
 		}
 	}
+	if m.backup != nil {
+		b := m.backup.Status()
+		st.Backup = &b
+	}
 	if !m.sealed {
+		if b := st.Backup; b != nil && b.LastError != "" {
+			st.Degraded = true
+			st.Warnings = append(st.Warnings, "scheduled backup is failing: "+b.LastError)
+		}
 		if !m.keydHealthy {
 			st.Degraded = true
 			st.Warnings = append(st.Warnings, "keyd health check is failing")
@@ -439,6 +451,65 @@ func (m *Manager) VerifyRecoveryKit(ctx context.Context, kit string) error {
 	if err := VerifyMK(ctx, m.store, mk, m.log); err != nil {
 		return contract.NewProblem(contract.CodeInvalidRequest, "recovery kit rejected")
 	}
+	return nil
+}
+
+// masterKeyHolder is implemented by crypto.Keyring.
+type masterKeyHolder interface {
+	WithMasterKey(fn func(mk []byte) error) error
+}
+
+// RewrapKeyd wraps the in-memory master key through keyd as the vault's
+// current node and stores the result as mk_wrapped_keyd, so the next restart
+// unseals through keyd by itself. It is the way back after a restore onto a
+// different node (or a lost tsnet state), where the vault was unsealed with
+// the recovery kit and the stored blob is bound to the previous node.
+//
+// Order matters: the new blob is unwrapped through keyd again and must yield
+// the same key (and match mk_check) BEFORE it replaces the stored one, so a
+// keyd that wraps for the wrong identity or returns garbage can never
+// overwrite a working blob. The replacement is one atomic row write. No key
+// material is logged or returned.
+func (m *Manager) RewrapKeyd(ctx context.Context) error {
+	m.attempt.Lock()
+	defer m.attempt.Unlock()
+	if m.Sealed() {
+		return contract.NewProblem(contract.CodeSealed, "vault is sealed; unseal it first")
+	}
+	h, ok := m.ring.(masterKeyHolder)
+	if !ok || m.keyd == nil {
+		return contract.NewProblem(contract.CodeNotGranted, "re-wrapping the master key is not available")
+	}
+	var wrapped []byte
+	err := h.WithMasterKey(func(mk []byte) error {
+		if err := VerifyMK(ctx, m.store, mk, m.log); err != nil {
+			return contract.NewProblem(contract.CodeConflict, "the unsealed key no longer matches this database; restart and unseal again")
+		}
+		w, err := m.keyd.Wrap(ctx, mk)
+		if err != nil {
+			m.setKeyd(false)
+			return err
+		}
+		back, err := m.keyd.Unwrap(ctx, w)
+		if err != nil {
+			return fmt.Errorf("keyd could not unwrap the new blob; the stored blob was not changed: %w", err)
+		}
+		defer crypto.Zero(back)
+		if subtle.ConstantTimeCompare(back, mk) != 1 {
+			return contract.NewProblem(contract.CodeInternal, "keyd returned a different key for the new blob; the stored blob was not changed")
+		}
+		wrapped = w
+		return nil
+	})
+	if err != nil {
+		m.log.Warn("keyd re-wrap failed; the stored wrapped key is unchanged", "code", string(contract.CodeOf(err)))
+		return err
+	}
+	if err := m.store.PutSystem(ctx, SysMKWrappedKeyd, wrapped); err != nil {
+		return err
+	}
+	m.setKeyd(true)
+	m.log.Info("master key re-wrapped through keyd for this node; the next restart unseals through keyd")
 	return nil
 }
 

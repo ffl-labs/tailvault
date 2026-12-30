@@ -125,6 +125,14 @@ The vault user must be allowed to use the tailscaled socket for read-only WhoIs 
 Keep snapshots off this host: use an S3-compatible, restic (`--target` only) or mounted-datastore target
 (the [operator guide §10](../../docs/guide/operator.md) covers `dir` and S3).
 
+In tsnet mode the vault can instead take the snapshots itself, with its own tailnet identity and keyd
+client, so no second node and no host tailscaled are needed for backups. Set
+`TAILVAULT_BACKUP_TARGET` (and optionally `TAILVAULT_BACKUP_EVERY`) in the vault unit's environment;
+it is off by default and a bad value stops the vault at start. Use either this or the unit above for
+one target, not both. See [docs/backup.md](../../docs/backup.md#scheduled-backups-inside-the-server-tsnet-mode),
+which also covers `tailvault rewrap-keyd`: after a restore onto a different node and a recovery-kit
+unseal it re-wraps the key so the next restart unseals by itself.
+
 ## 4. Verify
 
 ```sh

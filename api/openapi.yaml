@@ -143,6 +143,32 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SystemStatus' }
         default: { $ref: '#/components/responses/Problem' }
+  /v1/system/keyd-rewrap:
+    post:
+      tags: [admin]
+      operationId: rewrapKeyd
+      x-stability: experimental
+      summary: Re-wrap the master key through keyd as this node (operator; fresh step-up)
+      description: |
+        After a restore onto a different node, or a lost tsnet state, and a recovery-kit unseal, keyd still holds the
+        old node's binding and the next restart would stay sealed. This wraps the unsealed master key through keyd as
+        the vault's current node and stores the new blob so the next restart unseals by itself. keyd must unwrap the
+        new blob back to the same key before the stored blob is replaced atomically; on any failure the stored blob is
+        unchanged. Needs an operator session with a fresh passkey step-up; audited as `system.keyd_rewrap`. Answers
+        `sealed` while sealed. No key material is returned or logged.
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: Re-wrapped and stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rewrapped]
+                properties:
+                  rewrapped: { type: boolean }
+        default: { $ref: '#/components/responses/Problem' }
   /v1/whoami:
     get:
       tags: [discovery]
@@ -2555,6 +2581,7 @@ components:
         keyd_healthy: { type: boolean, description: keyd answers its health check AND accepts the audit witness calls; false while audit_witness.healthy is false. }
         audit_witness: { $ref: '#/components/schemas/AuditWitnessStatus' }
         degraded: { type: boolean, description: True when the vault is unsealed but keyd or the audit witness is failing. See warnings. }
+        backup: { $ref: '#/components/schemas/BackupStatus' }
         warnings:
           type: array
           description: Human-readable problems, including version-skew warnings ("cannot be checked" for dev/unknown versions).
@@ -2563,6 +2590,17 @@ components:
         keyd_seal: { type: string, enum: [tpm2, software], description: How keyd protects its KEK; absent until the vault has reached keyd }
         keyd_mode: { type: string, enum: [production, evaluation], description: "evaluation = keyd runs in evaluation mode, not for production" }
         breakglass_rejected: { type: integer, format: int64, description: Rejected break-glass unseal attempts since boot }
+    BackupStatus:
+      type: object
+      required: [enabled]
+      description: Scheduled in-server backup (TAILVAULT_BACKUP_TARGET). Present only when enabled; a failing backup also sets degraded and adds a warning.
+      properties:
+        enabled: { type: boolean }
+        every: { type: string, description: "Interval between snapshots, for example 1h0m0s." }
+        last_success: { type: string, format: date-time }
+        last_snapshot: { type: string, description: Name of the last uploaded snapshot. }
+        last_error: { type: string, description: Failing step and error; URLs removed. The full error is in the server log. Cleared by the next success. }
+        last_error_at: { type: string, format: date-time }
     AuditWitnessStatus:
       type: object
       required: [healthy]

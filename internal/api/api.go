@@ -93,6 +93,8 @@ type Config struct {
 	// System mounts GET /v1/system/status and POST /v1/system/unseal
 	// (unseal.Manager.Register). Optional.
 	System interface{ Register(*http.ServeMux) }
+	// Rewrap serves POST /v1/system/keyd-rewrap. Optional.
+	Rewrap KeydRewrapper
 	// Gate wraps the whole mux, refusing every route while sealed
 	// (unseal.Manager.Gate). Optional.
 	Gate func(http.Handler) http.Handler
@@ -332,6 +334,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/secrets", s.createSecret)
 	mux.HandleFunc("POST /v1/secrets/move", s.moveSecrets)
 	mux.HandleFunc("POST /v1/secrets/delete", s.bulkDeleteSecrets)
+	mux.HandleFunc("POST /v1/system/keyd-rewrap", s.keydRewrap)
 	mux.HandleFunc("GET /v1/secrets/aliases", s.listSecretAliases)
 	mux.HandleFunc("GET /v1/secrets/{id}", s.getSecret)
 	mux.HandleFunc("DELETE /v1/secrets/{id}", s.deleteSecret)

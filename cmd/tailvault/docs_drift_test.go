@@ -36,7 +36,7 @@ var operatorOnly = map[string]bool{
 	"audit tail": true, "audit verify": true,
 	"rotate mk": true, "restore": true, "backup": true, "backup verify": true,
 	"recovery verify": true, "recovery regenerate": true,
-	"version": true, "secret move": true, "secret delete": true,
+	"version": true, "secret move": true, "secret delete": true, "rewrap-keyd": true,
 }
 
 func readRepo(t *testing.T, rel string) string {

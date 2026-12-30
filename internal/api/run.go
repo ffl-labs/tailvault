@@ -25,6 +25,7 @@ import (
 	"github.com/ffl-labs/tailvault/internal/auditfwd"
 	"github.com/ffl-labs/tailvault/internal/authn"
 	"github.com/ffl-labs/tailvault/internal/authn/human"
+	"github.com/ffl-labs/tailvault/internal/backup"
 	"github.com/ffl-labs/tailvault/internal/broker"
 	"github.com/ffl-labs/tailvault/internal/contract"
 	"github.com/ffl-labs/tailvault/internal/crypto"
@@ -103,6 +104,10 @@ type Options struct {
 	WebhookURL, WebhookSecret        string
 	// Notify holds the Telegram, SMTP and audit-syslog settings.
 	Notify NotifyOptions
+
+	// Backup enables scheduled snapshots taken inside this process (nil =
+	// off). Build it with backup.ScheduleFromEnv, which fails closed.
+	Backup *backup.ScheduleConfig
 }
 
 // OptionsFromEnv fills unset fields from TAILVAULT_* variables.
@@ -203,6 +208,8 @@ type Wired struct {
 	Providers []contract.LeaseProvider
 	// Forwarder streams the audit log to a syslog collector (nil if unset).
 	Forwarder *auditfwd.Forwarder
+	// Backup runs scheduled in-server snapshots (nil if not configured).
+	Backup *backup.Scheduler
 }
 
 // Wire connects every module (SPEC §2). It does not start goroutines or
@@ -225,7 +232,23 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 	alog.OnError = func(err error) { log.Warn("audit checkpoint", "err", err) }
 	warn := &audit.WarnLimiter{Log: log, Interval: WitnessWarnInterval}
 	alog.OnWitness = warn.Observe
-	seal := unseal.New(unseal.Config{KeyService: d.Keyd, Store: d.Store, Keyring: ring, Log: log, Version: o.Version, Commit: o.Commit, Audit: alog,
+	var sched *backup.Scheduler
+	var schedStatus interface{ Status() contract.BackupStatus }
+	if o.Backup != nil {
+		tg, err := backup.ParseTarget(o.Backup.Target, nil)
+		if err != nil {
+			return nil, err
+		}
+		// The snapshot header carries the stored wrapped keys, exactly as for
+		// `tailvault backup`; the keyring is this process's unsealed one.
+		b, err := backup.New(backup.Config{Store: d.Store, Deriver: ring, Target: tg, Clock: clock, Keep: o.Backup.Keep, Retention: o.Backup.Retention, Interval: o.Backup.Every, Log: log})
+		if err != nil {
+			return nil, err
+		}
+		sched = backup.NewScheduler(b, o.Backup.Every)
+		schedStatus = sched
+	}
+	seal := unseal.New(unseal.Config{Backup: schedStatus, KeyService: d.Keyd, Store: d.Store, Keyring: ring, Log: log, Version: o.Version, Commit: o.Commit, Audit: alog,
 		// Item 16: compare the database with keyd's witnessed head once after
 		// each unseal, so a rolled-back database shows in status at start
 		// instead of at the next checkpoint push.
@@ -293,7 +316,7 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 			human.RouteRegisterBegin, human.RouteRegisterFinish, human.RouteLoginBegin, human.RouteLoginFinish,
 			human.RouteStepUpBegin, human.RouteStepUpFinish, human.RouteLogout,
 		}, human.ManagementRoutes...),
-		System: seal, Gate: func(h http.Handler) http.Handler { return seal.Gate(h) },
+		System: seal, Rewrap: seal, Gate: func(h http.Handler) http.Handler { return seal.Gate(h) },
 		BaseURL: d.BaseURL, Version: o.Version, Log: log, AllowNonTailnet: o.AllowNonTailnet, MoveGrace: o.SecretMoveGrace,
 		Port: atoiPort(o.Listen), BrokerPort: atoiPort(o.BrokerHTTP), BrokerOff: o.BrokerHTTP == "off",
 		DownloadDir: downloadDirFromEnv(),
@@ -327,7 +350,7 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 		return nil, err
 	}
 	return &Wired{API: api, Seal: seal, Audit: alog, Leases: leases, Keyring: ring, Engine: engine, Approvals: apprv, Identity: idr, Egress: guard, Providers: providers,
-		Forwarder: buildForwarder(o, outboundDial(d.Dialer, d.Resolver), alog)}, nil
+		Forwarder: buildForwarder(o, outboundDial(d.Dialer, d.Resolver), alog), Backup: sched}, nil
 }
 
 // dynamicLeaseSecret finds the admin-DSN secret for a dynamic lease name. If
@@ -358,6 +381,9 @@ func (w *Wired) Start(ctx context.Context) {
 	go w.Seal.Run(ctx)
 	go w.Audit.Run(ctx, auditTick)
 	go w.Leases.Run(ctx)
+	if w.Backup != nil {
+		go w.Backup.Run(ctx)
+	}
 	if w.Forwarder != nil {
 		go w.Forwarder.Run(ctx)
 	}
@@ -380,6 +406,15 @@ func Run(ctx context.Context, o Options) error {
 		o.Log.Warn("process hardening incomplete", "err", err)
 	}
 	warnTestOnlyFlags(o.Log, o)
+	if o.Backup == nil {
+		// Fail closed: a half-set or invalid schedule stops the start instead
+		// of running without the backups the operator asked for.
+		sc, err := backup.ScheduleFromEnv(os.Getenv)
+		if err != nil {
+			return err
+		}
+		o.Backup = sc
+	}
 	if o.KeydURL == "" {
 		return errors.New("api: --keyd-url (or " + contract.EnvKeydURL + ") is required")
 	}

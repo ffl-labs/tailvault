@@ -339,6 +339,23 @@ func (k *Keyring) Open(aad []byte, e contract.Envelope) ([]byte, error) {
 	return pt, nil
 }
 
+// WithMasterKey calls fn with a copy of the loaded master key and zeroes the
+// copy when fn returns. fn must not retain, log or return the slice. It exists
+// for the one operation that must hand MK to keyd again (re-wrap after a
+// recovery-kit unseal); it fails with the sealed problem while sealed.
+func (k *Keyring) WithMasterKey(fn func(mk []byte) error) error {
+	k.mu.RLock()
+	if k.mk == nil {
+		k.mu.RUnlock()
+		return sealedErr()
+	}
+	cp := make([]byte, len(k.mk))
+	copy(cp, k.mk)
+	k.mu.RUnlock()
+	defer Zero(cp)
+	return fn(cp)
+}
+
 // Derive returns n bytes of HKDF-SHA256(MK, info=label), e.g.
 // Derive(contract.AuditKeyLabel, 32).
 func (k *Keyring) Derive(label string, n int) ([]byte, error) {

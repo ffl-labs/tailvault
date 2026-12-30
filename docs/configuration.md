@@ -72,6 +72,8 @@ If you change a port, pass the same number to `tailvault policy generate --port`
 | `TAILVAULT_KEYD_PIN` | none | none | SHA-256 SPKI pin of an https keyd |
 | `TAILVAULT_OPERATORS` | `server --operators` | none | comma-separated tailnet logins allowed into the console |
 | `TAILVAULT_LOG_LEVEL` | none | `info` | `debug`, `info`, `warn`, `error` |
+| `TAILVAULT_BACKUP_TARGET` | none | none | scheduled backups taken inside the server: `dir:`, `s3://` or `restic:` target. Off unless set; see [backup](backup.md#scheduled-backups-inside-the-server-tsnet-mode). Invalid combinations stop the server at start |
+| `TAILVAULT_BACKUP_EVERY`, `_RETENTION`, `_KEEP` | none | `1h`, `720h`, off | interval (1m or longer), age limit and newest-N limit for the scheduled backups; each needs `TAILVAULT_BACKUP_TARGET` |
 | `TAILVAULT_URL` | `--url` (CLI) | enrolled config | vault base URL for the CLI |
 | `TAILVAULT_CONFIG` | none | `~/.config/tailvault` | CLI state directory |
 | `TAILVAULT_NTFY_SERVER`, `_TOPIC`, `_TOKEN` | none | none | ntfy approval notifications |

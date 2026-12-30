@@ -57,6 +57,53 @@ runs `--every 1h` into a `tailvault-backups` volume (`deploy/compose.yaml`).
 Secrets never go on the command line. The recovery kit is read from `--kit-file` (a path, or `-`
 for stdin); target credentials come from the environment or a file as below.
 
+## Scheduled backups inside the server (tsnet mode)
+
+In tsnet mode the embedded node is the vault's keyd identity, and a separate backup container or unit
+is a different tailnet node that keyd may not accept. The server can therefore take the snapshots
+itself, with the identity and keyd client it already has. It is **off by default**. The separate
+`tailvault backup --every` container above keeps working unchanged and is still the reference
+deployment; use one or the other, not both into the same target.
+
+| Env | Meaning |
+|---|---|
+| `TAILVAULT_BACKUP_TARGET` | `dir:/path`, `s3://...` or `restic:<repo>` as for `--target`. Setting it turns the feature on. |
+| `TAILVAULT_BACKUP_EVERY` | interval, `1m` or longer (default `1h`). |
+| `TAILVAULT_BACKUP_RETENTION` | delete snapshots older than this (default `720h`). The newest is always kept. |
+| `TAILVAULT_BACKUP_KEEP` | additionally keep at most this many newest snapshots (default off). |
+
+Target credentials come from the environment exactly as in the sections below. The settings are
+validated at start and **fail closed**: `TAILVAULT_BACKUP_EVERY`, `_KEEP` or `_RETENTION` without a
+target, an interval under a minute, a negative number or an unusable target stops the server with
+the reason instead of running without the backups you asked for. Do not pass these variables to
+both the server and the backup container.
+
+The snapshot is the same file `tailvault backup` writes, with the same header (the stored keyd and
+recovery wrapped keys), and needs no recovery kit. While the vault is sealed the cycle is skipped.
+`GET /v1/system/status` carries a `backup` block (`last_success`, `last_snapshot`, `last_error`);
+a failing backup also sets `degraded` and adds a warning. Repeated failures are logged once per
+10 minutes with a count, and once when it recovers.
+
+## After a restore onto a different node: re-wrap the key
+
+keyd binds the wrapped master key to the node that wrapped it. When a vault comes back as a
+different tailnet node (restored onto a new VM, or the tsnet state directory was lost), keyd refuses
+the stored blob and the vault stays sealed with `keyd refused unwrap: invalid_request ... may have
+joined as a different node`. Recover in two steps:
+
+1. Unseal with the recovery kit (console, or `POST /v1/system/unseal`).
+2. Re-wrap the in-memory key as the current node, as an operator with a fresh passkey step-up:
+
+```sh
+tailvault rewrap-keyd --url https://vault.example.ts.net --cookie-file ~/.config/tailvault/session
+```
+
+The server wraps the key through keyd, has keyd unwrap the new blob and checks it is the same key
+**before** it replaces the stored one in one write; on any failure the stored blob is unchanged. It
+is recorded in the audit log as `system.keyd_rewrap`, and the key is never logged. The next
+restart unseals by itself. The API is `POST /v1/system/keyd-rewrap` (operator, step-up).
+Take a fresh snapshot afterwards: older snapshots carry the previous node's blob.
+
 ## Verify a snapshot
 
 `tailvault backup verify <file>` proves a snapshot file is restorable using only the recovery kit. It

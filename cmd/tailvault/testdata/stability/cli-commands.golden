@@ -316,6 +316,9 @@ restore
   --kit-file (default "")
   --name (default "")
   --rewrap-keyd (default "")
+rewrap-keyd
+  --cookie-file (default "")
+  --url (default "")
 rotate
 rotate mk
   --db (default "")
