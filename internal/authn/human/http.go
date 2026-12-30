@@ -141,12 +141,13 @@ type finishBody struct {
 
 func (s *Service) hRegisterBegin(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Name string `json:"name"`
+		Name      string `json:"name"`
+		SetupCode string `json:"setup_code"`
 	}
 	if !decode(w, r, &b) {
 		return
 	}
-	res, err := s.RegisterBegin(r, b.Name)
+	res, err := s.RegisterBegin(r, b.Name, b.SetupCode)
 	if err != nil {
 		fail(w, err)
 		return

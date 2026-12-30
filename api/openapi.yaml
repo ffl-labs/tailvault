@@ -228,8 +228,15 @@ paths:
       x-stability: experimental
       summary: Start a passkey registration ceremony (operator console)
       description: |
-        Open until the first passkey exists (first-run setup or an open recovery window);
-        after that it requires an operator session with a fresh step-up. Added by S17 for the UI; S6 implements.
+        The first passkey of a vault needs the one-time `setup_code` printed by
+        `tailvault server --init` (request body only, never the URL). It is checked in constant
+        time, limited per peer on failed attempts (429 `rate_limited`) and spent when the first
+        passkey is stored. A wrong or missing code, or a vault that has no code, is
+        `not_granted`; that vault is opened with the recovery kit instead
+        (`POST /v1/system/operator-recovery`), after which no code is needed. During an open
+        recovery window the code is not needed. Once setup is done this requires an operator
+        session with a fresh step-up. Writes audit event `operator.passkey.added` when stored
+        and notifies. Added by S17 for the UI; S6 implements.
       security: []
       requestBody:
         required: true
@@ -249,6 +256,8 @@ paths:
       operationId: passkeyRegisterFinish
       x-stability: experimental
       summary: Finish a passkey registration ceremony
+      description: |
+        Stores the passkey. For the first passkey this atomically spends the one-time setup code.
       security: []
       requestBody:
         required: true
@@ -288,6 +297,9 @@ paths:
       operationId: passkeyLoginFinish
       x-stability: experimental
       summary: Finish passkey login and set the operator session cookie
+      description: |
+        Each successful sign-in writes audit event `operator.session.create` (login, node and
+        passkey id; never the cookie).
       security: []
       requestBody:
         required: true
@@ -528,7 +540,8 @@ paths:
         5 attempts per minute per peer (429 `rate_limited`). The kit is unwrapped and compared
         with the vault key in constant time. On success all of that operator's passkeys and
         sessions are revoked and a one-time 15-minute registration window opens for that login
-        and node; it closes with the first new passkey. Audit event `operator.recovery`; ntfy/webhook alert.
+        and node; it closes with the first new passkey. Also works when no passkey was ever
+        registered (a vault with no setup code). Audit event `operator.recovery`; ntfy/webhook alert.
       security: []
       requestBody:
         required: true
@@ -2800,6 +2813,10 @@ components:
       additionalProperties: false
       properties:
         name: { type: string, minLength: 1, description: Display name for the passkey. }
+        setup_code:
+          type: string
+          writeOnly: true
+          description: One-time setup code printed by `server --init`. Needed only for the first passkey.
     PasskeyBeginResponse:
       type: object
       required: [challenge_id, options]

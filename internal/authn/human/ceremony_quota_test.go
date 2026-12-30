@@ -32,7 +32,7 @@ func TestCeremonyPerNodeEvictsOwnOldest(t *testing.T) {
 	}
 	aliceN := mine()
 	for i := 0; i < 3*maxChallengesPerNode; i++ {
-		if w := e.do("/v1/auth/passkey/register/begin", bobAddr, map[string]string{"name": "k"}, nil); w.Code/100 != 2 {
+		if w := e.do("/v1/auth/passkey/register/begin", bobAddr, e.bobBody(), nil); w.Code/100 != 2 {
 			t.Fatalf("bob begin %d: %d %s", i, w.Code, w.Body)
 		}
 	}

@@ -25,7 +25,7 @@ func TestAuditCeremonyCapIsPerNode(t *testing.T) {
 
 	// bob has no passkeys yet, so register/begin needs no session.
 	for i := 0; i < maxChallenges; i++ {
-		w := e.do("/v1/auth/passkey/register/begin", bobAddr, map[string]string{"name": "k"}, nil)
+		w := e.do("/v1/auth/passkey/register/begin", bobAddr, e.bobBody(), nil)
 		if w.Code/100 != 2 {
 			t.Fatalf("bob begin %d: %d %s", i, w.Code, w.Body)
 		}

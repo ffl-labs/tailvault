@@ -77,10 +77,17 @@ func (s *Service) Recover(r *http.Request, kit string) (RecoveryResult, error) {
 	err = s.cfg.Store.Tx(ctx, func(tx contract.Store) error {
 		op, err := tx.GetOperatorByLogin(ctx, login)
 		if err != nil {
-			if isNotFound(err) {
-				return contract.NewProblem(contract.CodeInvalidRequest, "no operator is registered for this login; nothing to recover")
+			if !isNotFound(err) {
+				return err
 			}
-			return err
+			// No operator row yet (no passkey was ever registered, e.g. a
+			// vault initialised by a version without a setup code): the kit
+			// still opens the one-time registration window for this node.
+			if err := tx.PutSystem(ctx, recoveryKey(login), rec); err != nil {
+				return err
+			}
+			res = RecoveryResult{RegistrationExpiresAt: exp, Required: RequiredPasskeys, Recommended: RecommendedPasskeys}
+			return nil
 		}
 		opID = op.ID
 		pks, err := tx.ListPasskeys(ctx, op.ID)
@@ -123,11 +130,18 @@ func (s *Service) Recover(r *http.Request, kit string) (RecoveryResult, error) {
 
 	meta["passkeys_revoked"], meta["sessions_revoked"], meta["window_expires_at"] = res.PasskeysRevoked, res.SessionsRevoked, exp.Format(time.RFC3339)
 	s.auditEvent(ctx, contract.Event{
-		ActorType: contract.ActorOperator, ActorID: opID, NodeID: node.NodeID,
+		ActorType: contract.ActorOperator, ActorID: firstNonEmpty(opID, login), NodeID: node.NodeID,
 		Action: "operator.recovery", Target: "operator " + login, Decision: "allow", Meta: meta,
 	})
 	s.notify("operator.recovery", node.NodeID, "OPERATOR RECOVERY: all passkeys revoked",
 		"The recovery kit was used from node "+node.NodeName+" ("+r.RemoteAddr+") for "+login+". "+
 			itoa(res.PasskeysRevoked)+" passkey(s) and "+itoa(res.SessionsRevoked)+" session(s) were revoked; a registration window is open until "+exp.Format(time.RFC3339)+". If this was not you, treat the vault as compromised.")
 	return res, nil
+}
+
+func firstNonEmpty(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }

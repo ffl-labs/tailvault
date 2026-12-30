@@ -460,7 +460,7 @@ func Run(ctx context.Context, o Options) error {
 		return err
 	}
 	if o.Init {
-		return initVault(ctx, w, o)
+		return initVault(ctx, w, st, o)
 	}
 	w.Start(ctx)
 
@@ -503,7 +503,7 @@ func Run(ctx context.Context, o Options) error {
 	return nil
 }
 
-func initVault(ctx context.Context, w *Wired, o Options) error {
+func initVault(ctx context.Context, w *Wired, st contract.Store, o Options) error {
 	out := o.Stdout
 	if out == nil {
 		out = os.Stdout
@@ -515,6 +515,15 @@ func initVault(ctx context.Context, w *Wired, o Options) error {
 	fmt.Fprintln(out, "Tailvault initialised. Store this recovery kit offline. It is shown ONCE and is not saved anywhere:")
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, kit.Text())
+	// One-time setup code for the first passkey: only its hash is stored.
+	code, err := human.IssueSetupCode(ctx, st)
+	if err != nil {
+		return fmt.Errorf("api: issue setup code: %w", err)
+	}
+	fmt.Fprintln(out, "One-time setup code for the first passkey (also shown once, not saved; the console asks for it when you register):")
+	fmt.Fprintln(out)
+	fmt.Fprintln(out, "  "+code)
+	fmt.Fprintln(out)
 	if qr, err := kit.QR(); err == nil {
 		fmt.Fprintln(out, qr)
 	}

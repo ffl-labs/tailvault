@@ -29,12 +29,13 @@ const (
 )
 
 type env struct {
-	t   *testing.T
-	st  contract.Store
-	clk *fakes.Clock
-	svc *Service
-	h   http.Handler
-	ops []string
+	code string // one-time setup code issued at "init" (consumed by the first passkey)
+	t    *testing.T
+	st   contract.Store
+	clk  *fakes.Clock
+	svc  *Service
+	h    http.Handler
+	ops  []string
 }
 
 func newEnv(t *testing.T) *env { return newEnvWith(t, fakes.NewStore()) }
@@ -60,6 +61,10 @@ func newEnvCfg(t *testing.T, st contract.Store, mut func(*Config)) *env {
 		RPID: testRP, Origins: []string{testOrigin}, Clock: e.clk}
 	if mut != nil {
 		mut(&cfg)
+	}
+	var cerr error
+	if e.code, cerr = IssueSetupCode(context.Background(), st); cerr != nil {
+		t.Fatal(cerr)
 	}
 	svc, err := New(cfg)
 	if err != nil {
@@ -120,10 +125,31 @@ func (e *env) begin(path, remote string, body any, cookie *http.Cookie) begun {
 	return b
 }
 
+// setupBody is a register/begin body carrying the setup code.
+func (e *env) setupBody(name string) map[string]string {
+	return map[string]string{"name": name, "setup_code": e.code}
+}
+
+// bobBody is a first-run register/begin body for bob: it issues a fresh code,
+// as another vault init would (the first one was spent by alice).
+func (e *env) bobBody() map[string]string {
+	e.t.Helper()
+	c, err := IssueSetupCode(context.Background(), e.st)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.code = c
+	return e.setupBody("k")
+}
+
 // register runs a full registration ceremony for k as alice.
 func (e *env) register(k *softKey, remote string, cookie *http.Cookie) (*httptest.ResponseRecorder, []byte) {
 	e.t.Helper()
-	b := e.begin("/v1/auth/passkey/register/begin", remote, map[string]string{"name": "key"}, cookie)
+	body := e.setupBody("key")
+	if remote == bobAddr && cookie == nil {
+		body = e.bobBody() // bob is a second operator: his first registration needs a fresh code
+	}
+	b := e.begin("/v1/auth/passkey/register/begin", remote, body, cookie)
 	uid, _ := b64.DecodeString(b.Options["publicKey"].(map[string]any)["user"].(map[string]any)["id"].(string))
 	cred := k.create(b.Options)
 	return e.do("/v1/auth/passkey/register/finish", remote, map[string]any{"challenge_id": b.ChallengeID, "credential": cred}, cookie), uid
@@ -249,7 +275,7 @@ func TestOnePasskeyCompletesSetup(t *testing.T) {
 	e.wantCode(e.do("/v1/auth/passkey/login/begin", aliceAddr, struct{}{}, nil), 400, contract.CodeInvalidRequest) // zero passkeys
 
 	// A second ceremony is already pending when the first passkey lands.
-	pending := e.begin("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "pending"}, nil)
+	pending := e.begin("/v1/auth/passkey/register/begin", aliceAddr, e.setupBody("pending"), nil)
 
 	k1 := newSoftKey(t, testRP, testOrigin)
 	w, uid := e.register(k1, aliceAddr, nil)

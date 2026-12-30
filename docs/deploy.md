@@ -114,8 +114,8 @@ Do not hand-write it:
 
 ## After deploying
 
-1. Create the master key once (`server --init`) and store the printed recovery kit offline. Each reference README shows the exact command for its layout.
-2. Open `https://tailvault.<your-tailnet>.ts.net:8443/ui/` from an operator device and register a passkey; a second on another device is strongly recommended ([operator guide](guide/operator.md)).
+1. Create the master key once (`server --init`) and store the printed recovery kit offline. Each reference README shows the exact command for its layout. `--init` also prints a one-time setup code for the first passkey (only its hash is stored); keep it until step 2.
+2. Open `https://tailvault.<your-tailnet>.ts.net:8443/ui/` from an operator device and register a passkey, entering the setup code when asked (a vault initialised by an older version has none: open registration with the recovery kit, see the [operator guide](guide/operator.md#lost-every-passkey-recovery)); a second on another device is strongly recommended ([operator guide](guide/operator.md)).
 3. Check `GET /v1/system/status` returns `"sealed": false`, then reboot keyd and the vault host, in both orders, and confirm it comes back unsealed unattended
    ([runbook acceptance steps](../deploy/RUNBOOK.md)).
 

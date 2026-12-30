@@ -5,6 +5,7 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"encoding/json"
 	"io"
@@ -59,7 +60,12 @@ func seededAgentEnv(t *testing.T) *env {
 }
 
 func humanEnv(t *testing.T) *env {
-	return newEnv(t, func(c *api.Config) {
+	var code string
+	e := newEnv(t, func(c *api.Config) {
+		var err error
+		if code, err = human.IssueSetupCode(context.Background(), c.Store); err != nil {
+			t.Fatal(err)
+		}
 		c.Identity.(*fakes.IdentityResolver).Set(mustAddr(humanNode), contract.Caller{NodeID: "nH", NodeName: "laptop", Login: "me@example.com"})
 		hum, err := human.New(human.Config{
 			Store: c.Store, Identity: c.Identity, Operators: func() []string { return []string{"me@example.com"} },
@@ -72,6 +78,8 @@ func humanEnv(t *testing.T) *env {
 		c.PasskeyPatterns = append([]string{human.RouteRegisterBegin, human.RouteRegisterFinish, human.RouteLoginBegin, human.RouteLoginFinish,
 			human.RouteStepUpBegin, human.RouteStepUpFinish, human.RouteLogout}, human.ManagementRoutes...)
 	})
+	e.setupCode = code
+	return e
 }
 
 func systemEnv(t *testing.T) *env {
@@ -163,8 +171,11 @@ func scenarios() map[string]scenario {
 				{method: "POST", target: "/v1/auth/session", body: unknown, who: "anon", addr: nodeBuilder, expect: 403}, // not_enrolled
 			}
 		}),
-		"passkeyRegisterBegin": {env: humanEnv, calls: func(*testing.T, *env, *agent) []call {
-			return []call{jsonCall("POST", "/v1/auth/passkey/register/begin", "human", 200, map[string]any{"name": "yubikey"})}
+		"passkeyRegisterBegin": {env: humanEnv, calls: func(_ *testing.T, e *env, _ *agent) []call {
+			return []call{
+				jsonCall("POST", "/v1/auth/passkey/register/begin", "human", 403, map[string]any{"name": "yubikey"}), // no setup code
+				jsonCall("POST", "/v1/auth/passkey/register/begin", "human", 200, map[string]any{"name": "yubikey", "setup_code": e.setupCode}),
+			}
 		}},
 		"passkeyRegisterFinish": {env: humanEnv, calls: func(*testing.T, *env, *agent) []call {
 			return []call{jsonCall("POST", "/v1/auth/passkey/register/finish", "human", 0, map[string]any{"challenge_id": "nope", "credential": map[string]any{}})}

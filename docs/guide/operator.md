@@ -38,11 +38,15 @@ session.
    `TAILVAULT_OPERATORS`. A request from any other node is refused before the passkey is
    even asked for.
 2. Open `https://tailvault.<tailnet>.ts.net:8443/ui/` and sign in with a passkey.
-3. The first time (right after `tailvault server --init`) register a passkey. One is enough to sign
+3. The first time (right after `tailvault server --init`) register a passkey. `--init` prints a
+   **one-time setup code** next to the recovery kit; the register screen asks for it. Type or paste it
+   into the **Setup code** field (it is sent in the request body, never in a URL). It is stored only
+   as a hash, is checked in constant time, wrong attempts are limited per device, and the first
+   stored passkey uses it up, so keep it with the kit until then. One passkey is enough to sign
    in and no hardware key is needed, but **we strongly recommend a second** on a separate device (a
    phone, another computer or a hardware key): with only one, losing it means using the recovery kit.
    The setup screen offers this right away: you sign in with the first passkey and land on
-   **Settings → Passkeys**, where you add the second (now or later). The first passkey closes open
+   **Settings → Passkeys**, where you add the second (now or later). The first passkey closes first-run
    registration, so adding any other needs you signed in.
 4. When an action needs step-up, the UI asks for your passkey again. The assertion is good
    for 5 minutes. If the page shows `step_up_required`, just repeat the action after the prompt.
@@ -68,8 +72,9 @@ current session. It never shows public keys or credential IDs.
 
 Every add, rename, remove, sign-out-everywhere and recovery writes an audit event
 (`operator.passkey.added`, `operator.passkey.renamed`, `operator.passkey.removed`,
-`operator.sessions.revoked_others`, `operator.recovery`). Removal, sign-out-everywhere and recovery also
-notify ntfy / the webhook if you configured them.
+`operator.sessions.revoked_others`, `operator.recovery`). Every sign-in writes `operator.session.create`
+(login, node and passkey ID; never the session cookie). Adding a passkey, removal, sign-out-everywhere
+and recovery also notify ntfy / the webhook if you configured them.
 
 ### Security alerts (inbox)
 
@@ -116,6 +121,12 @@ If no passkey is left, use the recovery kit (the one `tailvault server --init` p
 4. The attempt is audited (`operator.recovery`, decision `deny` for a wrong kit, `allow` for a good one, with
    node and peer) and, on success, an alert goes to ntfy / the webhook. If you did not do it, treat the
    vault as compromised and [replace the kit](#11-break-glass-with-the-recovery-kit).
+
+The same route works when no passkey was ever registered. Use it if you lost the setup code, or if
+the vault was initialised by an older version that did not print one: such a vault refuses the first
+passkey with a message that points here, and the kit opens the window. No setup code is needed inside
+a recovery window. The same applies to a second operator login that has no passkey yet: the setup code
+is spent by the first operator, so that login opens its registration window with the kit.
 
 No other path opens registration once passkeys exist. This replaces the old manual database edits
 (the operator-recovery flow replaced it).

@@ -107,6 +107,7 @@ type Service struct {
 	chalSeq uint64
 
 	recLim peerLimiter // POST /v1/system/operator-recovery attempts per peer
+	setLim peerLimiter // setup-code attempts per peer
 }
 
 type challengeKind int
@@ -118,15 +119,18 @@ const (
 )
 
 type challenge struct {
-	kind    challengeKind
-	sd      webauthn.SessionData
-	nodeID  string
-	login   string // lower-cased operator login
-	opID    string
-	name    string // passkey display name (register)
-	sessKey string // session id hash (step-up)
-	exp     time.Time
-	seq     uint64 // insertion order, for oldest-first eviction
+	kind   challengeKind
+	sd     webauthn.SessionData
+	nodeID string
+	login  string // lower-cased operator login
+	opID   string
+	name   string // passkey display name (register)
+	// setupHash is the hash of the setup code presented at begin (first-run
+	// registration only); finish re-checks it against the stored hash.
+	setupHash []byte
+	sessKey   string // session id hash (step-up)
+	exp       time.Time
+	seq       uint64 // insertion order, for oldest-first eviction
 }
 
 // New builds a Service.
@@ -163,7 +167,8 @@ func New(cfg Config) (*Service, error) {
 		lg = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	return &Service{cfg: cfg, wa: wa, clk: cfg.Clock, log: lg, chal: map[string]*challenge{},
-		recLim: peerLimiter{hits: map[string][]time.Time{}}}, nil
+		recLim: peerLimiter{hits: map[string][]time.Time{}},
+		setLim: peerLimiter{hits: map[string][]time.Time{}}}, nil
 }
 
 // ---- operator node check ---------------------------------------------------

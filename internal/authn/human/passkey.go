@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-webauthn/webauthn/protocol"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -96,7 +97,12 @@ func descriptors(creds []webauthn.Credential) []protocol.CredentialDescriptor {
 // Until RequiredPasskeys exist (first-run setup) any request from an operator
 // node may register; afterwards the caller needs an operator session with a
 // fresh step-up.
-func (s *Service) RegisterBegin(r *http.Request, name string) (BeginResult, error) {
+//
+// The very first passkey of a vault (no passkey, no recovery window) also
+// needs the one-time setup code printed by `server --init`. The code is only
+// accepted in the request body, never in the URL, and is consumed when that
+// first passkey is stored.
+func (s *Service) RegisterBegin(r *http.Request, name, setupCode string) (BeginResult, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || len(name) > 64 {
 		return BeginResult{}, contract.NewProblem(contract.CodeInvalidRequest, "name is required (max 64 chars)")
@@ -138,15 +144,61 @@ func (s *Service) RegisterBegin(r *http.Request, name string) (BeginResult, erro
 			return BeginResult{}, err
 		}
 	}
+	var setupHash []byte
+	if mode == regSetup {
+		if setupHash, err = s.checkSetupCode(r, node, setupCode); err != nil {
+			return BeginResult{}, err
+		}
+	}
 	creation, sd, err := s.wa.BeginRegistration(u, webauthn.WithExclusions(descriptors(u.creds)))
 	if err != nil {
 		return BeginResult{}, contract.NewProblem(contract.CodeInternal, "")
 	}
-	id, err := s.putChallenge(&challenge{kind: kindRegister, sd: *sd, nodeID: node.NodeID, login: login, opID: op.ID, name: name})
+	id, err := s.putChallenge(&challenge{kind: kindRegister, sd: *sd, nodeID: node.NodeID, login: login, opID: op.ID, name: name, setupHash: setupHash})
 	if err != nil {
 		return BeginResult{}, err
 	}
 	return BeginResult{ChallengeID: id, Options: creation}, nil
+}
+
+// checkSetupCode rate-limits per peer and verifies the presented setup code
+// against the stored hash in constant time. It returns the hash to carry in the
+// ceremony. The code is never logged or echoed.
+func (s *Service) checkSetupCode(r *http.Request, node contract.Caller, presented string) ([]byte, error) {
+	ctx := r.Context()
+	peer := peerHost(r.RemoteAddr)
+	if limited, wait := s.setLim.blocked(peer, time.Now()); limited {
+		s.log.Warn("setup code attempts rate limited", "peer", r.RemoteAddr, "node", node.NodeID)
+		p := contract.NewProblem(contract.CodeRateLimited, "too many setup code attempts")
+		p.RetryAfterS = wait
+		return nil, p
+	}
+	// Only failed attempts count against the per-peer limit.
+	fail := func(reason string, err error) ([]byte, error) {
+		s.setLim.allow(peer, time.Now())
+		s.auditSetupDenied(ctx, node, r, reason)
+		return nil, err
+	}
+	stored := storedSetupHash(ctx, s.cfg.Store)
+	if stored == nil {
+		return fail("no_code_available", setupCodeMissingErr())
+	}
+	if strings.TrimSpace(presented) == "" {
+		return fail("missing", setupCodeWrongErr())
+	}
+	h := hashSetupCode(presented)
+	if subtle.ConstantTimeCompare(h, stored) != 1 {
+		return fail("wrong", setupCodeWrongErr())
+	}
+	return h, nil
+}
+
+func (s *Service) auditSetupDenied(ctx context.Context, node contract.Caller, r *http.Request, reason string) {
+	s.auditEvent(ctx, contract.Event{
+		ActorType: contract.ActorNode, ActorID: node.NodeID, NodeID: node.NodeID,
+		Action: "operator.setup.denied", Target: "operator " + normLogin(node.Login), Decision: "deny",
+		Meta: map[string]any{"login": normLogin(node.Login), "node_id": node.NodeID, "peer": r.RemoteAddr, "reason": reason},
+	})
 }
 
 // RegisterFinish verifies the attestation, stores the passkey and reports how
@@ -229,6 +281,17 @@ func (s *Service) RegisterFinish(r *http.Request, challengeID string, credential
 		if mode == regSession && !authed {
 			return contract.NewProblem(contract.CodeSessionExpired, "operator session required")
 		}
+		if mode == regSetup {
+			// Consume the one-time code in the same transaction that stores
+			// the first passkey: a concurrent second ceremony finds it gone.
+			stored := storedSetupHash(ctx, tx)
+			if stored == nil {
+				return setupCodeMissingErr()
+			}
+			if len(ch.setupHash) != len(stored) || subtle.ConstantTimeCompare(ch.setupHash, stored) != 1 {
+				return setupCodeWrongErr()
+			}
+		}
 		cred, err := s.wa.CreateCredential(&opUser{op: op, creds: u.creds}, ch.sd, parsed)
 		if err != nil {
 			return contract.NewProblem(contract.CodeInvalidRequest, "attestation rejected")
@@ -257,6 +320,11 @@ func (s *Service) RegisterFinish(r *http.Request, challengeID string, credential
 			if err := tx.PutSystem(ctx, setupDoneKey(op.ID), []byte{1}); err != nil {
 				return err
 			}
+			// The setup code is spent by the first stored passkey (also
+			// when setup went through recovery instead).
+			if err := tx.PutSystem(ctx, setupCodeKey, []byte{}); err != nil {
+				return err
+			}
 		}
 		result = RegisterResult{Registered: len(existing) + 1, Required: RequiredPasskeys, Recommended: RecommendedPasskeys}
 		return nil
@@ -274,6 +342,8 @@ func (s *Service) RegisterFinish(r *http.Request, challengeID string, credential
 		Meta: map[string]any{"passkey_id": added.ID, "name": added.Name, "aaguid": aaguidString(added.AAGUID),
 			"model": aaguidModel(added.AAGUID), "registered": result.Registered, "required": result.Required, "login": ch.login},
 	})
+	s.notify("operator.passkey.added", node.NodeID, "Passkey added: "+added.Name,
+		"Operator "+ch.login+" added a passkey from node "+node.NodeName+"; "+itoa(result.Registered)+" passkey(s) registered.")
 	return result, nil
 }
 
@@ -376,7 +446,21 @@ func (s *Service) LoginFinish(r *http.Request, challengeID string, credential js
 	if err := s.recordUse(ctx, user.op, cred); err != nil {
 		return nil, err
 	}
-	return s.newSession(ctx, user.op, node, cred.ID)
+	ck, err := s.newSession(ctx, user.op, node, cred.ID)
+	if err != nil {
+		return nil, err
+	}
+	pkID := ""
+	if pk, perr := s.cfg.Store.GetPasskeyByCredentialID(ctx, cred.ID); perr == nil {
+		pkID = pk.ID
+	}
+	// The cookie value is never written to the audit log.
+	s.auditEvent(ctx, contract.Event{
+		ActorType: contract.ActorOperator, ActorID: user.op.ID, NodeID: node.NodeID,
+		Action: "operator.session.create", Target: "operator " + ch.login, Decision: "allow",
+		Meta: map[string]any{"login": ch.login, "node_id": node.NodeID, "node_name": node.NodeName, "passkey_id": pkID},
+	})
+	return ck, nil
 }
 
 // recordUse persists sign count and flags, refusing cloned authenticators.

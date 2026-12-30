@@ -48,7 +48,7 @@ func TestCeremonyBoundToStartingNode(t *testing.T) {
 	e := newEnv(t)
 	// register: begin on nodeA, finish on nodeA2 (same login)
 	k := newSoftKey(t, testRP, testOrigin)
-	b := e.begin("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "k"}, nil)
+	b := e.begin("/v1/auth/passkey/register/begin", aliceAddr, e.setupBody("k"), nil)
 	w := e.do("/v1/auth/passkey/register/finish", alice2Addr, map[string]any{"challenge_id": b.ChallengeID, "credential": k.create(b.Options)}, nil)
 	e.wantCode(w, 400, contract.CodeInvalidRequest)
 	if ops, _ := e.st.ListOperators(context.Background()); len(ops) != 0 {

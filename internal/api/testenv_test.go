@@ -188,8 +188,10 @@ type env struct {
 	idr     *fakes.IdentityResolver
 	ops     *stubOp
 	cfg     api.Config
-	dbPath  string
-	clock   *shiftClock
+	// setupCode is the one-time first-passkey code issued by humanEnv.
+	setupCode string
+	dbPath    string
+	clock     *shiftClock
 }
 
 func grant(profiles ...string) map[string][]json.RawMessage {

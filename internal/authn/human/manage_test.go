@@ -300,7 +300,7 @@ func TestDeletePasskeyRules(t *testing.T) {
 		if m.count("operator.passkey.removed", "allow") != 1 {
 			t.Fatalf("removal audit events = %d", m.count("operator.passkey.removed", ""))
 		}
-		if n := m.notified(); len(n) != 1 || n[0] != "operator.passkey.removed" {
+		if n := m.notified(); len(n) != 3 || n[0] != "operator.passkey.added" || n[1] != "operator.passkey.added" || n[2] != "operator.passkey.removed" {
 			t.Fatalf("notifications = %v", n)
 		}
 
@@ -572,129 +572,18 @@ func TestRecoveryWindowExpiresAfter15Minutes(t *testing.T) {
 
 func TestRecoveryWithoutOperatorRow(t *testing.T) {
 	m := newMenv(t, fakes.NewStore())
-	m.wantCode(recoverReq(m, aliceAddr, goodKit), 400, contract.CodeInvalidRequest)
-	// First-run setup is unaffected: still open, no window needed.
-	w, _ := m.register(newSoftKey(t, testRP, testOrigin), aliceAddr, nil)
+	// No passkey was ever registered: the kit still opens the one-time
+	// registration window for this node (the only route for a vault that
+	// has no setup code).
+	w := recoverReq(m, aliceAddr, goodKit)
 	m.wantOK(w)
-}
-
-// Only recovery re-opens registration once setup is done.
-func TestNoOtherPathOpensRegistrationAfterSetup(t *testing.T) {
-	forStores(t, func(t *testing.T, st contract.Store) {
-		m := newMenv(t, st)
-		k1, k2, uid := m.setup()
-		_, ck := m.login(k1, uid, aliceAddr)
-		m.wantCode(m.do("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "x"}, nil), 401, contract.CodeSessionExpired)
-		// Remove down to a single key; still session-gated.
-		m.stepUpWith(k2, uid, aliceAddr, ck)
-		m.wantOK(m.req("DELETE", "/v1/operator/passkeys/"+m.pkID(k1), aliceAddr, nil, ck))
-		m.wantCode(m.do("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "x"}, nil), 401, contract.CodeSessionExpired)
-		// A fresh begin/finish pair cannot be split across the gate either.
-		m.wantCode(m.do("/v1/auth/passkey/register/finish", aliceAddr, map[string]any{"challenge_id": "nope", "credential": map[string]any{}}, nil), 400, contract.CodeInvalidRequest)
-	})
-}
-
-func TestPasskeyAuditEventsAddedOncePerRegistration(t *testing.T) {
-	m := newMenv(t, fakes.NewStore())
-	m.setup()
-	if n := m.count("operator.passkey.added", "allow"); n != 2 {
-		t.Fatalf("added events = %d", n)
+	var res RecoveryResult
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil || res.PasskeysRevoked != 0 || res.RegistrationExpiresAt.IsZero() {
+		t.Fatalf("recovery result = %+v, %v", res, err)
 	}
-	for _, ev := range m.audit.Events {
-		if ev.Action == "operator.passkey.added" && (ev.Meta["passkey_id"] == "" || ev.NodeID != "nodeA") {
-			t.Fatalf("event = %+v", ev)
-		}
+	if m.count("operator.recovery", "allow") != 1 {
+		t.Fatal("recovery not audited")
 	}
-}
-
-func TestLimiterWindowAndPeerCap(t *testing.T) {
-	var l peerLimiter
-	l.hits = map[string][]time.Time{}
-	now := time.Now()
-	for i := 0; i < recoveryMax; i++ {
-		if ok, _ := l.allow("p", now); !ok {
-			t.Fatal("limited early")
-		}
-	}
-	if ok, wait := l.allow("p", now); ok || wait < 1 {
-		t.Fatalf("allow=%v wait=%d", ok, wait)
-	}
-	if ok, _ := l.allow("p", now.Add(recoveryEvery+time.Second)); !ok {
-		t.Fatal("window did not slide")
-	}
-	for i := 0; i < recoveryPeers+5; i++ { // bounded memory, never blocks a new peer
-		if ok, _ := l.allow(string(rune('a'+i%26))+string(rune(i)), now); !ok {
-			t.Fatal("new peer blocked")
-		}
-	}
-	if len(l.hits) > recoveryPeers+1 {
-		t.Fatalf("peers tracked = %d", len(l.hits))
-	}
-}
-
-// An operator who stopped at 1 of 2 passkeys under the old two-passkey rule has
-// no done marker. They can sign in, open registration is shut, and they are
-// still told to add a second passkey.
-func TestOnePasskeyBeforeUpgrade(t *testing.T) {
-	forStores(t, func(t *testing.T, st contract.Store) {
-		m := newMenv(t, st)
-		k1 := newSoftKey(t, testRP, testOrigin)
-		w, uid := m.register(k1, aliceAddr, nil)
-		m.wantOK(w)
-		op, err := st.GetOperatorByLogin(context.Background(), "alice@example.com")
-		if err != nil {
-			t.Fatal(err)
-		}
-		// Anything but {1} reads as "not done", like the missing marker.
-		if err := st.PutSystem(context.Background(), setupDoneKey(op.ID), []byte{0}); err != nil {
-			t.Fatal(err)
-		}
-		m.wantCode(m.do("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "x"}, nil), 401, contract.CodeSessionExpired)
-
-		lw, ck := m.login(k1, uid, aliceAddr)
-		m.wantOK(lw)
-		w = m.req("GET", "/v1/operator/passkeys", aliceAddr, nil, ck)
-		m.wantOK(w)
-		var list PasskeyList
-		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
-			t.Fatal(err)
-		}
-		if len(list.Passkeys) != 1 || list.Recommended != 2 || list.Warning == "" {
-			t.Fatalf("list = %+v", list)
-		}
-		if w := m.req("DELETE", "/v1/operator/passkeys/"+m.pkID(k1), aliceAddr, nil, ck); w.Code/100 == 2 {
-			t.Fatal("the last passkey was removed")
-		}
-		// Adding the second needs a fresh step-up, not just a session.
-		m.clk.Advance(6 * time.Minute)
-		m.wantCode(m.do("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "x"}, ck), 401, contract.CodeStepUpRequired)
-	})
-}
-
-// Sessions created before the cred_id columns existed cannot be attributed to
-// a credential, so removing any passkey revokes them.
-func TestRemovalRevokesLegacySessionsWithoutCredential(t *testing.T) {
-	forStores(t, func(t *testing.T, st contract.Store) {
-		m := newMenv(t, st)
-		k1, k2, uid := m.setup()
-		_, s1 := m.login(k1, uid, aliceAddr)
-		ops, _ := st.ListOperators(context.Background())
-		now := m.clk.Now().UTC()
-		tok := "legacy-token"
-		if err := st.CreateSession(context.Background(), contract.Session{
-			IDHash: hashToken(tok), Kind: contract.CallerOperator, PrincipalID: ops[0].ID, NodeID: "nodeA",
-			StepUpAt: &now, ExpiresAt: now.Add(time.Hour), CreatedAt: now,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		legacy := &http.Cookie{Name: contract.OperatorCookie, Value: tok}
-		if !m.alive(aliceAddr, legacy) {
-			t.Fatal("legacy session should be valid before removal")
-		}
-		m.stepUpWith(k2, uid, aliceAddr, s1)
-		m.wantOK(m.req("DELETE", "/v1/operator/passkeys/"+m.pkID(k1), aliceAddr, nil, s1))
-		if m.alive(aliceAddr, legacy) {
-			t.Fatal("unattributable session survived a passkey removal")
-		}
-	})
+	// The window is bound to the node: another node of the same login is refused.
+	m.wantCode(m.do("/v1/auth/passkey/register/begin", alice2Addr, map[string]string{"name": "x"}, nil), 403, contract.CodeNotGranted)
 }

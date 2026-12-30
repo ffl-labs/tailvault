@@ -21,7 +21,7 @@ func TestRecoveryPendingCeremonyRefusedAfterFirstKey(t *testing.T) {
 		m := newMenv(t, st)
 		m.setup()
 		m.wantOK(recoverReq(m, aliceAddr, goodKit))
-		pending := m.begin("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "pending"}, nil)
+		pending := m.begin("/v1/auth/passkey/register/begin", aliceAddr, m.setupBody("pending"), nil)
 		w, _ := m.register(newSoftKey(t, testRP, testOrigin), aliceAddr, nil)
 		m.wantOK(w)
 		evil := newSoftKey(t, testRP, testOrigin)

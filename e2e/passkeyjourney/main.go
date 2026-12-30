@@ -36,6 +36,7 @@ import (
 	"tailscale.com/tailcfg"
 
 	"github.com/ffl-labs/tailvault/internal/api"
+	"github.com/ffl-labs/tailvault/internal/authn/human"
 	"github.com/ffl-labs/tailvault/internal/contract"
 	"github.com/ffl-labs/tailvault/internal/fakes"
 	"github.com/ffl-labs/tailvault/internal/store"
@@ -121,6 +122,10 @@ func run() error {
 		return err
 	}
 	kitText := kit.Text()
+	setupCode, err := human.IssueSetupCode(ctx, st)
+	if err != nil {
+		return err
+	}
 
 	h := w.API.Handler()
 	mux := http.NewServeMux()
@@ -128,6 +133,10 @@ func run() error {
 	mux.HandleFunc("GET /__kit", func(rw http.ResponseWriter, _ *http.Request) {
 		rw.Header().Set("Content-Type", "text/plain")
 		_, _ = rw.Write([]byte(kitText))
+	})
+	mux.HandleFunc("GET /__setup_code", func(rw http.ResponseWriter, _ *http.Request) {
+		rw.Header().Set("Content-Type", "text/plain")
+		_, _ = rw.Write([]byte(setupCode))
 	})
 	mux.Handle("/", http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		_, p, _ := net.SplitHostPort(r.RemoteAddr)
