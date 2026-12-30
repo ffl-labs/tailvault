@@ -106,7 +106,7 @@ func TestExitStatusForNonProblemFailures(t *testing.T) {
 	// Not enrolled on a fresh machine: exit 11 with the enroll command.
 	t.Setenv(contract.EnvConfigDir, t.TempDir()+"/fresh")
 	code, _, errb := run("whoami")
-	if code != contract.CodeNotEnrolled.ExitCode() || !strings.Contains(errb, "tailvault enroll --profile") {
+	if code != contract.CodeNotEnrolled.ExitCode() || !strings.Contains(errb, "--template builder-namespace-only") {
 		t.Errorf("fresh machine: %d %q", code, errb)
 	}
 }

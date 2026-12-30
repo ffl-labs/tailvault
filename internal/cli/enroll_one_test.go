@@ -693,6 +693,33 @@ func TestEnrollOneInstallServiceWritesUserUnitOnly(t *testing.T) {
 	}
 }
 
+// One stderr line names the flow; stdout under --json stays one document.
+func TestEnrollNamesItsFlowOnStderr(t *testing.T) {
+	er := newEnrollRig(t)
+	er.json = true
+	if err := er.enroll("--same-as", "hermes"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(er.stderr.String(), "enroll: one-request flow"); got != 1 {
+		t.Errorf("stderr should name the one-request flow once: %q", er.stderr.String())
+	}
+	var res cli.EnrollOneResult
+	if err := json.Unmarshal(er.stdout.Bytes(), &res); err != nil {
+		t.Errorf("stdout is not one JSON document: %v", err)
+	}
+
+	r := newRig(t)
+	if err := r.run(cli.RunEnroll, "--profile", "builder"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.stderr.String(), "enroll: legacy flow") || !strings.Contains(r.stderr.String(), "--template builder-namespace-only") {
+		t.Errorf("legacy flow stderr: %q", r.stderr.String())
+	}
+	if strings.Contains(r.stdout.String(), "legacy flow") {
+		t.Error("flow line must not go to stdout")
+	}
+}
+
 func TestEnrollLegacyFlowUnchanged(t *testing.T) {
 	r := newRig(t)
 	if err := r.run(cli.RunEnroll, "--profile", "builder"); err != nil {

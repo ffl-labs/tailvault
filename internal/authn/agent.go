@@ -226,7 +226,7 @@ func (a *AgentAuth) Enroll(ctx context.Context, remote netip.AddrPort, req contr
 	}
 	spec, ok := a.cfg.Policy.Current().Profiles[req.Profile]
 	if !ok {
-		return contract.EnrollResponse{}, problem(contract.CodeInvalidRequest, "profile %q is not defined in the active policy", req.Profile)
+		return contract.EnrollResponse{}, problem(contract.CodeInvalidRequest, "profile %q is not defined in the active policy; to request access run `tailvault enroll <vault-url> --template builder-namespace-only --reason \"...\"`", req.Profile)
 	}
 	// A profile may pin the tags a node must carry.
 	tagMatch := len(spec.Tailnet.Tags) == 0

@@ -290,8 +290,27 @@ func TestNotEnrolledWithoutKeyServerDownFallsBackToPlaceholder(t *testing.T) {
 	r := newRig(t)
 	r.env[contract.EnvURL] = "http://127.0.0.1:1"
 	p := problemOf(t, r.run(cli.RunWhoami))
-	if p.NextAction == nil || p.NextAction.Command != "tailvault enroll --profile <profile>" {
-		t.Fatalf("got %+v", p)
+	want := `tailvault enroll http://127.0.0.1:1 --template builder-namespace-only --reason "..."`
+	if p.NextAction == nil || p.NextAction.Command != want {
+		t.Fatalf("got %+v, want %s", p, want)
+	}
+}
+
+// A server that only has the placeholder (no granted profile) and a CLI with no configured profile
+// give the one-request command with this vault's URL, never the legacy `--profile <profile>`.
+func TestNotEnrolledServerPlaceholderWithoutProfileUsesOneRequestFlow(t *testing.T) {
+	r := newRig(t)
+	r.v.Public("GET /v1/whoami", func(w http.ResponseWriter, _ *http.Request) {
+		p := contract.NewProblem(contract.CodeNotEnrolled, "this node has no enrolled agent key")
+		p.NextAction = &contract.NextAction{Kind: "enroll", Command: `tailvault enroll <vault-url> --template builder-namespace-only --reason "..."`}
+		w.Header().Set("Content-Type", contract.ProblemContentType)
+		w.WriteHeader(401)
+		_ = json.NewEncoder(w).Encode(p)
+	})
+	p := problemOf(t, r.run(cli.RunWhoami))
+	want := "tailvault enroll " + r.v.URL() + ` --template builder-namespace-only --reason "..."`
+	if p.NextAction == nil || p.NextAction.Command != want {
+		t.Fatalf("got %+v, want %s", p, want)
 	}
 }
 

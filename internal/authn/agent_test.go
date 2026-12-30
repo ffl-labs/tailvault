@@ -294,6 +294,9 @@ func TestEnrollRefusals(t *testing.T) {
 		e.id.Set(netip.MustParseAddr("100.64.0.7"), contract.Caller{NodeID: "nG", Caps: grant("ghost")})
 		_, err = e.newClient("100.64.0.7").enroll("ghost")
 		e.wantCode(err, contract.CodeInvalidRequest)
+		if err == nil || !strings.Contains(err.Error(), `tailvault enroll <vault-url> --template builder-namespace-only --reason "..."`) {
+			t.Errorf("unknown-profile error lacks the one-request pointer: %v", err)
+		}
 		// Tag pin mismatch (node D lacks tag:agent-ci).
 		_, err = e.newClient("100.64.0.4").enroll("ci")
 		e.wantCode(err, contract.CodeNotGranted)

@@ -249,7 +249,7 @@ func (c *Client) enrichSessionErr(err error) error {
 // key the server is the source of truth (it knows which profile the tailnet
 // identity was granted), so ask it via an unauthenticated GET /v1/whoami. If
 // the server is unreachable or gives no hint, fall back to the configured
-// profile, then to the <profile> placeholder.
+// profile, then to the one-request flow with this vault's URL.
 func (e *Env) enrollCommand(base, cfgProfile string) string {
 	if cmd := e.serverEnrollHint(base); cmd != "" {
 		return cmd
@@ -257,8 +257,12 @@ func (e *Env) enrollCommand(base, cfgProfile string) string {
 	if cfgProfile != "" {
 		return contract.BinaryName + " enroll --profile " + cfgProfile
 	}
-	return contract.BinaryName + " enroll --profile <profile>"
+	// No profile is known: point at the one-request flow, which needs no grant.
+	return contract.BinaryName + " enroll " + base + " " + enrollNewAgentFlags
 }
+
+// enrollNewAgentFlags is what a new agent with no known profile should run after the vault URL.
+const enrollNewAgentFlags = `--template builder-namespace-only --reason "..."`
 
 func (e *Env) serverEnrollHint(base string) string {
 	ctx, cancel := context.WithTimeout(e.ctx(), 5*time.Second)
@@ -281,7 +285,7 @@ func (e *Env) serverEnrollHint(base string) string {
 		return ""
 	}
 	cmd := strings.TrimSpace(p.NextAction.Command)
-	if !strings.HasPrefix(cmd, contract.BinaryName+" enroll ") || strings.ContainsAny(cmd, "\n\r") || strings.Contains(cmd, "<profile>") {
+	if !strings.HasPrefix(cmd, contract.BinaryName+" enroll ") || strings.ContainsAny(cmd, "\n\r") || strings.Contains(cmd, "<profile>") || strings.Contains(cmd, "<vault-url>") {
 		return ""
 	}
 	return cmd

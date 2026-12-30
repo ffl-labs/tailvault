@@ -71,8 +71,10 @@ func DefaultNextAction(p *contract.Problem, profile string) *contract.NextAction
 		return fixedAction(p.Code, contract.EnrollSitAny)
 	case contract.CodeNotEnrolled:
 		if profile == "" {
-			profile = "<profile>"
+			// No granted profile is known: send a new agent to the one-request flow.
+			return &contract.NextAction{Kind: "enroll", Command: "tailvault enroll <vault-url> --template builder-namespace-only --reason \"...\""}
 		}
+		// A node already tagged and granted keeps the deliberate legacy hint.
 		return &contract.NextAction{Kind: "enroll", Command: "tailvault enroll --profile " + profile}
 	case contract.CodeEnrollmentPending:
 		return &contract.NextAction{Kind: "retry", Command: "tailvault whoami --json"}

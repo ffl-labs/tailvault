@@ -57,6 +57,18 @@ func TestPortOf(t *testing.T) {
 	}
 }
 
+// The enroll hint: legacy command only for a known granted profile; otherwise the one-request flow.
+func TestNotEnrolledNextActionHint(t *testing.T) {
+	known := DefaultNextAction(contract.NewProblem(contract.CodeNotEnrolled, ""), "builder")
+	if known.Kind != "enroll" || known.Command != "tailvault enroll --profile builder" {
+		t.Errorf("granted node: %+v", known)
+	}
+	unknown := DefaultNextAction(contract.NewProblem(contract.CodeNotEnrolled, ""), "")
+	if unknown.Kind != "enroll" || unknown.Command != `tailvault enroll <vault-url> --template builder-namespace-only --reason "..."` {
+		t.Errorf("no profile known: %+v", unknown)
+	}
+}
+
 // Every error code is classified, and every applicable code produces a
 // next_action from DefaultNextAction (and every other code produces none).
 func TestNextActionTableCoversEveryCode(t *testing.T) {

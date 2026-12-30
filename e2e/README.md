@@ -9,7 +9,10 @@ Current enrollment for a real host is one command: `tailvault enroll <vault-url>
 then one operator passkey approval and `tailvault enroll --resume <id>` if you Ctrl-C'd (see
 [`docs/guide/agent-enrollment.md`](../docs/guide/agent-enrollment.md)). `tailvault enroll --profile <p> --url <vault>` is the
 legacy form for a node that is already tagged and granted in the tailnet policy; the server's `not_enrolled` `next_action`
-still names it for such nodes, so the in-process tests and the live `not_enrolled` check assert that exact string.
+still names it for such nodes (deliberately), so the in-process tests and the live `not_enrolled` check assert that exact string.
+Only when no profile is known does the hint become `tailvault enroll <vault-url> --template builder-namespace-only --reason "..."`
+(the CLI fills in the vault URL); the `internal/api`, `internal/cli` and `internal/authn` tests assert that string. The CLI also
+prints one stderr line saying which enrollment flow it is using, so `--json` stdout is unaffected.
 When a refused agent needs more secrets, it files `tailvault access request <path>... --reason "..." --wait`; operators
 re-map secret paths with `tailvault secret move --map file.tsv [--apply]`.
 
@@ -83,7 +86,7 @@ The task asked for docker-compose; this host has no Docker and the orchestrator 
    ```
    (build the test binary first with `go test -c -o /tmp/s23live ./e2e/suite` if `go` is not usable inside the netns;
    then `exec s23a env ... /tmp/s23live -test.run TestLiveTwoNode -test.v`).
-   Expect 4 PASS: status unsealed, `not_enrolled` with `tailvault enroll --profile <profile>`, spoofed headers get no access, operator routes refuse node identity.
+   Expect 4 PASS: status unsealed, `not_enrolled` with `tailvault enroll --profile <profile>` (granted node) , spoofed headers get no access, operator routes refuse node identity.
 3. Full journey and attack suite against a deployed vault with a second enrolled node: the live scripts are not shipped in this repo; adapt `e2e/suite` to your own vault.
 4. `tailvault audit verify --cookie-file <operator cookie>` against the live URL (needs operator passkey step-up).
 5. Cleanup: `e2e/tailnet/netns-nodes.sh down s23a`.

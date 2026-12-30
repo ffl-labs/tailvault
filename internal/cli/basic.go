@@ -41,6 +41,12 @@ func RunEnroll(e *Env, args []string) error {
 	// `--resume`, `--leave`, `--install-service`. Legacy flow: `--profile P [--url URL]` alone.
 	oneRequest := len(pos) > 0 || oo.resume != "" || oo.leave || oo.installService ||
 		oo.tmpl != "" || oo.sameAs != "" || oo.noWait || oo.reason != ""
+	// One line on stderr, so --json output on stdout stays one document.
+	if oneRequest {
+		fmt.Fprintln(e.Stderr, "enroll: one-request flow (an operator approves the request in the console)")
+	} else {
+		fmt.Fprintln(e.Stderr, "enroll: legacy flow (this node must already be tagged and granted in the tailnet policy); for a new agent run: tailvault enroll <vault-url> "+enrollNewAgentFlags)
+	}
 	if oneRequest {
 		if len(pos) > 1 || (len(pos) == 1 && (lg.url != "" || oo.resume != "" || oo.leave)) {
 			return usagef("usage: %s", enrollUsage)
