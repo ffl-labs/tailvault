@@ -2,8 +2,16 @@
 
 Tailvault identifies callers through the tailnet: `WhoIs` gives it the node, its tags and its
 owner, and application-capability grants (`grants` with `app`) tell it which profile an agent
-may use. This page records what was tested against [Headscale](https://github.com/juanfont/headscale),
-how to set it up, and what does not work.
+may use. This page records what was tested against [Headscale](https://github.com/juanfont/headscale)
+and what does not work.
+
+> **The Tailvault server does not run on Headscale today.** At start, `tailvault server` (and
+> `server --init`) asks the tailnet for a MagicDNS HTTPS certificate name, because the operator
+> console and passkeys need a secure origin. Headscale has no certificate service, so the server
+> exits with `no MagicDNS cert domains (enable MagicDNS and HTTPS in the tailnet admin console)`.
+> This holds in both tsnet and sidecar mode. There is no setting for plain HTTP or for your own
+> domain and certificate. Use Tailscale to run the server. The harness below covers identity and
+> policy only, and never starts the real server.
 
 **Tested release: Headscale v0.29.8** (linux/amd64), with Tailscale client code 1.106 (tsnet and
 `tailscaled`). Nothing here is claimed for other Headscale releases. Re-run the harness
@@ -27,7 +35,7 @@ Verdicts are from `make headscale-test` (`internal/tailnet/headscale_test.go`) a
 | `tailvault policy generate --headscale` output accepted by Headscale | PASS | n/a | Accepted via `headscale policy set` (database policy mode), including multiple client tags, custom tags/ports/capability prefix. |
 | `policy generate` default (Tailscale) output accepted by Headscale | FAIL (expected) | n/a | `autogroup:admin` is not a valid tag owner in Headscale. Use `--headscale`. |
 | `policy generate --enrollment` | PARTIAL | n/a | `grants` with `ip` + `app` parse. The block's policy `tests` entry is rejected because Headscale evaluates tests against existing nodes and none carries the knock tag yet. `--enrollment --headscale` stays refused; one-request enrollment is not verified on Headscale (its join credential design assumes Tailscale OAuth keys). |
-| Tailscale-issued HTTPS certificates (`CertPair`) | not tested | not tested | Headscale does not provide the Tailscale certificate service. Use plain HTTP over the tailnet for the broker port, or terminate TLS yourself. |
+| Tailscale-issued HTTPS certificates (`CertPair`) | not tested | not tested | Headscale does not provide the Tailscale certificate service. The server needs this certificate to start, so it cannot run on Headscale. |
 
 The `FAIL` rows for requested tags describe Headscale's behaviour; the harness asserts that
 behaviour, so a Headscale release that changes it fails the harness and tells you to update this page.
@@ -44,13 +52,14 @@ behaviour, so a Headscale release that changes it fails the harness and tells yo
   delivers grants (v0.29.8 verified) and do not add a tag-only fallback unless a user needs an
   older release; if one is added, make it an explicit opt-in per profile.
 
-## Setup guide
+## Setting up the test environment
 
-You need Headscale v0.29.x, a Headscale user to own the nodes, and the vault reachable from
-agents over the tailnet.
+This is how the harness sets up Headscale, for testing identity and policy. It does not give you a
+working Tailvault server: `tailvault server` and `server --init` exit on Headscale (see the notice at
+the top of this page). You need Headscale v0.29.x and a Headscale user to own the nodes.
 
-1. **Users.** `headscale users create tailvault` (any name). Operators sign in as their own
-   Headscale users; list them in `TAILVAULT_OPERATORS` by **user name**, as that is the `Login`
+1. **Users.** `headscale users create tailvault` (any name). Operators would sign in as their own
+   Headscale users and be listed in `TAILVAULT_OPERATORS` by **user name**, as that is the `Login`
    the vault sees.
 2. **Policy.** Generate the Headscale variant with your names and merge it into the Headscale
    policy (`headscale policy set -f policy.hujson`, or the policy file in file mode, which needs
@@ -66,36 +75,17 @@ agents over the tailnet.
 3. **Pre-auth keys carry the tags.** Create one key per role, with the tag on the key:
 
    ```sh
-   headscale preauthkeys create --user <user-id> --tags tag:tailvault          # the vault
+   headscale preauthkeys create --user <user-id> --tags tag:tailvault          # the vault node
    headscale preauthkeys create --user <user-id> --tags tag:tailvault-keyd     # keyd
    headscale preauthkeys create --user <user-id> --tags tag:agent-ci           # an agent host
    ```
 
-   Keys are secrets: put the vault's key in a file (`TAILVAULT_TS_AUTHKEY_FILE`) rather than the
-   environment, and delete it after the first join.
-4. **tsnet mode.**
-
-   ```sh
-   export TAILVAULT_TAILNET_MODE=tsnet
-   export TAILVAULT_TS_CONTROL_URL=https://headscale.example.com
-   export TAILVAULT_TS_AUTHKEY_FILE=/run/secrets/tailvault-authkey
-   # Leave TAILVAULT_TS_TAGS unset: the key already carries the tag (see Tags).
-   ```
-
-   Keep HTTPS on the Headscale URL for real use; the harness uses plain HTTP on loopback only.
-5. **Sidecar mode.** Join the sidecar with the tagged key and the Headscale login server, and do
-   not also pass `--advertise-tags`:
-
-   ```sh
-   tailscale up --login-server https://headscale.example.com --auth-key file:/run/secrets/tailvault-authkey
-   ```
-
-   For the container sidecar in `deploy/compose.yaml` that means setting
-   `TS_EXTRA_ARGS=--login-server=https://headscale.example.com` and removing the
-   `--advertise-tags` argument. (The refusal was observed with tsnet; the sidecar run used a tagged
-   key and no `--advertise-tags`. Combining them on `tailscaled` was not tried.)
-6. **Check it.** Run the harness below against a staging Headscale first, and confirm an agent
-   can enrol or call the broker before relying on the policy.
+   Keys are secrets: keep them in a mode-0600 file, never on a command line or in the environment.
+4. **Control server.** tsnet joins with `TAILVAULT_TS_CONTROL_URL=https://headscale.example.com`,
+   `TAILVAULT_TS_AUTHKEY_FILE` and no `TAILVAULT_TS_TAGS` (the key already carries the tag, see
+   [Tags](#tags)). A sidecar `tailscaled` joins with
+   `tailscale up --login-server https://headscale.example.com --auth-key file:<path>` and no
+   `--advertise-tags`. The harness uses plain HTTP on loopback only; use HTTPS on a real Headscale.
 
 ## Tags
 
@@ -114,8 +104,8 @@ that access like the policy itself.
 
 * Tested on **one release** (v0.29.8). Grant delivery and tag handling changed across 0.2x
   releases; do not assume them for older or newer versions.
-* HTTPS certificates through the Tailscale cert service are not available (and not tested), so
-  the vault's console port cannot get a MagicDNS certificate from Headscale.
+* HTTPS certificates through the Tailscale cert service are not available, so the server cannot
+  start on Headscale (see the notice at the top).
 * `--enrollment` is not generated for Headscale (see the matrix).
 * The harness uses Headscale's embedded DERP on loopback and userspace networking, so it does not
   cover NAT traversal, subnet routers, exit nodes, or OIDC login. Operator `Login` values from

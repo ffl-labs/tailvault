@@ -62,7 +62,7 @@ The vault must be a tailnet node, so that Tailscale `WhoIs` tells it who is call
 | Moving parts | one container or one systemd unit; no `/dev/net/tun`, no `NET_ADMIN`, no shared network namespace | tailscaled plus the vault sharing a network namespace, a tun device, a socket with the right permissions |
 | Auth | an auth key on first start, then state in the data volume | the same, handled by tailscaled |
 | Best for | new installs; containers; Kubernetes | you already run tailscaled; you want the `backup` job wired to its socket; non-broker outbound clients that must reach tailnet-only hosts |
-| Caveats | `tailvault backup` has no embedded-node story yet and needs a tailscaled LocalAPI socket (see below); notifiers and importers use the host network, so they cannot target tailnet-only hosts | more to get right; restarting only the sidecar strands the vault in a dead namespace |
+| Caveats | backups and restores need extra steps ([backup.md](backup.md)); notifiers and importers use the host network, so they cannot target tailnet-only hosts | more to get right; restarting only the sidecar strands the vault in a dead namespace |
 
 Embedded tsnet is the built-in default and the sidecar stays supported as the
 documented alternative ([decision note](decisions/tsnet-default.md)). Both give identical identity,
@@ -77,11 +77,13 @@ implies `sidecar`. An explicit `TAILVAULT_TAILNET_MODE` always wins. Setting
 `TAILVAULT_TAILNET_MODE=sidecar` is still the clearest option. A sidecar deployment that relies on the
 tailscale default socket with no variable set must now add `TAILVAULT_TAILNET_MODE=sidecar`. Moving between them changes the node identity: see the migration steps in the decision note.
 
-**Beta:** tsnet mode and MagicDNS certificate issuance through the embedded node are not yet live-verified on a public tailnet.
+tsnet needs MagicDNS and HTTPS certificates enabled in the tailnet. tsnet mode and its MagicDNS
+certificate were run on a real tailnet with the 0.1 releases.
 
-tsnet needs MagicDNS and HTTPS certificates enabled in the tailnet. The tsnet path has been verified against an in-process
-control server; the Headscale variant of the policy is described in [tailnet-policy.md](tailnet-policy.md) and is marked unverified there; MagicDNS certificate issuance
-through the embedded node still needs a live-tailnet check.
+**Headscale is not supported for the server.** `tailvault server` always asks for a MagicDNS HTTPS
+certificate name when it starts (the console and passkeys need a secure origin), and Headscale has no
+certificate service, so the server exits. This applies to tsnet and sidecar mode. See
+[headscale.md](headscale.md) for what was tested.
 
 ## Which backup target?
 
@@ -96,8 +98,7 @@ bytes. The operator guide covers the `dir` and S3 targets in [§10, Day-2 operat
 
 Whatever you choose: keep copies off the vault host, back up keyd's host separately (any two of
 data, keyd KEK and recovery kit recover the vault), store the recovery kit offline, and run a restore drill
-(`scripts/restore-drill.sh`). Backups in tsnet mode: the job verifies keyd through a tailscaled LocalAPI socket, so run it
-on a host that has tailscaled, or use the sidecar variant, or take offline snapshots; each reference README spells out its option.
+(`scripts/restore-drill.sh`). Backups in tsnet mode need extra steps: see [backup.md](backup.md).
 A hypervisor-level example: [Proxmox vzdump to PBS](examples/proxmox-pbs-backup.md).
 
 ## Tailnet policy and Headscale
@@ -108,14 +109,15 @@ Do not hand-write it:
 - **Generate it:** `tailvault policy generate` prints a ready-to-paste snippet for your tag names,
   capability prefix and ports; details and the enrollment variant in [tailnet-policy.md](tailnet-policy.md)
   and the names in [configuration.md](configuration.md).
-- **Headscale instead of Tailscale:** set the control server URL (`TAILVAULT_TS_CONTROL_URL`, or the compose and Helm values)
-  and use `tailvault policy generate --headscale`. The Headscale policy variant and its open items are in
+- **Headscale:** the server does not run on it (see [headscale.md](headscale.md)). `tailvault policy
+  generate --headscale` exists for identity and policy testing only; its notes are in
   [tailnet-policy.md](tailnet-policy.md).
 
 ## After deploying
 
 1. Create the master key once (`server --init`) and store the printed recovery kit offline. Each reference README shows the exact command for its layout. `--init` also prints a one-time setup code for the first passkey (only its hash is stored); keep it until step 2.
 2. Open `https://tailvault.<your-tailnet>.ts.net:8443/ui/` from an operator device and register a passkey, entering the setup code when asked (a vault initialised by an older version has none: open registration with the recovery kit, see the [operator guide](guide/operator.md#lost-every-passkey-recovery)); a second on another device is strongly recommended ([operator guide](guide/operator.md)).
+   The first HTTPS request after the first start can hang or fail for about a minute while the certificate is issued; retry.
 3. Check `GET /v1/system/status` returns `"sealed": false`, then reboot keyd and the vault host, in both orders, and confirm it comes back unsealed unattended
    ([runbook acceptance steps](../deploy/RUNBOOK.md)).
 

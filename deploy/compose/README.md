@@ -17,10 +17,13 @@ dumps off, and publishes **no ports**: the vault is reachable over the tailnet o
 ## Common prerequisites
 
 - Docker with the compose plugin. The sidecar and keyd-sidecar variants also need `/dev/net/tun` on the host.
-- A tailnet (or Headscale) with MagicDNS and HTTPS certificates enabled, and the Tailvault policy applied:
+- A tailnet with MagicDNS and HTTPS certificates enabled, and the Tailvault policy applied:
   `tailvault policy generate` ([docs/tailnet-policy.md](../../docs/tailnet-policy.md)).
 - Tagged, preauthorized, non-ephemeral auth keys: `tag:tailvault` for the vault, `tag:tailvault-keyd` for keyd.
-- The image. Build it from the repo `Dockerfile`, push it to your registry and pin the digest:
+- The image. Releases publish a signed image, so you do not need to build one. Set
+  `TAILVAULT_IMAGE=ghcr.io/ffl-labs/tailvault@sha256:<digest>`, using the digest of your release that you
+  verified in [`docs/VERIFYING.md`](../../docs/VERIFYING.md#4-verify-the-container-image) (step 4).
+  To build your own instead, push it to your registry and pin the digest:
 
 ```sh
 docker buildx build --build-arg VERSION=1.0.0 -t registry.example.com/tailvault:1.0.0 --push .

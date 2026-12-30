@@ -22,9 +22,9 @@ one host: the vault in tsnet mode and keyd on the host's own tailscaled are two 
 
 ## 0. Prerequisites
 
-- A tailnet (or Headscale) with MagicDNS and HTTPS certificates enabled, and the Tailvault policy
-  applied: `tailvault policy generate` prints it ([docs/tailnet-policy.md](../../docs/tailnet-policy.md),
-  Headscale notes are there too).
+- A tailnet with MagicDNS and HTTPS certificates enabled, and the Tailvault policy
+  applied: `tailvault policy generate` prints it ([docs/tailnet-policy.md](../../docs/tailnet-policy.md)).
+  The server does not run on Headscale ([docs/headscale.md](../../docs/headscale.md)).
 - The `tailvault` binary on each host: build it with
   `CGO_ENABLED=0 go build -trimpath -o tailvault ./cmd/tailvault`, or copy it out of the release
   image; verify the release signature and provenance (cosign, `gh attestation verify`) before
@@ -92,6 +92,7 @@ file and state directory:
 ```sh
 sudo systemd-run --pty --wait --collect --property=User=tailvault \
   --property=EnvironmentFile=/etc/tailvault/tailvault.env --property=StateDirectory=tailvault \
+  --property=StateDirectoryMode=0700 --property=UMask=0077 --property=LimitCORE=0 \
   /usr/local/bin/tailvault server --init
 sudo systemctl enable --now tailvault
 ```
@@ -144,5 +145,5 @@ sudo systemd-analyze security tailvault.service       # hardening score
 Reboot test: restart host K, then host V (and the reverse order); `/v1/system/status` reports unsealed
 again with no human action.
 
-Experimental notes: the unit files pass `systemd-analyze verify`, but the full flow was not run end to
-end against a live tailnet by the authors (it needs a tailnet and keys). Report problems.
+Notes: the vault and keyd units ran on a real tailnet with v0.1.1. The backup unit was not tested in
+tsnet mode; see [docs/backup.md](../../docs/backup.md). Report problems.

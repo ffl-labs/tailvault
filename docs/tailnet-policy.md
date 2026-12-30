@@ -64,6 +64,9 @@ instead of `grants` `ip` lists) and the capability `grants` unchanged.
 vault's `WhoIs` `CapMap`. Other releases are untested; if one does not deliver the values, the
 vault resolves every agent as `not_granted`.
 
+This covers identity and policy only. The server itself does not run on Headscale today, because it
+needs a MagicDNS HTTPS certificate at start; see [`headscale.md`](headscale.md).
+
 - Replace the placeholder `admin@example.com` group member with your Headscale users
   (`name@` or the user's email). The group is the owner of the generated tags and the source
   of the console rule (the Tailscale variant uses `autogroup:member` there).
