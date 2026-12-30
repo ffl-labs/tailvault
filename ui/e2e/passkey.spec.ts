@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { addVirtualAuthenticator, registerFirstPasskey, resetMock, setUpTwoPasskeys } from './helpers'
+import { addVirtualAuthenticator, registerFirstPasskey, resetMock, setUpTwoPasskeys, setupCode } from './helpers'
 
 test.beforeEach(async ({ page }) => {
   await resetMock(page)
@@ -17,6 +17,33 @@ test('login before setup explains that passkeys must be registered', async ({ pa
   await page.getByRole('button', { name: 'Sign in with passkey' }).click()
   await expect(page.getByRole('alert')).toContainText('Register a passkey')
   await expect(page).toHaveURL(/\/ui\/login$/)
+})
+
+test('the first passkey needs the setup code, once', async ({ page, context, request }) => {
+  await addVirtualAuthenticator(context, page)
+  const code = await setupCode(page)
+  await page.goto('/ui/register')
+  await page.getByLabel('Passkey name').fill('Laptop')
+
+  // Missing and wrong codes are refused with a clear error and register nothing.
+  await page.getByRole('button', { name: 'Register passkey' }).click()
+  await expect(page.getByRole('alert')).toContainText('setup_code')
+  await page.getByLabel('Setup code').fill('AAAA-BBBB-CCCC-DDDD-EEEE-FFFF-GGGG-HHHH')
+  await page.getByRole('button', { name: 'Register passkey' }).click()
+  await expect(page.getByRole('alert')).toContainText('setup_code')
+  await expect(page.getByTestId('second-passkey-advice')).toHaveCount(0)
+
+  // The code never rides in the URL: a query-string code does not work.
+  const viaQuery = await request.post(`/v1/auth/passkey/register/begin?setup_code=${code}`, { data: { name: 'q' } })
+  expect(viaQuery.status()).toBe(403)
+
+  await page.getByLabel('Setup code').fill(code)
+  await page.getByRole('button', { name: 'Register passkey' }).click()
+  await expect(page.getByTestId('second-passkey-advice')).toBeVisible()
+
+  // Spent: the same code does nothing for a second registration.
+  const replay = await request.post('/v1/auth/passkey/register/begin', { data: { name: 'again', setup_code: code } })
+  expect(replay.status()).toBe(401)
 })
 
 test('one passkey is enough, but a second is strongly recommended', async ({ page, context }) => {

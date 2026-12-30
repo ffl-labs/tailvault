@@ -4,7 +4,7 @@ import { createPasskey, getPasskey, type CreationOptionsJSON, type RequestOption
  * API client. `whoami` and the Problem shape come from api/openapi.yaml.
  * The passkey endpoints below were added to api/openapi.yaml by S17 (S6 owns the
  * server side); the mock server (ui/mock) implements the same shape:
- *   POST /v1/auth/passkey/register/begin  {name}            -> {challenge_id, options}
+ *   POST /v1/auth/passkey/register/begin  {name, setup_code?} -> {challenge_id, options}  (setup_code: first passkey only, body only)
  *   POST /v1/auth/passkey/register/finish {challenge_id, credential} -> {registered, required}
  *   POST /v1/auth/passkey/login/begin     {}                -> {challenge_id, options}
  *   POST /v1/auth/passkey/login/finish    {challenge_id, credential} -> 204 + session cookie
@@ -67,8 +67,13 @@ export interface PasskeyProgress {
   recommended: number
 }
 
-export async function registerPasskey(name: string) {
-  const b = await call<Begin<CreationOptionsJSON>>('POST', '/v1/auth/passkey/register/begin', { name })
+/**
+ * `setupCode` is the one-time code `tailvault server --init` printed. Only the first passkey of a vault needs it;
+ * it travels in the request body, never in the URL, and is not stored or logged here.
+ */
+export async function registerPasskey(name: string, setupCode = '') {
+  const code = setupCode.trim()
+  const b = await call<Begin<CreationOptionsJSON>>('POST', '/v1/auth/passkey/register/begin', code ? { name, setup_code: code } : { name })
   const credential = await createPasskey(unwrapOptions(b.options))
   return call<PasskeyProgress>('POST', '/v1/auth/passkey/register/finish', {
     challenge_id: b.challenge_id,

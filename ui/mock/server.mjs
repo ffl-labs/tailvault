@@ -23,6 +23,9 @@ const challenges = new Map() // challenge_id -> {challenge, kind}
 const sessions = new Map() // token -> 'operator' | 'agent'
 const alerts = [] // SEC-7 security alerts seeded by tests
 let alertAck = 0
+// One-time setup code for the first passkey (the real server prints it at `server --init`).
+const newSetupCode = () => Array.from({ length: 8 }, () => crypto.randomBytes(3).toString('hex').slice(0, 4).toUpperCase()).join('-')
+let setupCode = newSetupCode()
 let userId = b64u(crypto.randomBytes(16))
 
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.json': 'application/json' }
@@ -76,9 +79,13 @@ async function api(req, res, url) {
       return send(res, 204, undefined, { 'Set-Cookie': '__Host-tailvault_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Strict' })
     }
     case 'POST /v1/auth/passkey/register/begin': {
-      const { name } = await readJSON(req)
+      const { name, setup_code: code } = await readJSON(req)
       if (!name) return problem(res, 400, 'invalid_request', 'A passkey name is required.')
       if (creds.size >= REQUIRED && !sessionOK(req)) return problem(res, 401, 'session_expired', 'Setup is complete. Sign in to add more passkeys.')
+      // First passkey: the one-time setup code (body only; a query string is never read), spent when the passkey is stored.
+      if (creds.size < REQUIRED && (!setupCode || typeof code !== 'string' || code.replace(/[-\s]/g, '').toUpperCase() !== setupCode.replace(/-/g, ''))) {
+        return problem(res, 403, 'not_granted', 'A valid setup_code is required to register the first passkey; use the one-time code printed by `tailvault server --init`.')
+      }
       const id = crypto.randomUUID()
       const challenge = b64u(crypto.randomBytes(32))
       challenges.set(id, { challenge })
@@ -100,6 +107,7 @@ async function api(req, res, url) {
       const err = checkClientData(credential?.response?.clientDataJSON ?? '', challenge_id, 'webauthn.create')
       if (err) return problem(res, 400, 'invalid_request', err)
       creds.set(credential.rawId, 'passkey')
+      setupCode = ''  // spent by the first stored passkey
       return send(res, 200, { registered: creds.size, required: REQUIRED, recommended: RECOMMENDED })
     }
     case 'POST /v1/auth/passkey/login/begin': {
@@ -137,8 +145,10 @@ async function api(req, res, url) {
     case 'POST /__alerts':
       alerts.push(...(await readJSON(req)).alerts)
       return send(res, 204)
+    case 'GET /__setup_code':
+      return send(res, 200, setupCode, { 'Content-Type': 'text/plain' })
     case 'POST /__reset':
-      alerts.length = 0; alertAck = 0
+      alerts.length = 0; alertAck = 0; setupCode = newSetupCode()
       creds.clear(); challenges.clear(); sessions.clear(); userId = b64u(crypto.randomBytes(16))
       return send(res, 204)
     case 'POST /__session': {

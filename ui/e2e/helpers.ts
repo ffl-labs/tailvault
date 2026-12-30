@@ -26,10 +26,22 @@ export async function resetMock(page: Page) {
   if (r.status() !== 204) throw new Error('mock reset failed')
 }
 
-/** Register the first passkey on the setup screen, with whatever authenticator is attached. */
-export async function registerFirstPasskey(page: Page, name: string) {
+/** The one-time setup code of the mock / throwaway vault (the real server prints it at `server --init`). */
+export async function setupCode(page: Page) {
+  const r = await page.request.get('/__setup_code')
+  if (r.status() !== 200) throw new Error('no setup code endpoint')
+  return (await r.text()).trim()
+}
+
+/**
+ * Register the first passkey on the setup screen, with whatever authenticator is attached. The one-time setup code is
+ * read from the test server unless given; after a kit recovery the server ignores it.
+ */
+export async function registerFirstPasskey(page: Page, name: string, code?: string) {
+  const c = code ?? (await setupCode(page))
   await page.goto('/ui/register')
   await page.getByLabel('Passkey name').fill(name)
+  await page.getByLabel('Setup code').fill(c)
   await page.getByRole('button', { name: 'Register passkey' }).click()
   await page.getByTestId('second-passkey-advice').waitFor()
 }

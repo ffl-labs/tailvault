@@ -135,7 +135,8 @@ export function RegisterScreen() {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const [name, setName] = useState('')
-  const register = useMutation({ mutationFn: () => registerPasskey(name.trim()) })
+  const [setupCode, setSetupCode] = useState('')
+  const register = useMutation({ mutationFn: () => registerPasskey(name.trim(), setupCode) })
   const signIn = useMutation({
     mutationFn: loginWithPasskey,
     onSuccess: async () => {
@@ -158,6 +159,24 @@ export function RegisterScreen() {
             Passkey name
           </label>
           <Input id="pk-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="This laptop" autoComplete="off" required maxLength={64} />
+          <label htmlFor="pk-setup-code" className="text-sm font-medium">
+            Setup code
+          </label>
+          <Input
+            id="pk-setup-code"
+            type="password"
+            value={setupCode}
+            onChange={(e) => setSetupCode(e.target.value)}
+            placeholder="XXXX-XXXX-XXXX-…"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={64}
+            aria-describedby="pk-setup-code-help"
+          />
+          <p id="pk-setup-code-help" className="text-sm text-muted">
+            The one-time code printed next to the recovery kit by <code>tailvault server --init</code>. The first passkey needs it; leave it empty
+            after recovering with the kit.
+          </p>
           <Button type="submit" disabled={register.isPending || !name.trim()}>
             <Fingerprint aria-hidden className="size-4" />
             {register.isPending ? 'Waiting for passkey…' : 'Register passkey'}
