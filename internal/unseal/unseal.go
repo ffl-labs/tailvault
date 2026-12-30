@@ -53,14 +53,15 @@ const (
 
 // Manager owns the seal state.
 type Manager struct {
-	keyd    contract.KeyService
-	store   SystemStore
-	ring    contract.Unsealer
-	log     *slog.Logger
-	audit   Auditor
-	version string
-	commit  string
-	minWait time.Duration // tests only: overrides Run's initial backoff
+	keyd       contract.KeyService
+	store      SystemStore
+	ring       contract.Unsealer
+	log        *slog.Logger
+	audit      Auditor
+	version    string
+	commit     string
+	minWait    time.Duration // tests only: overrides Run's initial backoff
+	onUnsealed func()
 
 	// serialises unlock attempts (keyd retry loop vs break-glass).
 	attempt sync.Mutex
@@ -84,6 +85,9 @@ type Config struct {
 	// Audit, when set, receives a system.unseal event after every successful
 	// unseal (AUTH-9). The append happens after the keyring is unlocked.
 	Audit Auditor
+	// OnUnsealed, when set, runs in its own goroutine after every unseal
+	// (keyd, recovery kit or init). It must not block the caller's serving.
+	OnUnsealed func()
 }
 
 // Auditor is the slice of audit.Log the Manager needs.
@@ -130,7 +134,7 @@ func (m *Manager) NoteRejected() {
 // (callers start with a sealed keyring).
 func New(c Config) *Manager {
 	m := &Manager{keyd: c.KeyService, store: c.Store, ring: c.Keyring, log: c.Log, audit: c.Audit,
-		version: c.Version, commit: c.Commit, sealed: true, reason: ReasonBooting}
+		version: c.Version, commit: c.Commit, onUnsealed: c.OnUnsealed, sealed: true, reason: ReasonBooting}
 	if m.log == nil {
 		m.log = slog.Default()
 	}
@@ -181,6 +185,11 @@ func (m *Manager) Status() contract.SystemStatus {
 			st.Degraded = true
 			st.Warnings = append(st.Warnings, "audit witness is failing: "+st.AuditWitness.LastError)
 		}
+		if st.AuditWitness.Rollback != "" {
+			// Checked once after unseal; serving is not blocked.
+			st.Degraded = true
+			st.Warnings = append(st.Warnings, "possible database rollback: "+st.AuditWitness.Rollback)
+		}
 	}
 	return st
 }
@@ -195,6 +204,9 @@ func (m *Manager) setUnsealed() {
 	m.mu.Lock()
 	m.sealed, m.reason = false, ""
 	m.mu.Unlock()
+	if m.onUnsealed != nil {
+		go m.onUnsealed()
+	}
 	if ml, ok := m.ring.(interface{ MemoryLocked() bool }); ok && !ml.MemoryLocked() {
 		m.log.Warn("master key is not memory-locked (mlock failed); it may be swapped to disk. Raise RLIMIT_MEMLOCK / add LimitMEMLOCK or disable swap", "memory_locked", false)
 	}

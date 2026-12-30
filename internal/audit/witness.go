@@ -188,3 +188,53 @@ func (l *Log) replayTransitions(ctx context.Context) bool {
 	}
 	return ok
 }
+
+// CheckRollback runs CheckWitness once after an unseal and records the result
+// for WitnessStatus: a local chain that is shorter than keyd's witnessed head,
+// or that has a different event at the witnessed seq, means the database is
+// older than (or not the one behind) the witness. It does not block serving
+// (callers run it in a goroutine), never changes the vault, and retries a few
+// times while keyd cannot be asked. Only seq numbers are reported.
+func (l *Log) CheckRollback(ctx context.Context) {
+	if l.keyd == nil {
+		return
+	}
+	retry := l.RollbackRetry
+	if retry <= 0 {
+		retry = 15 * time.Second
+	}
+	var last error
+	for attempt := 0; attempt < 6; attempt++ {
+		if attempt > 0 {
+			t := time.NewTimer(retry)
+			select {
+			case <-ctx.Done():
+				t.Stop()
+				return
+			case <-t.C:
+			}
+		}
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		w, err := l.CheckWitness(cctx)
+		cancel()
+		if err != nil {
+			last = err
+			continue
+		}
+		msg := ""
+		switch {
+		case w.Behind:
+			msg = fmt.Sprintf("the audit log ends at event %d but keyd has witnessed checkpoint %d: this database is older than keyd's record (rolled back or restored from an older copy). Revoked agents and decided approvals may have reverted. Restore the current database, or accept the rollback with 'tailvault restore --accept-rollback'", w.LocalHeadSeq, w.Head.Seq)
+		case w.Diverged:
+			msg = fmt.Sprintf("the audit log has a different event %d than the checkpoint keyd witnessed: this is not the database keyd has been recording (replaced or tampered). Restore the original database, or accept the rollback with 'tailvault restore --accept-rollback'", w.Head.Seq)
+		}
+		l.rbMu.Lock()
+		l.rollback = msg
+		l.rbMu.Unlock()
+		if msg != "" {
+			l.report(errors.New("audit: " + msg))
+		}
+		return
+	}
+	l.report(fmt.Errorf("audit: could not check the database against keyd's witnessed head after unseal: %w", last))
+}

@@ -2571,6 +2571,7 @@ components:
         healthy: { type: boolean }
         last_ok: { type: string, format: date-time, description: Last successful registration or checkpoint push. }
         last_error: { type: string, description: Failing step and error; no URLs or addresses. The full error is in the server log. }
+        rollback: { type: string, description: "Set when the check run once after unseal found the local audit log older than, or different from, the checkpoint keyd witnessed (a rolled-back or replaced database). Also reported in warnings, with degraded true. Re-checked at the next unseal." }
     EnrollRequest:
       type: object
       required: [profile, public_key, ts, signature]

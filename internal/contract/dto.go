@@ -234,6 +234,11 @@ type AuditWitnessStatus struct {
 	// LastError names the failing step and its error code (no URLs, no
 	// addresses); the full error is in the server log.
 	LastError string `json:"last_error,omitempty"`
+	// Rollback is set when the check run once after unseal found the local
+	// audit log older than, or diverging from, the checkpoint keyd has
+	// witnessed: the database was rolled back or replaced. It stays set until
+	// the next unseal re-runs the check.
+	Rollback string `json:"rollback,omitempty"`
 }
 
 // SystemStatus is GET /v1/system/status (unauthenticated on the tailnet).

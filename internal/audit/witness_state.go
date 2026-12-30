@@ -71,6 +71,9 @@ func (l *Log) WitnessStatus() contract.AuditWitnessStatus {
 			st.LastError += m
 		}
 	}
+	l.rbMu.Lock()
+	st.Rollback = l.rollback
+	l.rbMu.Unlock()
 	return st
 }
 

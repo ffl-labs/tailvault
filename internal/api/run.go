@@ -225,7 +225,11 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 	alog.OnError = func(err error) { log.Warn("audit checkpoint", "err", err) }
 	warn := &audit.WarnLimiter{Log: log, Interval: WitnessWarnInterval}
 	alog.OnWitness = warn.Observe
-	seal := unseal.New(unseal.Config{KeyService: d.Keyd, Store: d.Store, Keyring: ring, Log: log, Version: o.Version, Commit: o.Commit, Audit: alog})
+	seal := unseal.New(unseal.Config{KeyService: d.Keyd, Store: d.Store, Keyring: ring, Log: log, Version: o.Version, Commit: o.Commit, Audit: alog,
+		// Item 16: compare the database with keyd's witnessed head once after
+		// each unseal, so a rolled-back database shows in status at start
+		// instead of at the next checkpoint push.
+		OnUnsealed: func() { alog.CheckRollback(ctx) }})
 	engine := policy.NewEngine()
 	if doc, err := d.Store.LatestPolicyDoc(ctx); err == nil {
 		if _, legacy, err := engine.LoadStored(ctx, doc.YAML); err != nil {

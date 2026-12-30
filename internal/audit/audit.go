@@ -49,6 +49,12 @@ type Log struct {
 	OnWitness func(step string, err error)
 	wit       witnessState
 
+	// RollbackRetry is the pause between attempts of CheckRollback when keyd
+	// cannot be asked (default 15s; tests lower it).
+	RollbackRetry time.Duration
+	rbMu          sync.Mutex
+	rollback      string // non-empty: the local chain contradicts keyd's witnessed head
+
 	mu      sync.Mutex // serialises Append and checkpoint creation
 	lastCP  contract.Checkpoint
 	haveCP  bool
