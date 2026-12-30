@@ -188,7 +188,7 @@ Internal modules of `tailvault server` are Go packages with the interfaces given
 4. **Ephemeral or CI agents** join the tailnet via Tailscale workload identity federation as `tag:agent-ci`. Their profile is set to `enrollment: auto` with `key_ttl: 1h`.
 
 **Humans:**
-- WebAuthn passkeys only, with discoverable credentials. A second passkey is required at init, for example a hardware key.
+- WebAuthn passkeys only, with discoverable credentials. One passkey is required at init. The console strongly suggests a second on another device, for example a phone or a hardware key. The first passkey closes unauthenticated registration; more are added from a signed-in session with step-up.
 - A session additionally requires WhoIs to show a **user-owned** node whose login is in `operators` in the config.
 - The session cookie is `__Host-`, `Secure`, `SameSite=Strict`, with 12-hour idle and 24-hour absolute expiry.
 - **Step-up** (a fresh passkey assertion within 5 minutes) is needed to reveal a secret, export, change policy, approve an enrollment, issue a raw static lease, or open recovery.
@@ -431,7 +431,7 @@ Wave 0 must land first, and is small. Waves 1–3 run in parallel within each wa
 | S3 | keyd + unlock | S1 | `tailvault keyd` (TPM2/age-file KEK, WhoIs gate, rate limit, checkpoints), server unseal state machine | Unwrap denied for non-`tag:tailvault`; 11th call/min → 429; server boots sealed→unsealed; keyd down → `sealed` problem on all routes |
 | S4 | Tailscale identity | S0 | `IdentityResolver` via LocalAPI WhoIs, CapMap parsing, MagicDNS cert fetch | Real tailnet test: tagged node resolves tags+caps; missing grant → `not_granted`; **assert peer IP is 100.x in sidecar kernel mode, and document userspace behaviour** |
 | S5 | Agent authn | S1,S2,S4 | Enroll, approve, session issue, request-signature verification, nonce cache | Token replay from other node fails; missing or invalid signature fails; skew >60s fails; revoked agent's live session dies within 1 request |
-| S6 | Human authn | S2,S4 | WebAuthn register/login, step-up, cookie sessions, operator login check | Login from non-operator node refused; step-up expires at 5 min; second passkey enforced at init |
+| S6 | Human authn | S2,S4 | WebAuthn register/login, step-up, cookie sessions, operator login check | Login from non-operator node refused; step-up expires at 5 min; one passkey completes init and closes open registration; a second is suggested |
 | S7 | Policy engine | S0 | YAML schema, compiler, glob matcher, `Decide`, semantic diff, dry-run | Golden table of 200 decisions; unknown field rejected; diff output stable |
 | S8 | Broker (gateway) | S5,S7,S9,S13 | `/b/{service}/…`, header injection, streaming/SSE, redaction | Secret never appears in response even if upstream echoes it in the encodings the redactor covers (raw, URL-encoded, hex, JSON/HTML-escaped, base64 in three alignments; see the `Redactor` doc comment). Nested or transformed encodings (hashing, splitting, custom encodings) are not covered, per [threat-model.md](threat-model.md) §4, item 5; SSE passes through; inbound `Authorization` stripped |
 | S9 | Egress guard | S0 | Pinned dialer, IP denylist, redirect policy, size/time caps | DNS-rebinding test; 169.254.169.254 blocked; cross-host redirect blocked; internal flag allows 100.x only when set |
@@ -460,7 +460,7 @@ Wave 0 must land first, and is small. Waves 1–3 run in parallel within each wa
 
 ### 15. Migration from Infisical
 
-1. Deploy Tailvault and keyd. Enroll yourself with two passkeys. Store the recovery kit.
+1. Deploy Tailvault and keyd. Enroll yourself with a passkey (ideally two). Store the recovery kit.
 2. Run `tailvault import infisical --project … --env prod --dry-run`, then for real, using a temporary read-only Infisical machine identity.
 3. Define services for each API key (start from presets). Move agents one at a time: enroll, swap base URLs, remove env vars.
 4. **Rotate every imported credential**, because they lived in `.env` files and Infisical. Delete the Infisical machine identities and client secrets. Keep Infisical read-only for 30 days, then decommission Postgres and Redis.

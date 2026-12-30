@@ -13,7 +13,8 @@ import { createAdmin } from './admin.mjs'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const DIST = path.resolve(here, '../../internal/ui/dist')
 const PORT = Number(process.env.PORT ?? 8787)
-const REQUIRED = 2
+const REQUIRED = 1
+const RECOMMENDED = 2
 const ORIGIN = `http://localhost:${PORT}`
 const b64u = (b) => Buffer.from(b).toString('base64url')
 
@@ -99,10 +100,10 @@ async function api(req, res, url) {
       const err = checkClientData(credential?.response?.clientDataJSON ?? '', challenge_id, 'webauthn.create')
       if (err) return problem(res, 400, 'invalid_request', err)
       creds.set(credential.rawId, 'passkey')
-      return send(res, 200, { registered: creds.size, required: REQUIRED })
+      return send(res, 200, { registered: creds.size, required: REQUIRED, recommended: RECOMMENDED })
     }
     case 'POST /v1/auth/passkey/login/begin': {
-      if (creds.size < REQUIRED) return problem(res, 400, 'invalid_request', `Register ${REQUIRED} passkeys before signing in.`)
+      if (creds.size < REQUIRED) return problem(res, 400, 'invalid_request', 'Register a passkey before signing in.')
       const id = crypto.randomUUID()
       const challenge = b64u(crypto.randomBytes(32))
       challenges.set(id, { challenge })
@@ -121,8 +122,8 @@ async function api(req, res, url) {
       if (!sessionOK(req)) return problem(res, 401, 'session_expired', 'Sign in with a passkey.')
       return send(res, 200, {
         passkeys: [...creds.keys()].map((id, i) => ({ id: `pk_${i}`, name: `Passkey ${i + 1}`, fingerprint: id.slice(0, 12), created_at: new Date().toISOString(), current: i === 0 })),
-        recommended: REQUIRED,
-        ...(creds.size < REQUIRED ? { warning: 'Fewer than 2 passkeys are registered.' } : {}),
+        recommended: RECOMMENDED,
+        ...(creds.size < RECOMMENDED ? { warning: 'Only 1 passkey is registered.' } : {}),
       })
     case 'GET /v1/operator/alerts': // SEC-7 inbox (the mock holds whatever /__alerts seeded)
       if (!sessionOK(req)) return problem(res, 401, 'session_expired', 'Sign in with a passkey.')

@@ -61,10 +61,16 @@ export function unwrapOptions<O>(o: O | { publicKey: O }): O {
   return o && typeof o === 'object' && 'publicKey' in o ? (o as { publicKey: O }).publicKey : (o as O)
 }
 
+export interface PasskeyProgress {
+  registered: number
+  required: number
+  recommended: number
+}
+
 export async function registerPasskey(name: string) {
   const b = await call<Begin<CreationOptionsJSON>>('POST', '/v1/auth/passkey/register/begin', { name })
   const credential = await createPasskey(unwrapOptions(b.options))
-  return call<{ registered: number; required: number }>('POST', '/v1/auth/passkey/register/finish', {
+  return call<PasskeyProgress>('POST', '/v1/auth/passkey/register/finish', {
     challenge_id: b.challenge_id,
     credential,
   })

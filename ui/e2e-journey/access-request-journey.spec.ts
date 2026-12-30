@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { addVirtualAuthenticator } from '../e2e/helpers'
+import { setUpTwoPasskeys } from '../e2e/helpers'
 
 // Agent-requested access, browser half (card C11; design docs/design/policy-ux.md §8). The REAL
 // `tailvault access request` binary runs on an enrolled agent host against the throwaway vault in
@@ -61,19 +61,7 @@ test.beforeAll(() => {
 
 test('agent files a request, one passkey approves it as ask, the agent is told pending_approval; a second is denied', async ({ page, context }) => {
   // --- the operator: first-run passkeys, then signed in.
-  const first = await addVirtualAuthenticator(context, page)
-  await page.goto('/ui/register')
-  await page.getByLabel('Passkey name').fill('Laptop')
-  await page.getByRole('button', { name: 'Register passkey 1' }).click()
-  await expect(page.getByText('1 of 2')).toBeVisible()
-  await first.remove()
-  const key = await addVirtualAuthenticator(context, page)
-  await page.getByLabel('Passkey name').fill('Hardware key')
-  await page.getByRole('button', { name: 'Register passkey 2' }).click()
-  await expect(page.getByText('2 of 2')).toBeVisible()
-  await page.getByRole('button', { name: 'Continue to sign in' }).click()
-  await page.getByRole('button', { name: 'Sign in with passkey' }).click()
-  await expect(page.getByRole('heading', { name: 'Pulse' })).toBeVisible()
+  const key = await setUpTwoPasskeys(page, context, ['Laptop', 'Hardware key'])
 
   // --- the agent enrolls in one command; the operator approves with one passkey (the same journey as
   // enrollment-journey.spec.ts, here only to get a real enrolled agent).

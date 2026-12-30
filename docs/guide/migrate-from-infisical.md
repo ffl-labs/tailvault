@@ -16,7 +16,7 @@ Why bother: your agents currently hold Infisical Universal Auth client secrets, 
 
 1. Deploy the vault and keyd: [`deploy/RUNBOOK.md`](../../deploy/RUNBOOK.md) and
    [`deploy/KEYD-INSTALL.md`](../../deploy/KEYD-INSTALL.md).
-2. Open the UI and register **two** passkeys on separate authenticators
+2. Open the UI and register a passkey; a second on a separate device is strongly recommended
    ([operator guide §1](operator.md#1-sign-in-and-step-up)).
 3. Store the recovery kit printed by `tailvault server --init` offline, and prove it works:
    `tailvault recovery verify --db vault.db --kit-file kit.txt`.

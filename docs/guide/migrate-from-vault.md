@@ -8,7 +8,7 @@ with Tailvault leases ([operator guide §6](operator.md#6-leases-postgres-ssh-ce
 
 ## 1. Prepare
 
-1. Tailvault deployed, two passkeys registered, recovery kit stored and verified
+1. Tailvault deployed, passkey registered (two strongly recommended), recovery kit stored and verified
    ([step 1 of the Infisical runbook](migrate-from-infisical.md#1-deploy-tailvault-enroll-yourself-keep-the-kit)).
 2. Operator cookie in a 0600 file ([operator guide](operator.md)) and
    `TAILVAULT_URL=https://tailvault.<tailnet>.ts.net:8443`.

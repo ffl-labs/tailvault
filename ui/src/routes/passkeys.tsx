@@ -46,7 +46,7 @@ export function PasskeysPanel() {
   return (
     <div>
       <p className="mb-3 text-sm text-muted">
-        Operators sign in and approve sensitive actions with passkeys. Keep at least two on separate authenticators: one roaming hardware key (FIDO2, PIN set) and one platform passkey.
+        Operators sign in and approve sensitive actions with passkeys. One is enough to sign in, but we strongly recommend two on separate devices, so losing one does not lock you out. A phone, another computer or a hardware key (FIDO2, PIN set) all work.
       </p>
       <ErrorNote error={list.error} />
       {list.data?.warning && <p role="status" data-testid="passkey-warning" className="mb-3 rounded-md border border-accent/50 px-3 py-2 text-sm text-accent-text">{list.data.warning}</p>}

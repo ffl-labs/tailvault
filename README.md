@@ -95,7 +95,8 @@ passphrase or recovery kit, and never put one on a command line.
    a mode-0600 file without printing it. Run it as a service (deploy/systemd or deploy/compose).
 5. Prepare the server (README step 4), but let me run `tailvault server --data <dir> --init` myself.
    It prints the recovery kit once, and that belongs offline, not in your context. Then start the
-   server as a service and have me register two passkeys at https://<vault-host>:8443/ui/.
+   server as a service and have me register a passkey at https://<vault-host>:8443/ui/.
+   Strongly recommend that I add a second one on another device.
 6. Enroll each agent host (README step 5b) and tell me which request to approve.
 7. Give each agent access that matches my folder layout: the folders it may create secrets in and
    the folders it may use. Either walk me through Agents > Access in the console, or write a policy

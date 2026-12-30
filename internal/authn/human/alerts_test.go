@@ -88,12 +88,11 @@ func TestSecurityAlertsInbox(t *testing.T) {
 		// Cross-site ack is refused.
 		m.wantCode(m.req("POST", "/v1/operator/alerts/ack", alice2Addr, map[string]int64{"seq": 1}, s3, "Sec-Fetch-Site", "cross-site"), 403, contract.CodeNotGranted)
 
-		// Break-glass recovery: all sessions die; after re-registering two keys and
+		// Break-glass recovery: all sessions die; after re-registering a key and
 		// signing in, the recovery alert is there, persistent, until acknowledged.
 		m.wantOK(recoverReq(m, aliceAddr, goodKit))
-		n1, n2 := newSoftKey(t, testRP, testOrigin), newSoftKey(t, testRP, testOrigin)
-		_, uid = m.register(n1, aliceAddr, nil)
-		w, _ := m.register(n2, aliceAddr, nil)
+		n1 := newSoftKey(t, testRP, testOrigin)
+		w, uid := m.register(n1, aliceAddr, nil)
 		m.wantOK(w)
 		_, s4 := m.login(n1, uid, aliceAddr)
 		got = listAlerts(t, m, aliceAddr, s4)

@@ -202,8 +202,8 @@ paths:
       x-stability: experimental
       summary: Start a passkey registration ceremony (operator console)
       description: |
-        Open until the required number of passkeys exist (first-run setup); after that
-        requires an operator session. Added by S17 for the UI; S6 implements.
+        Open until the first passkey exists (first-run setup or an open recovery window);
+        after that it requires an operator session with a fresh step-up. Added by S17 for the UI; S6 implements.
       security: []
       requestBody:
         required: true
@@ -242,7 +242,7 @@ paths:
       operationId: passkeyLoginBegin
       x-stability: experimental
       summary: Start a discoverable-credential passkey login
-      description: 400 `invalid_request` until the required passkeys are registered.
+      description: 400 `invalid_request` until a passkey is registered.
       security: []
       requestBody:
         required: true
@@ -502,7 +502,7 @@ paths:
         5 attempts per minute per peer (429 `rate_limited`). The kit is unwrapped and compared
         with the vault key in constant time. On success all of that operator's passkeys and
         sessions are revoked and a one-time 15-minute registration window opens for that login
-        and node, requiring 2 new passkeys. Audit event `operator.recovery`; ntfy/webhook alert.
+        and node; it closes with the first new passkey. Audit event `operator.recovery`; ntfy/webhook alert.
       security: []
       requestBody:
         required: true
@@ -2751,10 +2751,11 @@ components:
           description: WebAuthn credential JSON (id, rawId, type, response; base64url binary fields).
     PasskeyRegisterFinishResponse:
       type: object
-      required: [registered, required]
+      required: [registered, required, recommended]
       properties:
         registered: { type: integer, description: Passkeys registered so far. }
         required: { type: integer, description: Passkeys required to complete setup. }
+        recommended: { type: integer, description: Passkeys the operator should have; suggest adding more while `registered` is lower. }
     PasskeyInfo:
       type: object
       required: [id, name, fingerprint, created_at, current]
@@ -2787,12 +2788,13 @@ components:
         warning: { type: string, description: Set when fewer than 2 passkeys remain. }
     OperatorRecoveryResult:
       type: object
-      required: [passkeys_revoked, sessions_revoked, registration_expires_at, required]
+      required: [passkeys_revoked, sessions_revoked, registration_expires_at, required, recommended]
       properties:
         passkeys_revoked: { type: integer }
         sessions_revoked: { type: integer }
         registration_expires_at: { type: string, format: date-time }
         required: { type: integer, description: New passkeys that must be registered inside the window. }
+        recommended: { type: integer, description: Passkeys the operator should have; add the rest from a signed-in session. }
     SessionResponse:
       type: object
       required: [token, expires_at]

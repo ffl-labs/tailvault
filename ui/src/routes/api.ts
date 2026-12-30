@@ -438,6 +438,7 @@ export interface OperatorRecovery {
   sessions_revoked: number
   registration_expires_at: string
   required: number
+  recommended: number
 }
 
 /** Break-glass: unauthenticated, the recovery kit is the credential (SEC-7). */

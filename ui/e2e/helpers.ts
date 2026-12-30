@@ -26,26 +26,39 @@ export async function resetMock(page: Page) {
   if (r.status() !== 204) throw new Error('mock reset failed')
 }
 
-/**
- * Real passkey sign-in against the mock: register two passkeys on two virtual
- * authenticators, sign in, then seed the fixture data. The second authenticator is
- * left attached and answers every later step-up ceremony.
- */
-export async function signInWithPasskeys(page: Page, context: BrowserContext, { seed = true } = {}) {
-  await resetMock(page)
-  const first = await addVirtualAuthenticator(context, page)
+/** Register the first passkey on the setup screen, with whatever authenticator is attached. */
+export async function registerFirstPasskey(page: Page, name: string) {
   await page.goto('/ui/register')
-  await page.getByLabel('Passkey name').fill('This laptop')
-  await page.getByRole('button', { name: 'Register passkey 1' }).click()
-  await page.getByText('1 of 2').waitFor()
+  await page.getByLabel('Passkey name').fill(name)
+  await page.getByRole('button', { name: 'Register passkey' }).click()
+  await page.getByTestId('second-passkey-advice').waitFor()
+}
+
+/**
+ * First-run setup as the console recommends it: register one passkey, sign in with it, add a second from Settings on
+ * another virtual authenticator, open Pulse. The second authenticator stays attached and answers every later
+ * ceremony; the session itself was signed in with the first.
+ */
+export async function setUpTwoPasskeys(page: Page, context: BrowserContext, names: [string, string] = ['This laptop', 'Hardware key']) {
+  const first = await addVirtualAuthenticator(context, page)
+  await registerFirstPasskey(page, names[0])
+  await page.getByRole('button', { name: 'Sign in and add a second' }).click()
+  await page.waitForURL(/\/ui\/settings/)
+  await page.getByLabel('Passkey name').waitFor()
   await first.remove()
   const key = await addVirtualAuthenticator(context, page)
-  await page.getByLabel('Passkey name').fill('Hardware key')
-  await page.getByRole('button', { name: 'Register passkey 2' }).click()
-  await page.getByText('2 of 2').waitFor()
-  await page.getByRole('button', { name: 'Continue to sign in' }).click()
-  await page.getByRole('button', { name: 'Sign in with passkey' }).click()
+  await page.getByLabel('Passkey name').fill(names[1])
+  await page.getByRole('button', { name: 'Add passkey' }).click()
+  await page.getByText('Passkey added (2 registered).').waitFor()
+  await page.goto('/ui/')
   await page.getByRole('heading', { name: 'Pulse' }).waitFor()
+  return key
+}
+
+/** Real passkey sign-in against the mock (two passkeys), then seed the fixture data. */
+export async function signInWithPasskeys(page: Page, context: BrowserContext, { seed = true } = {}) {
+  await resetMock(page)
+  const key = await setUpTwoPasskeys(page, context)
   if (seed && (await page.request.post('/__seed')).status() !== 204) throw new Error('seed failed')
   return key
 }

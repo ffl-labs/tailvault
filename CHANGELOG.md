@@ -15,6 +15,14 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+### Changed
+
+- Setup and operator recovery need **one** passkey instead of two, so a hardware key is no longer a prerequisite. The
+  setup screen strongly suggests a second on another device, and Settings → Passkeys keeps reminding you while there is
+  only one. The first passkey now closes unauthenticated registration; adding another needs a signed-in session with a
+  fresh step-up. `POST /v1/auth/passkey/register/finish` and
+  `POST /v1/system/operator-recovery` also return `recommended`.
+
 ## [0.1.1] - 2026-12-29
 
 ### Added

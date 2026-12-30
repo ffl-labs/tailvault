@@ -63,7 +63,7 @@ make ui-test                      # includes the journey
 cd ui && npm run e2e:journey      # the journey alone
 ```
 
-It covers first-run registration of two passkeys, adding a third, removing one with a different passkey
+It covers first-run registration of one passkey plus the suggested second, adding a third, removing one with a different passkey
 (and the old session dying), a wrong then correct kit in the lost-all-passkeys recovery, re-registration,
 and the security-alert inbox (listing, acknowledging). It is not part of `go test ./...`.
 

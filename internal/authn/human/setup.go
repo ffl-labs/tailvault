@@ -40,7 +40,7 @@ func recoveryClosedErr() error {
 
 // setupDone reports whether opID completed first-run setup (RequiredPasskeys
 // registered at some point). The marker survives passkey removals, so removing
-// keys down to one never re-opens unauthenticated registration. Operators
+// keys never re-opens unauthenticated registration. Operators
 // created before SEC-7 have no marker; for them having >= RequiredPasskeys
 // passkeys counts as done (callers check that) and the first removal writes
 // the marker.

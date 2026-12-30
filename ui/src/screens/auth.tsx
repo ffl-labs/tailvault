@@ -5,7 +5,7 @@ import { Fingerprint, ShieldHalf } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
-import { describeError, loginWithPasskey, registerPasskey } from '@/lib/api'
+import { ApiError, describeError, loginWithPasskey, registerPasskey } from '@/lib/api'
 import { recoverOperator } from '@/routes/api'
 import { useTheme } from '@/lib/theme'
 
@@ -59,7 +59,7 @@ export function LoginScreen() {
       <p className="mt-2 text-sm text-muted">
         First time here?{' '}
         <Link to="/register" className="inline-flex min-h-11 items-center text-accent-text underline underline-offset-2 shell:min-h-0">
-          Register passkeys
+          Register a passkey
         </Link>
       </p>
       <p className="mt-2 text-sm text-muted">
@@ -85,15 +85,15 @@ export function RecoverScreen() {
     if (kit.trim()) m.mutate()
   }
   return (
-    <Shell title="Recover access" subtitle="Lost every passkey? Paste your recovery kit. This revokes all your passkeys and sessions, then lets you register two new ones within 15 minutes from this device.">
+    <Shell title="Recover access" subtitle="Lost every passkey? Paste your recovery kit. This revokes all your passkeys and sessions, then lets you register a new one within 15 minutes from this device.">
       {m.data ? (
         <div role="status" className="flex flex-col gap-3 text-sm">
           <p>
-            Recovery done: {m.data.passkeys_revoked} passkey{m.data.passkeys_revoked === 1 ? '' : 's'} and {m.data.sessions_revoked} session{m.data.sessions_revoked === 1 ? '' : 's'} revoked. Register {m.data.required} new passkeys before{' '}
-            <span className="font-mono">{new Date(m.data.registration_expires_at).toLocaleTimeString()}</span>.
+            Recovery done: {m.data.passkeys_revoked} passkey{m.data.passkeys_revoked === 1 ? '' : 's'} and {m.data.sessions_revoked} session{m.data.sessions_revoked === 1 ? '' : 's'} revoked. Register a new passkey before{' '}
+            <span className="font-mono">{new Date(m.data.registration_expires_at).toLocaleTimeString()}</span>. We strongly recommend adding a second one right after.
           </p>
           <Link to="/register" className="inline-flex h-9 max-shell:h-11 items-center justify-center rounded-md bg-accent px-4 text-sm font-medium text-accent-fg">
-            Register new passkeys
+            Register new passkey
           </Link>
         </div>
       ) : (
@@ -127,53 +127,84 @@ export function RecoverScreen() {
   )
 }
 
+/**
+ * First-run setup. One passkey completes it; the screen then strongly recommends a second. The first passkey closes
+ * registration to anyone without a session, so the second is added after signing in, under Settings → Passkeys.
+ */
 export function RegisterScreen() {
   const navigate = useNavigate()
+  const qc = useQueryClient()
   const [name, setName] = useState('')
-  const [progress, setProgress] = useState<{ registered: number; required: number }>({ registered: 0, required: 2 })
-  const m = useMutation({
-    mutationFn: () => registerPasskey(name.trim()),
-    onSuccess: (r) => {
-      setProgress(r)
-      setName('')
+  const register = useMutation({ mutationFn: () => registerPasskey(name.trim()) })
+  const signIn = useMutation({
+    mutationFn: loginWithPasskey,
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['whoami'] })
+      await navigate({ to: '/settings' })
     },
   })
-  const done = progress.registered >= progress.required
+  const progress = register.data
+  const alreadySetUp = register.error instanceof ApiError && register.error.status === 401
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (name.trim()) m.mutate()
+    if (name.trim()) register.mutate()
   }
+  const toLogin = () => navigate({ to: '/login' })
   return (
-    <Shell title="Register passkeys" subtitle="Tailvault needs two passkeys, for example this device and a hardware key, so losing one never locks you out.">
-      <p aria-live="polite" className="mb-4 text-sm">
-        <span className="font-mono">
-          {progress.registered} of {progress.required}
-        </span>{' '}
-        passkeys registered
-      </p>
-      {done ? (
-        <Button className="w-full" onClick={() => navigate({ to: '/login' })}>
-          Continue to sign in
-        </Button>
-      ) : (
+    <Shell title="Register a passkey" subtitle="You need one passkey to sign in. We strongly recommend two, on separate devices.">
+      {!progress ? (
         <form onSubmit={submit} className="flex flex-col gap-3">
           <label htmlFor="pk-name" className="text-sm font-medium">
             Passkey name
           </label>
-          <Input id="pk-name" value={name} onChange={(e) => setName(e.target.value)} placeholder={progress.registered === 0 ? 'This laptop' : 'Hardware key'} autoComplete="off" required />
-          <Button type="submit" disabled={m.isPending || !name.trim()}>
+          <Input id="pk-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="This laptop" autoComplete="off" required maxLength={64} />
+          <Button type="submit" disabled={register.isPending || !name.trim()}>
             <Fingerprint aria-hidden className="size-4" />
-            {m.isPending ? 'Waiting for passkey…' : `Register passkey ${progress.registered + 1}`}
+            {register.isPending ? 'Waiting for passkey…' : 'Register passkey'}
           </Button>
         </form>
+      ) : (
+        <p role="status" className="mb-4 text-sm text-ok">
+          Passkey registered. You can sign in now.
+        </p>
       )}
-      <ErrorLine error={m.error} />
-      <p className="mt-2 text-sm text-muted">
-        Already registered?{' '}
-        <Link to="/login" className="inline-flex min-h-11 items-center text-accent-text underline underline-offset-2 shell:min-h-0">
-          Sign in
-        </Link>
-      </p>
+      {progress && progress.registered < progress.recommended && (
+        <>
+          <div data-testid="second-passkey-advice" className="mb-4 rounded-md border border-accent/50 px-3 py-2 text-sm">
+            <p className="font-medium text-accent-text">Strongly recommended: add a second passkey</p>
+            <p className="mt-1 text-muted">
+              If you lose your only passkey, the recovery kit is the only way back in. A phone, another computer or a password manager works. You do not need a hardware key.
+            </p>
+          </div>
+          <Button className="w-full" onClick={() => signIn.mutate()} disabled={signIn.isPending}>
+            <Fingerprint aria-hidden className="size-4" />
+            {signIn.isPending ? 'Waiting for passkey…' : 'Sign in and add a second'}
+          </Button>
+          <Button variant="ghost" className="mt-2 w-full" onClick={toLogin}>
+            Continue with one passkey
+          </Button>
+        </>
+      )}
+      {progress && progress.registered >= progress.recommended && (
+        <Button className="w-full" onClick={toLogin}>
+          Continue to sign in
+        </Button>
+      )}
+      {alreadySetUp ? (
+        <div role="alert" className="mt-4 text-sm text-bad">
+          This login already has a passkey. Sign in, then add more under Settings → Passkeys.
+        </div>
+      ) : (
+        <ErrorLine error={signIn.error ?? register.error} />
+      )}
+      {!progress && (
+        <p className="mt-2 text-sm text-muted">
+          Already registered?{' '}
+          <Link to="/login" className="inline-flex min-h-11 items-center text-accent-text underline underline-offset-2 shell:min-h-0">
+            Sign in
+          </Link>
+        </p>
+      )}
     </Shell>
   )
 }

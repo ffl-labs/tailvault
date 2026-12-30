@@ -405,7 +405,7 @@ verify` in your routine, and restore only from backups you made.
 | Area | What you must do |
 |---|---|
 | **Tailnet policy** | Use tags, not user-owned nodes, for the vault, keyd and agents. Grant `tailvault.local/cap/agent` only to the agent tags that need it, scoped to profiles, and `tailvault.local/cap/keyd` only from `tag:tailvault` to `tag:tailvault-keyd`. Allow the minimum ports. Turn on Tailnet Lock. Protect the admin console. |
-| **Operator identity** | Set `TAILVAULT_OPERATORS` to your own login. Register at least two passkeys on different authenticators. |
+| **Operator identity** | Set `TAILVAULT_OPERATORS` to your own login. One passkey is required; register a second on a different authenticator (strongly recommended). With only one, losing it means using the recovery kit. |
 | **File permissions** | Data dir `0700`; keyd KEK file `0400` and owned by the keyd service user; agent config dir `0700` and `agent.key`/`session.json` `0600`. The CLI and server create files with these modes; do not loosen them. Do not put secrets in command-line arguments. |
 | **Separate hosts** | Run keyd on different hardware from the vault, and keep keyd backups in a different datastore than vault backups. |
 | **Disk and swap** | Full-disk encryption on vault and keyd hosts; no core dumps from the vault container; encrypted or no swap. |

@@ -62,10 +62,10 @@ func fingerprint(credID []byte) string {
 
 func fewWarning(n int) string {
 	switch {
-	case n >= RequiredPasskeys:
+	case n >= RecommendedPasskeys:
 		return ""
 	case n == 1:
-		return "Only 1 passkey remains. If you lose it you must use the recovery kit to regain access; register another passkey now."
+		return "Only 1 passkey is registered. If you lose it, the recovery kit is the only way back in. Add a second passkey on a different device."
 	default:
 		return "No passkeys remain."
 	}
@@ -129,7 +129,7 @@ func (s *Service) ListPasskeys(r *http.Request) (PasskeyList, error) {
 	if err != nil {
 		return PasskeyList{}, contract.NewProblem(contract.CodeInternal, "")
 	}
-	out := PasskeyList{Passkeys: make([]PasskeyInfo, 0, len(pks)), Recommended: RequiredPasskeys, Warning: fewWarning(len(pks))}
+	out := PasskeyList{Passkeys: make([]PasskeyInfo, 0, len(pks)), Recommended: RecommendedPasskeys, Warning: fewWarning(len(pks))}
 	for _, pk := range pks {
 		out.Passkeys = append(out.Passkeys, info(pk, sess.CredID))
 	}
@@ -227,7 +227,7 @@ func (s *Service) RemovePasskey(r *http.Request, id string) (RemoveResult, error
 			return err
 		}
 		// The operator completed setup (it has a session), so keep registration
-		// session-gated even if the count drops below RequiredPasskeys.
+		// session-gated whatever the remaining count is.
 		if err := tx.PutSystem(ctx, setupDoneKey(c.OperatorID), []byte{1}); err != nil {
 			return err
 		}

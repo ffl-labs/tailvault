@@ -129,15 +129,25 @@ func (e *env) register(k *softKey, remote string, cookie *http.Cookie) (*httptes
 	return e.do("/v1/auth/passkey/register/finish", remote, map[string]any{"challenge_id": b.ChallengeID, "credential": cred}, cookie), uid
 }
 
+// addSecond registers k2 the way the console does: signed in with k1. The
+// temporary session is logged out again, so callers start without sessions.
+func (e *env) addSecond(k1, k2 *softKey, uid []byte, remote string) {
+	e.t.Helper()
+	w, ck := e.login(k1, uid, remote)
+	e.wantOK(w)
+	w, _ = e.register(k2, remote, ck)
+	e.wantOK(w)
+	e.wantOK(e.do("/v1/auth/logout", remote, struct{}{}, ck))
+}
+
 // setup registers two passkeys for alice and returns them and her user handle.
 func (e *env) setup() (k1, k2 *softKey, uid []byte) {
 	e.t.Helper()
 	k1, k2 = newSoftKey(e.t, testRP, testOrigin), newSoftKey(e.t, testRP, testOrigin)
 	w, uid := e.register(k1, aliceAddr, nil)
 	e.wantOK(w)
-	w, _ = e.register(k2, aliceAddr, nil)
-	e.wantOK(w)
-	return
+	e.addSecond(k1, k2, uid, aliceAddr)
+	return k1, k2, uid
 }
 
 func (e *env) login(k *softKey, uid []byte, remote string) (*httptest.ResponseRecorder, *http.Cookie) {
@@ -211,13 +221,11 @@ func TestBobCannotUseAlicesPasskey(t *testing.T) {
 	k1, _, uid := e.setup()
 	// Bob has no passkeys, so he cannot begin at all.
 	e.wantCode(e.do("/v1/auth/passkey/login/begin", bobAddr, struct{}{}, nil), 400, contract.CodeInvalidRequest)
-	// Give bob two passkeys of his own; alice's key from bob's node still fails.
-	for i := 0; i < 2; i++ {
-		w, _ := e.register(newSoftKey(t, testRP, testOrigin), bobAddr, nil)
-		e.wantOK(w)
-	}
+	// Give bob a passkey of his own; alice's key from bob's node still fails.
+	w, _ := e.register(newSoftKey(t, testRP, testOrigin), bobAddr, nil)
+	e.wantOK(w)
 	b := e.begin("/v1/auth/passkey/login/begin", bobAddr, struct{}{}, nil)
-	w := e.do("/v1/auth/passkey/login/finish", bobAddr, map[string]any{"challenge_id": b.ChallengeID, "credential": k1.get(b.Options, uid)}, nil)
+	w = e.do("/v1/auth/passkey/login/finish", bobAddr, map[string]any{"challenge_id": b.ChallengeID, "credential": k1.get(b.Options, uid)}, nil)
 	e.wantCode(w, 403, contract.CodeNotGranted)
 }
 
@@ -234,50 +242,53 @@ func TestRemovedOperatorLosesSession(t *testing.T) {
 	}
 }
 
-// ---- acceptance: second passkey enforced at init -------------------------------
+// ---- acceptance: one passkey completes setup, a second is recommended ---------
 
-func TestSecondPasskeyEnforcedAtInit(t *testing.T) {
+func TestOnePasskeyCompletesSetup(t *testing.T) {
 	e := newEnv(t)
-	login := func() *httptest.ResponseRecorder {
-		return e.do("/v1/auth/passkey/login/begin", aliceAddr, struct{}{}, nil)
-	}
-	e.wantCode(login(), 400, contract.CodeInvalidRequest) // zero passkeys
+	e.wantCode(e.do("/v1/auth/passkey/login/begin", aliceAddr, struct{}{}, nil), 400, contract.CodeInvalidRequest) // zero passkeys
+
+	// A second ceremony is already pending when the first passkey lands.
+	pending := e.begin("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "pending"}, nil)
 
 	k1 := newSoftKey(t, testRP, testOrigin)
 	w, uid := e.register(k1, aliceAddr, nil)
 	e.wantOK(w)
 	var rr RegisterResult
 	_ = json.Unmarshal(w.Body.Bytes(), &rr)
-	if rr.Registered != 1 || rr.Required != 2 {
+	if rr != (RegisterResult{Registered: 1, Required: 1, Recommended: 2}) {
 		t.Fatalf("got %+v", rr)
 	}
-	// One passkey is not enough: login is refused, so no session exists.
-	e.wantCode(login(), 400, contract.CodeInvalidRequest)
+
+	// The first passkey closes unauthenticated registration, for new
+	// ceremonies and for the one begun before it.
+	e.wantCode(e.do("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "x"}, nil), 401, contract.CodeSessionExpired)
+	evil := newSoftKey(t, testRP, testOrigin)
+	e.wantCode(e.do("/v1/auth/passkey/register/finish", aliceAddr, map[string]any{"challenge_id": pending.ChallengeID, "credential": evil.create(pending.Options)}, nil), 401, contract.CodeSessionExpired)
+
+	// One passkey signs in, and that session can add the recommended second.
+	lw, ck := e.login(k1, uid, aliceAddr)
+	if lw.Code != 204 || ck == nil {
+		t.Fatalf("login with one passkey: %d %s", lw.Code, lw.Body.String())
+	}
 
 	// The same authenticator cannot be registered twice to fake a second key.
-	b := e.begin("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "dup"}, nil)
-	w = e.do("/v1/auth/passkey/register/finish", aliceAddr, map[string]any{"challenge_id": b.ChallengeID, "credential": k1.create(b.Options)}, nil)
+	b := e.begin("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "dup"}, ck)
+	w = e.do("/v1/auth/passkey/register/finish", aliceAddr, map[string]any{"challenge_id": b.ChallengeID, "credential": k1.create(b.Options)}, ck)
 	if w.Code/100 == 2 {
 		t.Fatalf("duplicate credential accepted: %s", w.Body.String())
 	}
-	e.wantCode(login(), 400, contract.CodeInvalidRequest)
 
 	k2 := newSoftKey(t, testRP, testOrigin)
-	w, _ = e.register(k2, aliceAddr, nil)
+	w, _ = e.register(k2, aliceAddr, ck)
 	e.wantOK(w)
 	_ = json.Unmarshal(w.Body.Bytes(), &rr)
 	if rr.Registered != 2 {
 		t.Fatalf("got %+v", rr)
 	}
-	if lw, ck := e.login(k1, uid, aliceAddr); lw.Code != 204 || ck == nil {
-		t.Fatalf("login after setup: %d %s", lw.Code, lw.Body.String())
-	}
 	if lw, ck := e.login(k2, uid, aliceAddr); lw.Code != 204 || ck == nil {
 		t.Fatalf("login with 2nd key: %d %s", lw.Code, lw.Body.String())
 	}
-
-	// Setup is closed: registering a third passkey needs a session...
-	e.wantCode(e.do("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "x"}, nil), 401, contract.CodeSessionExpired)
 }
 
 func TestThirdPasskeyNeedsSessionAndStepUp(t *testing.T) {

@@ -17,9 +17,11 @@ type RecoveryResult struct {
 	PasskeysRevoked int `json:"passkeys_revoked"`
 	SessionsRevoked int `json:"sessions_revoked"`
 	// RegistrationExpiresAt closes the one-time registration window, which is
-	// bound to this login and node and needs Required new passkeys.
+	// bound to this login and node and closes after Required new passkeys.
 	RegistrationExpiresAt time.Time `json:"registration_expires_at"`
 	Required              int       `json:"required"`
+	// Recommended is how many passkeys the operator should end up with.
+	Recommended int `json:"recommended"`
 }
 
 // Recover is the break-glass for an operator who lost every passkey. It is
@@ -104,7 +106,7 @@ func (s *Service) Recover(r *http.Request, kit string) (RecoveryResult, error) {
 		if err := tx.PutSystem(ctx, recoveryKey(login), rec); err != nil {
 			return err
 		}
-		res = RecoveryResult{PasskeysRevoked: len(pks), SessionsRevoked: n, RegistrationExpiresAt: exp, Required: RequiredPasskeys}
+		res = RecoveryResult{PasskeysRevoked: len(pks), SessionsRevoked: n, RegistrationExpiresAt: exp, Required: RequiredPasskeys, Recommended: RecommendedPasskeys}
 		return nil
 	})
 	if err != nil {

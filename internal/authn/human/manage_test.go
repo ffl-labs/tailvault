@@ -332,13 +332,10 @@ func mustList(t *testing.T, st contract.Store) []contract.Passkey {
 func TestDeleteOtherOperatorsPasskeyIs404(t *testing.T) {
 	m := newMenv(t, fakes.NewStore())
 	k1, k2, uid := m.setup()
-	var bobKeys []*softKey
-	for i := 0; i < 2; i++ {
-		bk := newSoftKey(t, testRP, testOrigin)
-		b := m.begin("/v1/auth/passkey/register/begin", bobAddr, map[string]string{"name": "b"}, nil)
-		m.wantOK(m.do("/v1/auth/passkey/register/finish", bobAddr, map[string]any{"challenge_id": b.ChallengeID, "credential": bk.create(b.Options)}, nil))
-		bobKeys = append(bobKeys, bk)
-	}
+	bobKeys := []*softKey{newSoftKey(t, testRP, testOrigin), newSoftKey(t, testRP, testOrigin)}
+	bw, buid := m.register(bobKeys[0], bobAddr, nil)
+	m.wantOK(bw)
+	m.addSecond(bobKeys[0], bobKeys[1], buid, bobAddr)
 	_, ck := m.login(k1, uid, aliceAddr)
 	m.stepUpWith(k2, uid, aliceAddr, ck)
 	m.wantCode(m.req("DELETE", "/v1/operator/passkeys/pk_unknown", aliceAddr, nil, ck), 404, contract.CodeNotFound)
@@ -484,12 +481,9 @@ func TestRecoveryRevokesEverythingAndOpensBoundWindow(t *testing.T) {
 		_, s2 := m.login(k2, uid, alice2Addr)
 		// Bob is unaffected by alice's recovery.
 		bk1, bk2 := newSoftKey(t, testRP, testOrigin), newSoftKey(t, testRP, testOrigin)
-		for _, k := range []*softKey{bk1, bk2} {
-			b := m.begin("/v1/auth/passkey/register/begin", bobAddr, map[string]string{"name": "b"}, nil)
-			m.wantOK(m.do("/v1/auth/passkey/register/finish", bobAddr, map[string]any{"challenge_id": b.ChallengeID, "credential": k.create(b.Options)}, nil))
-		}
-		buid := []byte(nil)
-		_ = buid
+		bw, buid := m.register(bk1, bobAddr, nil)
+		m.wantOK(bw)
+		m.addSecond(bk1, bk2, buid, bobAddr)
 
 		// A ceremony begun before recovery cannot complete after it.
 		pre := m.begin("/v1/auth/passkey/stepup/begin", aliceAddr, struct{}{}, s1)
@@ -498,7 +492,7 @@ func TestRecoveryRevokesEverythingAndOpensBoundWindow(t *testing.T) {
 		m.wantOK(w)
 		var res RecoveryResult
 		_ = json.Unmarshal(w.Body.Bytes(), &res)
-		if res.PasskeysRevoked != 2 || res.SessionsRevoked != 2 || res.Required != RequiredPasskeys {
+		if res.PasskeysRevoked != 2 || res.SessionsRevoked != 2 || res.Required != 1 || res.Recommended != 2 {
 			t.Fatalf("result = %+v", res)
 		}
 		if want := m.clk.Now().Add(RecoveryWindow).UTC(); !res.RegistrationExpiresAt.Equal(want) {
@@ -539,21 +533,14 @@ func TestRecoveryRevokesEverythingAndOpensBoundWindow(t *testing.T) {
 		nk1 := newSoftKey(t, testRP, testOrigin)
 		m.wantCode(m.do("/v1/auth/passkey/register/finish", alice2Addr, map[string]any{"challenge_id": nb.ChallengeID, "credential": nk1.create(nb.Options)}, nil), 400, contract.CodeInvalidRequest)
 
-		// Two registrations from the bound node, then the window is shut.
+		// One registration from the bound node, then the window is shut.
 		m.clk.Advance(5 * time.Minute)
-		w, _ = m.register(nk1, aliceAddr, nil)
+		w, nuid := m.register(nk1, aliceAddr, nil)
 		m.wantOK(w)
-		// Still incomplete: login is not possible with 1 of 2.
-		m.wantCode(m.do("/v1/auth/passkey/login/begin", aliceAddr, struct{}{}, nil), 400, contract.CodeInvalidRequest)
-		nk2 := newSoftKey(t, testRP, testOrigin)
-		w, nuid := m.register(nk2, aliceAddr, nil)
-		m.wantOK(w)
-		m.wantCode(m.req("POST", "/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "third"}, nil), 401, contract.CodeSessionExpired)
+		m.wantCode(m.req("POST", "/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "second"}, nil), 401, contract.CodeSessionExpired)
 		if w, ck := m.login(nk1, nuid, aliceAddr); w.Code != 204 || ck == nil {
-			t.Fatalf("login with new passkeys: %d %s", w.Code, w.Body.String())
+			t.Fatalf("login with the new passkey: %d %s", w.Code, w.Body.String())
 		}
-		_ = bk1
-		_ = bk2
 	})
 }
 
@@ -563,29 +550,22 @@ func TestRecoveryWindowExpiresAfter15Minutes(t *testing.T) {
 		m.setup()
 		m.wantOK(recoverReq(m, aliceAddr, goodKit))
 
-		// One registration inside the window...
+		// A ceremony begun inside the window cannot finish after the deadline ...
 		m.clk.Advance(14 * time.Minute)
-		w, _ := m.register(newSoftKey(t, testRP, testOrigin), aliceAddr, nil)
-		m.wantOK(w)
-		// ... a begun ceremony cannot finish after the deadline ...
 		nb := m.begin("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "late"}, nil)
-		nk := newSoftKey(t, testRP, testOrigin)
-		cred := nk.create(nb.Options)
+		cred := newSoftKey(t, testRP, testOrigin).create(nb.Options)
 		m.clk.Advance(2 * time.Minute)
 		m.wantCode(m.do("/v1/auth/passkey/register/finish", aliceAddr, map[string]any{"challenge_id": nb.ChallengeID, "credential": cred}, nil), 403, contract.CodeNotGranted)
 		// ... a new one cannot begin ...
 		m.wantCode(m.do("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "late"}, nil), 403, contract.CodeNotGranted)
-		// ... and the half-registered operator stays locked out (no
-		// first-run fallback): only another recovery re-opens registration.
+		// ... and the operator stays locked out (no first-run fallback): only
+		// another recovery re-opens registration.
 		m.wantCode(m.do("/v1/auth/passkey/login/begin", aliceAddr, struct{}{}, nil), 400, contract.CodeInvalidRequest)
-		if len(mustList(t, st)) != 1 {
+		if len(mustList(t, st)) != 0 {
 			t.Fatal("late registration stored")
 		}
-		m.wantOK(recoverReq(m, aliceAddr, goodKit)) // fresh window, previous partial key revoked
-		if len(mustList(t, st)) != 0 {
-			t.Fatal("recovery must revoke partial registrations too")
-		}
-		w, _ = m.register(newSoftKey(t, testRP, testOrigin), aliceAddr, nil)
+		m.wantOK(recoverReq(m, aliceAddr, goodKit)) // fresh window
+		w, _ := m.register(newSoftKey(t, testRP, testOrigin), aliceAddr, nil)
 		m.wantOK(w)
 	})
 }
@@ -650,6 +630,45 @@ func TestLimiterWindowAndPeerCap(t *testing.T) {
 	if len(l.hits) > recoveryPeers+1 {
 		t.Fatalf("peers tracked = %d", len(l.hits))
 	}
+}
+
+// An operator who stopped at 1 of 2 passkeys under the old two-passkey rule has
+// no done marker. They can sign in, open registration is shut, and they are
+// still told to add a second passkey.
+func TestOnePasskeyBeforeUpgrade(t *testing.T) {
+	forStores(t, func(t *testing.T, st contract.Store) {
+		m := newMenv(t, st)
+		k1 := newSoftKey(t, testRP, testOrigin)
+		w, uid := m.register(k1, aliceAddr, nil)
+		m.wantOK(w)
+		op, err := st.GetOperatorByLogin(context.Background(), "alice@example.com")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Anything but {1} reads as "not done", like the missing marker.
+		if err := st.PutSystem(context.Background(), setupDoneKey(op.ID), []byte{0}); err != nil {
+			t.Fatal(err)
+		}
+		m.wantCode(m.do("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "x"}, nil), 401, contract.CodeSessionExpired)
+
+		lw, ck := m.login(k1, uid, aliceAddr)
+		m.wantOK(lw)
+		w = m.req("GET", "/v1/operator/passkeys", aliceAddr, nil, ck)
+		m.wantOK(w)
+		var list PasskeyList
+		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+			t.Fatal(err)
+		}
+		if len(list.Passkeys) != 1 || list.Recommended != 2 || list.Warning == "" {
+			t.Fatalf("list = %+v", list)
+		}
+		if w := m.req("DELETE", "/v1/operator/passkeys/"+m.pkID(k1), aliceAddr, nil, ck); w.Code/100 == 2 {
+			t.Fatal("the last passkey was removed")
+		}
+		// Adding the second needs a fresh step-up, not just a session.
+		m.clk.Advance(6 * time.Minute)
+		m.wantCode(m.do("/v1/auth/passkey/register/begin", aliceAddr, map[string]string{"name": "x"}, ck), 401, contract.CodeStepUpRequired)
+	})
 }
 
 // Sessions created before the cred_id columns existed cannot be attributed to

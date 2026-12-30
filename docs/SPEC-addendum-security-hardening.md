@@ -68,7 +68,8 @@ Extends SPEC §5 (Humans) and §6 (Settings); the `sessions` table of the data m
   passkeys exist. It accepts the recovery kit from a user-owned node whose login is in `operators`,
   only while unsealed, at 5 attempts per minute per peer. The kit is unwrapped and compared with the
   vault key in constant time. On success all of the operator's passkeys and sessions are revoked and a
-  one-time 15-minute registration window opens for that login on that node only.
+  one-time 15-minute registration window opens for that login on that node only; the first new passkey
+  closes it.
 - **Audit and alerts.** Every action writes an audit event (`operator.passkey.added|renamed|removed`,
   `operator.sessions.revoked_others`, `operator.recovery`). Removal, sign-out-everywhere and recovery
   also go to ntfy / the webhook. The console inbox (`GET /v1/operator/alerts`,

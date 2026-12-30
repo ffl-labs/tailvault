@@ -29,6 +29,9 @@ type BeginResult struct {
 type RegisterResult struct {
 	Registered int `json:"registered"`
 	Required   int `json:"required"`
+	// Recommended is how many passkeys the operator should have; the console
+	// suggests adding more until Registered reaches it.
+	Recommended int `json:"recommended"`
 }
 
 // opUser adapts an operator and its stored passkeys to webauthn.User.
@@ -250,12 +253,12 @@ func (s *Service) RegisterFinish(r *http.Request, challengeID string, credential
 		}
 		if len(existing)+1 >= RequiredPasskeys {
 			// Setup is complete: from now on registering needs a session even
-			// if passkeys are later removed down to one.
+			// if passkeys are later removed.
 			if err := tx.PutSystem(ctx, setupDoneKey(op.ID), []byte{1}); err != nil {
 				return err
 			}
 		}
-		result = RegisterResult{Registered: len(existing) + 1, Required: RequiredPasskeys}
+		result = RegisterResult{Registered: len(existing) + 1, Required: RequiredPasskeys, Recommended: RecommendedPasskeys}
 		return nil
 	})
 	if err != nil {
@@ -275,7 +278,7 @@ func (s *Service) RegisterFinish(r *http.Request, challengeID string, credential
 }
 
 // LoginBegin starts a discoverable-credential login. It is refused unless the
-// node is an operator node and that operator has all RequiredPasskeys
+// node is an operator node and that operator has RequiredPasskeys
 // registered (invalid_request until setup completes).
 func (s *Service) LoginBegin(r *http.Request) (BeginResult, error) {
 	node, err := s.operatorNode(r)
@@ -312,7 +315,7 @@ func (s *Service) setupComplete(ctx context.Context, login string) error {
 		done = n >= RequiredPasskeys || s.setupDone(ctx, s.cfg.Store, op.ID)
 	}
 	if !done || n < 1 {
-		return contract.Problemf(contract.CodeInvalidRequest, "setup incomplete: %d of %d passkeys registered", n, RequiredPasskeys)
+		return contract.Problemf(contract.CodeInvalidRequest, "setup incomplete: register a passkey first (%d of %d required)", n, RequiredPasskeys)
 	}
 	return nil
 }

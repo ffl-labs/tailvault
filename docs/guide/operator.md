@@ -38,9 +38,12 @@ session.
    `TAILVAULT_OPERATORS`. A request from any other node is refused before the passkey is
    even asked for.
 2. Open `https://tailvault.<tailnet>.ts.net:8443/ui/` and sign in with a passkey.
-3. The first time (right after `tailvault server --init`) register **two** passkeys on
-   separate authenticators, for example a laptop and a hardware key. Add more later under
-   **Settings → Passkeys**.
+3. The first time (right after `tailvault server --init`) register a passkey. One is enough to sign
+   in and no hardware key is needed, but **we strongly recommend a second** on a separate device (a
+   phone, another computer or a hardware key): with only one, losing it means using the recovery kit.
+   The setup screen offers this right away: you sign in with the first passkey and land on
+   **Settings → Passkeys**, where you add the second (now or later). The first passkey closes open
+   registration, so adding any other needs you signed in.
 4. When an action needs step-up, the UI asks for your passkey again. The assertion is good
    for 5 minutes. If the page shows `step_up_required`, just repeat the action after the prompt.
 
@@ -92,7 +95,7 @@ so an authenticator must be:
 **U2F-only keys (older FIDO U2F security keys) will not work**: they have no discoverable credentials and
 no user verification.
 
-Recommended: register **at least two**, with one **roaming hardware key** (YubiKey 5 / Bio, Feitian, Token2
+One is required. Strongly recommended: register **at least two**, ideally one **roaming hardware key** (YubiKey 5 / Bio, Feitian, Token2
 and similar) and one **platform passkey** (Windows Hello, Touch ID / iCloud Keychain, Android / Google
 Password Manager). The hardware key survives the loss of a laptop or phone; the platform passkey is the
 everyday one. Keep a third on a second hardware key in a safe if you can.
@@ -107,9 +110,9 @@ If no passkey is left, use the recovery kit (the one `tailvault server --init` p
 2. Paste the kit. The server unwraps `mk_wrapped_recovery` and compares the result with the vault key in
    constant time. At most 5 attempts per minute per device (like unseal). The vault must be unsealed.
 3. On success **all of your passkeys and sessions are revoked** and a **one-time, 15-minute registration
-   window** opens for your login on **that node only**. Register two new passkeys on that device. The window
-   closes after two registrations or 15 minutes, whichever comes first; if it lapses with fewer than two, run
-   recovery again.
+   window** opens for your login on **that node only**. Register a new passkey on that device. The window
+   closes after that registration or 15 minutes, whichever comes first; if it lapses unused, run recovery
+   again. Then sign in and add a second passkey.
 4. The attempt is audited (`operator.recovery`, decision `deny` for a wrong kit, `allow` for a good one, with
    node and peer) and, on success, an alert goes to ntfy / the webhook. If you did not do it, treat the
    vault as compromised and [replace the kit](#11-break-glass-with-the-recovery-kit).

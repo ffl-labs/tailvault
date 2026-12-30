@@ -78,7 +78,8 @@ docker compose -f compose.sidecar.yaml exec tailvault /usr/local/bin/tailvault s
 `docker compose run --rm vault server --init` **before** the first `up`, see `deploy/compose/README.md`.)
 It wraps a new master key under keyd and prints the **recovery kit once**, so store it offline. Then
 restart the service if the console still shows sealed. Open `https://tailvault.<tailnet>.ts.net:8443/ui/`
-from an operator device and enroll two passkeys.
+from an operator device and register a passkey. A second one on another device is strongly recommended:
+with only one, losing it means using the recovery kit.
 
 ## 6. Acceptance A: a fresh deploy reaches unsealed with no human action
 
@@ -115,14 +116,14 @@ login is in `TAILVAULT_OPERATORS`; the vault must be unsealed):
    https://tailvault.<tailnet>.ts.net:8443/v1/system/operator-recovery -H 'Content-Type: application/json'
    --data-binary @-`, from that node.)
 2. The server revokes all of that operator's passkeys and sessions and opens a one-time 15-minute
-   registration window bound to that login **and node**. Register two new passkeys from the same device
-   (a hardware key with a PIN set plus a platform passkey; see docs/guide/operator.md).
+   registration window bound to that login **and node**. Register a new passkey from the same device,
+   which closes the window, then sign in and add a second one (strongly recommended; see
+   docs/guide/operator.md).
 3. Limits: 5 attempts per minute per peer. A wrong kit is audited as `operator.recovery` with
    decision `deny`; success writes `operator.recovery` (`allow`, with node and peer) and fires
    ntfy / the webhook. Treat an unexpected `operator.recovery` event as a compromise: regenerate the kit
    (`tailvault recovery regenerate`) and review the audit log.
-4. If the window lapses with fewer than two passkeys registered, repeat recovery (it revokes the partial
-   registrations and opens a fresh window). Nothing else re-opens registration.
+4. If the window lapses before a passkey is registered, repeat recovery (it opens a fresh window). Nothing else re-opens registration.
 
 ## Sealed with "unwrapped key does not match this vault"
 

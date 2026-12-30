@@ -1,22 +1,13 @@
 import { expect, request, test } from '@playwright/test'
-import { addVirtualAuthenticator } from '../e2e/helpers'
+import { addVirtualAuthenticator, registerFirstPasskey, setUpTwoPasskeys } from '../e2e/helpers'
 
 // Against the throwaway vault in e2e/passkeyjourney (see playwright.journey.config.ts).
 // Journey: add a third key -> remove one using a different key -> the old session
-// dies -> recovery with the kit -> re-register 2.
+// dies -> recovery with the kit -> re-register one, then a second from Settings.
 test('add third key, remove one with another key, old session dies, recover with kit, re-register', async ({ page, context, baseURL }) => {
-  // --- first-run setup: two passkeys on two authenticators, then sign in with the second.
-  const a = await addVirtualAuthenticator(context, page)
-  await page.goto('/ui/register')
-  await page.getByLabel('Passkey name').fill('Laptop')
-  await page.getByRole('button', { name: 'Register passkey 1' }).click()
-  await expect(page.getByText('1 of 2')).toBeVisible()
-  await a.remove()
-  const b = await addVirtualAuthenticator(context, page)
-  await page.getByLabel('Passkey name').fill('Hardware key')
-  await page.getByRole('button', { name: 'Register passkey 2' }).click()
-  await expect(page.getByText('2 of 2')).toBeVisible()
-  await page.getByRole('button', { name: 'Continue to sign in' }).click()
+  // --- first-run setup: one passkey, then the suggested second one; then sign in with the second.
+  const b = await setUpTwoPasskeys(page, context, ['Laptop', 'Hardware key'])
+  await page.getByRole('button', { name: 'Sign out' }).click()
   await page.getByRole('button', { name: 'Sign in with passkey' }).click()
   await expect(page.getByRole('heading', { name: 'Pulse' })).toBeVisible()
 
@@ -72,20 +63,14 @@ test('add third key, remove one with another key, old session dies, recover with
   await page.getByRole('button', { name: 'Sign in with passkey' }).click()
   await expect(page.getByRole('alert')).not.toBeEmpty()
 
-  // --- re-register two new passkeys inside the window.
-  await page.goto('/ui/register')
-  await expect(page.getByText('0 of 2')).toBeVisible()
+  // --- re-register inside the window: one new passkey is enough to get back in, and it closes the window.
   await c.remove()
   const d = await addVirtualAuthenticator(context, page)
-  await page.getByLabel('Passkey name').fill('New key 1')
-  await page.getByRole('button', { name: 'Register passkey 1' }).click()
-  await expect(page.getByText('1 of 2')).toBeVisible()
-  await d.remove()
-  await addVirtualAuthenticator(context, page)
-  await page.getByLabel('Passkey name').fill('New key 2')
-  await page.getByRole('button', { name: 'Register passkey 2' }).click()
-  await expect(page.getByText('2 of 2')).toBeVisible()
-  await page.getByRole('button', { name: 'Continue to sign in' }).click()
+  await registerFirstPasskey(page, 'New key 1')
+  const late = await request.newContext({ baseURL })
+  expect((await late.post('/v1/auth/passkey/register/begin', { data: { name: 'late' } })).status()).toBe(401)
+  await late.dispose()
+  await page.getByRole('button', { name: 'Continue with one passkey' }).click()
   await page.getByRole('button', { name: 'Sign in with passkey' }).click()
   await expect(page.getByRole('heading', { name: 'Pulse' })).toBeVisible()
 
@@ -103,9 +88,16 @@ test('add third key, remove one with another key, old session dies, recover with
   await page.reload()
   await expect(alerts).toHaveCount(0)
 
-  // Only the two new passkeys exist; the window is closed again.
+  // Only the new passkey exists. Settings keeps suggesting a second until there is one.
   await page.goto('/ui/settings')
+  await expect(page.getByTestId('passkey-row')).toHaveCount(1)
+  await expect(page.getByTestId('passkey-warning')).toContainText('Only 1 passkey')
+  await d.remove()
+  await addVirtualAuthenticator(context, page)
+  await page.getByLabel('Passkey name').fill('New key 2')
+  await page.getByRole('button', { name: 'Add passkey' }).click()
   await expect(page.getByTestId('passkey-row')).toHaveCount(2)
+  await expect(page.getByTestId('passkey-warning')).toHaveCount(0)
   await expect(page.getByTestId('passkey-row').filter({ hasText: 'New key' })).toHaveCount(2)
   expect(await replay('/v1/operator/passkeys')).toBe(401)
   const anon = await request.newContext({ baseURL })

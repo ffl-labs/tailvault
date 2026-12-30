@@ -3,7 +3,7 @@
 
 // Package human implements operator (human) authentication for Tailvault
 // (SPEC §4 "Humans", slice S6): WebAuthn passkeys with discoverable
-// credentials, a two-passkey minimum at init, an operator-node check via
+// credentials (one required, two recommended), an operator-node check via
 // Tailscale WhoIs, a __Host- session cookie (12h idle / 24h absolute) and
 // passkey step-up (fresh assertion within contract.StepUpTTL).
 //
@@ -43,8 +43,13 @@ import (
 
 const (
 	// RequiredPasskeys is how many passkeys an operator must register before
-	// login is possible (SPEC §4: a second one, e.g. a hardware key).
-	RequiredPasskeys = 2
+	// login is possible. One is enough, so nobody needs a hardware key to
+	// start. The first passkey also closes unauthenticated registration: a
+	// second one is added from a signed-in session.
+	RequiredPasskeys = 1
+	// RecommendedPasskeys is how many the console urges an operator to keep, on
+	// separate authenticators, so losing one does not mean using the kit.
+	RecommendedPasskeys = 2
 	// IdleTimeout and AbsoluteTimeout bound an operator session.
 	IdleTimeout     = 12 * time.Hour
 	AbsoluteTimeout = 24 * time.Hour
