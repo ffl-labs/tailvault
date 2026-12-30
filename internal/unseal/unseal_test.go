@@ -31,6 +31,7 @@ type keydRig struct {
 	hs    *httptest.Server
 	srv   *keyd.Server
 	clock *fakes.Clock
+	id    *fakes.IdentityResolver
 }
 
 func newKeyd(t *testing.T) *keydRig {
@@ -49,7 +50,7 @@ func newKeyd(t *testing.T) *keydRig {
 	}
 	hs := httptest.NewServer(srv)
 	t.Cleanup(hs.Close)
-	return &keydRig{hs, srv, clock}
+	return &keydRig{hs, srv, clock, id}
 }
 
 func newManager(ks contract.KeyService, store SystemStore, ring *crypto.Keyring) *Manager {
@@ -544,4 +545,41 @@ func TestStatusCarriesKeydSealAndMode(t *testing.T) {
 			t.Fatalf("json: %s", b)
 		}
 	}
+}
+
+// keyd binds the wrapped key to the wrapping node. A vault that rejoined as a
+// different node is refused with invalid_request; the sealed reason must say
+// the node may have changed and name the re-wrap route.
+func TestSealedReasonNamesNodeChange(t *testing.T) {
+	k := newKeyd(t)
+	store, _ := bootedVault(t, k)
+	k.id.Set(netip.MustParseAddr("127.0.0.1"), contract.Caller{
+		Kind: contract.CallerServer, NodeID: "n2", Tags: []string{contract.TagServer},
+		Caps: map[string][]json.RawMessage{contract.CapKeyd: {json.RawMessage(`{"unwrap":true}`)}},
+	})
+	m := newManager(keyd.NewClient(k.hs.URL, nil), store, crypto.NewKeyring())
+	if err := m.TryKeyd(context.Background()); err == nil {
+		t.Fatal("different node must not unwrap")
+	}
+	r := m.Status().SealReason
+	for _, want := range []string{"keyd refused unwrap: invalid_request", "different node", "/v1/system/keyd-rewrap"} {
+		if !strings.Contains(r, want) {
+			t.Fatalf("reason %q lacks %q", r, want)
+		}
+	}
+	// Other refusals keep the short reason.
+	m2 := newManager(&refusing{code: contract.CodeRateLimited}, store, crypto.NewKeyring())
+	_ = m2.TryKeyd(context.Background())
+	if r := m2.Status().SealReason; strings.Contains(r, "different node") {
+		t.Fatalf("hint on unrelated refusal: %q", r)
+	}
+}
+
+type refusing struct {
+	contract.KeyService
+	code contract.ErrorCode
+}
+
+func (r *refusing) Unwrap(context.Context, []byte) ([]byte, error) {
+	return nil, contract.NewProblem(r.code, "x")
 }

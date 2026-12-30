@@ -43,6 +43,12 @@ const (
 	ReasonBooting         = "starting"
 	ReasonKeydUnreachable = "keyd unreachable"
 	ReasonNotInitialized  = "not initialized"
+
+	// NodeChangedHint is appended when keyd answers invalid_request to an
+	// unwrap. keyd binds the wrapped key to the node that wrapped it, so the
+	// usual cause is that the vault rejoined the tailnet as a different node
+	// (device deleted, or the tsnet state directory lost or replaced).
+	NodeChangedHint = " (the vault may have joined as a different node: keyd wrapped the key for the previous node. Unseal with the recovery kit, then re-wrap it for this node with 'tailvault rewrap-keyd', POST /v1/system/keyd-rewrap)"
 )
 
 // Manager owns the seal state.
@@ -292,6 +298,9 @@ func (m *Manager) TryKeyd(ctx context.Context) error {
 		reason := ReasonKeydUnreachable
 		if contract.CodeOf(err) != contract.CodeSealed {
 			reason = "keyd refused unwrap: " + string(contract.CodeOf(err))
+			if contract.CodeOf(err) == contract.CodeInvalidRequest {
+				reason += NodeChangedHint
+			}
 		}
 		m.setSealed(reason)
 		m.log.Warn("unseal attempt", "method", "keyd", "result", "failed", "reason", reason)
