@@ -59,7 +59,7 @@ spec is authoritative.
   account or control plane, a public-internet listener (there is none), and multi-tenant or HA
   deployments. Short leases and rotation runbooks limit the blast radius.
 
-## Quickstart (about 10 minutes)
+## Quickstart (about 10 minutes once your tailnet is ready)
 
 ### Let your agent set it up
 
@@ -100,9 +100,11 @@ passphrase or recovery kit, and never put one on a command line.
 6. Enroll each agent host (README step 5b) and tell me which request to approve.
 7. Give each agent access that matches my folder layout: the folders it may create secrets in and
    the folders it may use. Either walk me through Agents > Access in the console, or write a policy
-   file (README step 5) and show me `tailvault policy diff`. I apply it.
+   file (README step 5) and show it to me. I run `tailvault policy diff` and `apply` on my own
+   device, because those commands need my console session. You do not run them.
 8. Smoke test on one agent host: create a generated secret at a path in my layout, then confirm that
-   `tailvault run` injects it (README step 6). Print only "set", never the value.
+   `tailvault run` injects it (README step 6). Use `--wait` on `secret create`, and tell me to
+   approve the new secret under Approvals in the console. Print only "set", never the value.
 9. Install the skill on each agent host: `tailvault skill install --framework <claude-code|codex>`
    (add --global for all projects). Then create a second small skill, `tailvault-layout`, next to
    it (for AGENTS.md readers, a "Tailvault secret layout" section outside the tailvault:begin/end
@@ -122,15 +124,12 @@ A real deployment has two tailnet nodes (the vault and `keyd`) plus an agent hos
 sidecar procedure. Hostnames and addresses below are
 placeholders; substitute your own.
 
-> **Beta:** tsnet mode (the default) and the MagicDNS-certificate steps below are not yet live-verified on a
-> public tailnet ([`CHANGELOG.md`](CHANGELOG.md), Known limitations). The sidecar mode in
-> [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md) is the better-trodden path.
->
-> **What was tested.** Install, `keyd init`, starting `keyd` and CLI parsing were run from a
-> clean temporary directory. Steps 4 to 6 (including the tsnet auth-key setup in step 4) need a tailnet with the policy below and tagged nodes,
-> which a bare machine lacks, so they were not run end to end for this README; they follow the
-> procedure in [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md). Please report anything
-> that does not match.
+> **Status.** Tsnet mode, its MagicDNS certificate, the vault and keyd systemd units, passkey sign-in,
+> one-request enrollment and `tailvault run` were run on a real tailnet with the 0.1 releases. Not
+> covered: the Helm chart, and the server on Headscale (it does not run there,
+> [`docs/headscale.md`](docs/headscale.md)). Backups and restores in tsnet mode need extra steps:
+> [`docs/backup.md`](docs/backup.md). The sidecar mode in [`deploy/RUNBOOK.md`](deploy/RUNBOOK.md) is the
+> better-trodden path. Please report anything that does not match.
 
 **Prerequisites**
 
@@ -138,6 +137,9 @@ placeholders; substitute your own.
   access policy and create tags.
 - Two Linux hosts on the tailnet, one for the vault and one for `keyd` (a different machine, so
   that compromising one yields only ciphertext or a sealed vault), plus an agent host.
+- Three tag-scoped, preauthorized auth keys, one per node role: the vault (`tag:tailvault`), keyd
+  (`tag:tailvault-keyd`) and each agent host (its agent tag, unless it is already a tagged node).
+  Create them in the Tailscale admin console once the policy in step 2 is in place.
 - Go (version in [`go.mod`](go.mod)) to build from source.
 
 **1. Install** (on each host)
@@ -145,13 +147,13 @@ placeholders; substitute your own.
 ```sh
 # A release archive (linux/amd64 shown; other platforms are in the release assets).
 # Verify it first: docs/VERIFYING.md.
-VERSION=0.1.0
+VERSION=0.2.0
 curl -fsSLO "https://github.com/ffl-labs/tailvault/releases/download/v${VERSION}/tailvault_${VERSION}_linux_amd64.tar.gz"
 tar -xzf "tailvault_${VERSION}_linux_amd64.tar.gz" tailvault
 ./tailvault version
 
 # Or with Go:
-go install github.com/ffl-labs/tailvault/cmd/tailvault@v0.1.0
+go install github.com/ffl-labs/tailvault/cmd/tailvault@v0.2.0
 
 # Or from a checkout:
 git clone https://github.com/ffl-labs/tailvault && cd tailvault
@@ -189,15 +191,23 @@ add one tag and one `tagOwners` line per agent host.
 
 **3. Start keyd** (key host, joined as `tag:tailvault-keyd`). This uses the passphrase-file KEK
 backend. With a TPM, drop `--kek-backend` and `--passphrase-file`
-([`deploy/KEYD-INSTALL.md`](deploy/KEYD-INSTALL.md)). Use your own passphrase.
+([`deploy/KEYD-INSTALL.md`](deploy/KEYD-INSTALL.md)). The passphrase is generated straight into the
+file; copy the file to offline storage, because keyd cannot unseal without it.
 
 ```sh
 umask 077
-printf '%s\n' 'example-passphrase-change-me' > keyd-passphrase
+head -c 32 /dev/urandom | base64 > keyd-passphrase
 ./tailvault keyd init --kek-backend age --passphrase-file keyd-passphrase --data ./keyd-data
 ./tailvault keyd --kek-backend age --passphrase-file keyd-passphrase --data ./keyd-data \
   --listen <keyd-tailnet-ip>:8443
 ```
+
+If you use tag names other than `tag:tailvault` and `tag:tailvault-keyd`, set `TAILVAULT_TAG_SERVER` and
+`TAILVAULT_TAG_KEYD` in keyd's environment too, to the same values as on the vault
+([`docs/configuration.md`](docs/configuration.md#tailnet-names)); otherwise keyd refuses the vault.
+For more than a try-out, run keyd from the shipped systemd unit
+([`deploy/systemd/`](deploy/systemd/README.md)). It starts after `tailscaled`; a unit without that
+ordering can leave the vault sealed after a cold boot.
 
 **4. Start the server** (vault host). The default tailnet mode is `tsnet`: the vault joins the tailnet
 itself as its own node, so it needs a tag-scoped Tailscale auth key (a tagged, reusable-or-one-off key
@@ -205,16 +215,27 @@ for `tag:tailvault`; delete it from the environment once the node appears). For 
 `tailscaled` use `--tailnet-mode sidecar --ts-socket <path>` instead ([`docs/deploy.md`](docs/deploy.md#tsnet-or-sidecar)).
 Run `--init` once: it creates the master key and prints the **recovery kit once**. Store it offline.
 
+Read the auth key with a hidden prompt, so it never appears in a command or in shell history. Use
+bash or zsh: `read -rs` is not available in Debian's `sh`.
+
 ```sh
-umask 077; printf '%s\n' '<your-tag-scoped-auth-key>' > ts-authkey
+umask 077
+printf 'Auth key: '; read -rs TSKEY; echo; printf '%s\n' "$TSKEY" > ts-authkey; unset TSKEY
 export TAILVAULT_KEYD_URL=http://<keyd-tailnet-ip>:8443 TAILVAULT_OPERATORS=you@example.com
 export TAILVAULT_TS_AUTHKEY_FILE=$PWD/ts-authkey TAILVAULT_TS_TAGS=tag:tailvault
 ./tailvault server --data ./vault-data --init
 ./tailvault server --data ./vault-data --listen :8443
 ```
 
-Then open `https://vault.example.ts.net:8443/ui/` from a tailnet device and register two
-passkeys. For a container deployment, systemd units or Helm, see [`docs/deploy.md`](docs/deploy.md)
+> **Warning: the tsnet state is the vault's identity.** keyd binds the wrapped master key to the vault's
+> tailnet node. Keep `<data>/tsnet` (here `./vault-data/tsnet`) and never delete the vault's device in the
+> Tailscale admin console. If either is lost, the vault rejoins as a new node and keyd refuses to unseal
+> it (sealed reason `keyd refused unwrap: invalid_request`). Keep the recovery kit safe for that case.
+> Recovery and backups in tsnet mode: [`docs/backup.md`](docs/backup.md).
+
+The first HTTPS request after the first start can hang or fail for about a minute while the MagicDNS
+certificate is issued; retry. Then open `https://vault.example.ts.net:8443/ui/` from a tailnet device and
+register a passkey. Setup needs one; a second on another device is strongly recommended. For a container deployment, systemd units or Helm, see [`docs/deploy.md`](docs/deploy.md)
 (reference files in [`deploy/compose/`](deploy/compose/README.md), [`deploy/systemd/`](deploy/systemd/README.md),
 [`deploy/helm/`](deploy/helm/README.md)).
 
@@ -252,7 +273,9 @@ tailvault policy apply -f policy.yaml --cookie-file ~/.tailvault-cookie
 
 **5b. One-step enrollment (recommended; replaces the profile and tag per agent of step 5).** Once per
 tailnet, merge the output of `tailvault policy generate --enrollment` into your tailnet policy (see the
-[operator guide](docs/guide/operator.md#2-onboard-an-agent-host)). Then, per agent, tell it the vault URL
+[operator guide](docs/guide/operator.md#2-onboard-an-agent-host)). If an agent host's tag is not
+`tag:tailvault-agent`, set `TAILVAULT_ENROLL_TAG` on the vault to that tag
+([`docs/configuration.md`](docs/configuration.md)). Then, per agent, tell it the vault URL
 and approve one request in the console with one passkey touch. The agent's side is one command
 ([instructions for the agent](docs/guide/agent-enrollment.md)):
 
@@ -261,7 +284,9 @@ tailvault enroll https://vault.example.ts.net:8443 --template builder-namespace-
 ```
 
 **6. Store and use a secret** (agent host). Secrets are write-only:
-the CLI never prints a value. You store one, then hand it to a child process.
+the CLI never prints a value. You store one, then hand it to a child process. With the template from
+step 5b the new secret waits under **Approvals**: approve it in the console and the `--wait` command
+finishes.
 
 ```sh
 # LEGACY enrollment (needs step 5's tag, tailnet grant and profile):
@@ -269,7 +294,7 @@ the CLI never prints a value. You store one, then hand it to a child process.
 # an operator approves the key in the console, then:
 tailvault whoami --json
 
-tailvault secret create agents/example-profile/db-password --generate --reason "quickstart"
+tailvault secret create agents/example-profile/db-password --generate --reason "quickstart" --wait
 tailvault secret ls agents/example-profile --json
 
 # the value exists only in the child's environment; this prints "set" and nothing else
