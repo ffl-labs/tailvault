@@ -83,6 +83,11 @@ written by any supported keyd stay readable by any other supported keyd.
 Plan a short maintenance window. Agents holding leases keep working only until their lease or
 the server stops; broker traffic fails while the server is down.
 
+Each step below shows the Docker Compose commands and the systemd commands (units
+`tailvault` and `tailvault-keyd`, binary `/usr/local/bin/tailvault`, as in
+[`deploy/systemd/`](../deploy/systemd/README.md)). Commands marked "your device" need an
+operator session and run on your own device, not on the vault host.
+
 ### 2.1 Before you start
 
 1. Read the release notes and [`docs/stability.md`](stability.md) for anything marked
@@ -93,8 +98,10 @@ the server stops; broker traffic fails while the server is down.
    tailvault version                # on node B (keyd)
    ```
    Do not start if the pair is already outside the supported window.
-3. Confirm the vault is healthy: `curl -s https://tailvault.example.com:8443/v1/system/status`
-   shows `"sealed": false`, and `tailvault audit verify` passes.
+3. Confirm the vault is healthy: `curl -s https://vault.example.ts.net:8443/v1/system/status`
+   shows `"sealed": false`, and `tailvault audit verify --cookie-file ~/.tailvault-cookie` passes
+   (your device: it needs your console session cookie, see
+   [operator guide §8](guide/operator.md#8-read-the-audit-log-and-run-audit-verify)).
 4. Confirm you can unseal after restart: keyd's KEK backend is working, and the recovery kit
    is somewhere you can reach (see [`docs/guide/operator.md`](guide/operator.md#11-break-glass-with-the-recovery-kit)).
 5. Check your stored policy for `use.operator_paths` or `use.approve_operator_paths` entries
@@ -131,6 +138,11 @@ Expect `unsealed via: keyd` and `audit verified: true`. Do not run the restored 
 the live keyd (it would checkpoint against it); delete it afterwards. Also copy the snapshot
 off node A, and keep the pre-upgrade binary or image digest at hand.
 
+These `--keyd` commands work in sidecar mode. In tsnet mode (the default) the host's `tailscaled`
+is a different node from the vault, so keyd refuses them: take and test the snapshot as
+[`docs/backup.md`](backup.md) describes for tsnet. On a systemd install the commands are the same
+as above, run as the `tailvault` user or with read access to `/var/lib/tailvault/vault.db`.
+
 ### 2.3 Stop or drain
 
 1. Tell users and agents there is a window. Stop scheduled jobs that call the broker.
@@ -138,6 +150,12 @@ off node A, and keep the pre-upgrade binary or image digest at hand.
    `backup` job, so nothing writes to `vault.db`):
    ```sh
    docker compose -p tailvault stop
+   ```
+   systemd:
+   ```sh
+   sudo systemctl stop tailvault-backup 2>/dev/null || true     # only if you use the backup unit
+   sudo systemctl stop tailvault
+   systemctl is-active tailvault                                # prints "inactive"
    ```
 3. Take one more snapshot if any write could have happened since 2.2 (optional but cheap).
 
@@ -148,12 +166,21 @@ off node A, and keep the pre-upgrade binary or image digest at hand.
    ```sh
    docker compose -p tailvault up -d
    ```
+   systemd: verify the new archive ([`docs/VERIFYING.md`](VERIFYING.md)), unpack `tailvault`, keep
+   the old binary for a rollback and install the new one:
+   ```sh
+   sudo cp -p /usr/local/bin/tailvault /usr/local/bin/tailvault.prev
+   sudo install -m 0755 tailvault /usr/local/bin/tailvault
+   /usr/local/bin/tailvault version                             # the new version
+   sudo systemctl start tailvault
+   ```
 3. **Migrations run now.** There is no separate migrate command: on startup the server opens
    `vault.db` and applies every pending embedded migration, then records the schema version in
    the `system` table. Watch the log for the migration to finish and for the server to
    unseal through keyd:
    ```sh
-   docker logs tailvault-tailvault-1 2>&1 | tail -50
+   docker logs tailvault-tailvault-1 2>&1 | tail -50            # Compose
+   journalctl -u tailvault -n 50 --no-pager                     # systemd
    ```
    A migration error aborts startup and leaves the vault down; go to section 4.
 
@@ -172,10 +199,15 @@ off node A, and keep the pre-upgrade binary or image digest at hand.
 ### 2.5 Verify the server
 
 ```sh
-curl -s https://tailvault.example.com:8443/v1/system/status   # "sealed": false
-tailvault audit verify                                         # chain intact
+curl -s https://vault.example.ts.net:8443/v1/system/status   # "sealed": false
+tailvault audit verify --cookie-file ~/.tailvault-cookie       # chain intact (your device)
 tailvault whoami                                               # from an enrolled agent
 ```
+
+On systemd, also check `systemctl is-active tailvault` on the vault host. `audit verify` needs
+your operator console session cookie (`--cookie-file`, see the
+[operator guide](guide/operator.md#8-read-the-audit-log-and-run-audit-verify)); the other two
+commands need none of it, and `whoami` runs on an enrolled agent host.
 
 Check that a known secret can be used by an agent, and that the operator console loads.
 The log must show no `unsupported version skew` line. The server checks keyd's version once
@@ -185,13 +217,22 @@ long as you are comfortable (a few minutes to a day) before touching keyd.
 
 ### 2.6 Upgrade keyd (node B)
 
-1. Upgrade the keyd binary and restart it (systemd: `systemctl restart tailvault-keyd`). The
-   KEK stays the same; keyd keeps no schema.
+1. Upgrade the keyd binary and restart it. The KEK stays the same; keyd keeps no schema.
+   systemd, on the keyd host (after verifying the archive as in 2.4):
+   ```sh
+   sudo cp -p /usr/local/bin/tailvault /usr/local/bin/tailvault.prev
+   sudo install -m 0755 tailvault /usr/local/bin/tailvault
+   sudo systemctl restart tailvault-keyd
+   systemctl is-active tailvault-keyd                           # active
+   journalctl -u tailvault-keyd -n 20 --no-pager | grep 'keyd listening'
+   /usr/local/bin/tailvault version
+   ```
 2. keyd must unseal itself again. TPM and systemd-credential backends do this
    automatically; the age-passphrase backend waits for the passphrase (see
    [`deploy/KEYD-INSTALL.md`](../deploy/KEYD-INSTALL.md)).
-3. The server retries keyd and re-unseals by itself. Re-run the checks in 2.5, then confirm
-   both nodes report the same `MAJOR.MINOR` with `tailvault version`.
+3. The server retries keyd and re-unseals by itself. Re-run the checks in 2.5 (on systemd also
+   `journalctl -u tailvault -n 50 --no-pager` on the vault host), then confirm both nodes report
+   the same `MAJOR.MINOR` with `tailvault version`.
 
 Skipping minors is allowed only if the pair is inside the window at every step. To go from
 1.3 to 1.5 on both nodes: server 1.4, keyd 1.4, server 1.5, keyd 1.5 (server 1.5 against keyd
