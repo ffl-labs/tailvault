@@ -80,6 +80,11 @@ sudo install -m 0644 deploy/systemd/tailvault-keyd.service /etc/systemd/system/
 sudo systemd-analyze verify /etc/systemd/system/tailvault-keyd.service
 ```
 
+If your tag names differ from `tag:tailvault` (the vault) and `tag:tailvault-keyd` (keyd), uncomment
+and set `TAILVAULT_TAG_SERVER` and `TAILVAULT_TAG_KEYD` in `/etc/tailvault/keyd.env` to the same
+values the vault uses ([docs/configuration.md](../docs/configuration.md#tailnet-names)). Without
+them keyd refuses the vault with `not_granted: peer must carry tag:tailvault`.
+
 ## 3. Provision the KEK (once)
 
 With a TPM (`--kek-backend auto` picks `tpm2` when `/dev/tpmrm0` exists):
@@ -167,6 +172,9 @@ systemctl status tailvault-keyd
 journalctl -u tailvault-keyd -b | grep 'keyd listening'      # shows addr + kek_backend
 curl -s http://$(tailscale ip -4):8443/v1/health              # from a tagged node only
 ```
+
+Run from the keyd host itself, that `curl` returns 403. This is expected: keyd answers only nodes
+that carry the vault tag. Check from the vault host, or read the `keyd listening` log line.
 
 ### Listen address (refused unless it is a tailnet address)
 

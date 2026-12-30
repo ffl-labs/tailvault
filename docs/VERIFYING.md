@@ -19,8 +19,9 @@ with the release version without the leading `v` (for example `0.3.0`). Pre-rele
 look like `0.3.0-rc.1`.
 
 You need [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/) v3 (the
-signature bundle uses the Sigstore bundle format), and for step 3 the
-[GitHub CLI](https://cli.github.com/) (`gh`).
+signature bundle uses the Sigstore bundle format), for step 3 the
+[GitHub CLI](https://cli.github.com/) (`gh`), and [`jq`](https://jqlang.org/) for the offline
+attestation route in step 3 and the no-Docker digest in step 4. Step 4 needs either Docker or `curl`.
 
 All commands below set the same two variables; set them once.
 
@@ -101,7 +102,8 @@ GH_TOKEN=unused gh attestation verify "$ARCHIVE" --bundle attestation.jsonl \
   --signer-workflow "${ORG}/tailvault/.github/workflows/release.yml"
 ```
 
-Expected output: `Verification succeeded!` plus the matched attestation. Add `--format json` to
+Expected result: exit code 0 (check with `echo $?`). Some `gh` versions print `Verification succeeded!`
+and the matched attestation, others print nothing on success. Add `--format json` to
 see the predicate (builder, source repository, commit and tag). The generator is
 `actions/attest-build-provenance`, not `slsa-github-generator`, so use `gh attestation verify`;
 `slsa-verifier` does not apply to these attestations.
@@ -115,7 +117,23 @@ then verify the signature on that digest:
 IMAGE="ghcr.io/${ORG}/tailvault"
 DIGEST="$(docker buildx imagetools inspect "${IMAGE}:${VERSION}" --format '{{json .Manifest.Digest}}' | tr -d '"')"
 echo "$DIGEST"        # sha256:<64 hex digits>; pin this in your compose file or Helm values
+```
 
+No Docker? Ask the registry for the digest of the multi-arch index with `curl` and `jq`
+(anonymous pull token, public package):
+
+```sh
+IMAGE="ghcr.io/${ORG}/tailvault"
+TOKEN="$(curl -fsSL "https://ghcr.io/token?scope=repository:${ORG}/tailvault:pull" | jq -r .token)"
+DIGEST="$(curl -fsSI -H "Authorization: Bearer ${TOKEN}" \
+  -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
+  "https://ghcr.io/v2/${ORG}/tailvault/manifests/${VERSION}" | tr -d '\r' | awk 'tolower($1)=="docker-content-digest:" {print $2}')"
+echo "$DIGEST"
+```
+
+Then verify that digest:
+
+```sh
 cosign verify \
   --certificate-identity-regexp "$CERT_IDENTITY_RE" \
   --certificate-oidc-issuer "$CERT_OIDC_ISSUER" \

@@ -41,6 +41,8 @@ host's `tailscaled`.
 
 1. Creates an Ed25519 key (`~/.config/tailvault/agent.key`, mode 0600) and prints its fingerprint. The operator
    compares it with the one on the approval card.
+   If the vault cannot be reached, the key stays on disk. This is harmless: it is only your own key, and
+   the next `tailvault enroll` reuses it.
 2. Files one signed request (name, host, your reason, the access you asked for). It never sends policy.
 3. Waits for the operator. Ctrl-C is safe; `--no-wait` returns after filing; `tailvault enroll --resume <id>`
    continues. Running `enroll` again never files a second request or creates a second node.

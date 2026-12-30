@@ -92,7 +92,11 @@ Requirements: push access to `main`, a clean checkout of `main`, Go as pinned in
 3. **Open a release PR** titled `chore(release): vX.Y.Z` that:
    - renames `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md`, adds a fresh empty
      `## [Unreleased]` above it, and updates the compare links;
-   - lists every breaking change with migration steps.
+   - lists every breaking change with migration steps;
+   - updates the version numbers in the docs: `VERSION=` and `go install ...@vX.Y.Z` in `README.md`
+     step 1, the supported version in `SECURITY.md`, and the example image tag in
+     `deploy/compose/.env.example`. Search for the previous version number to catch any left over
+     (the changelog and historical notes keep old numbers on purpose).
 4. **Rehearse locally:** `make goreleaser-check`, then `make snapshot`. It builds all six targets
    into `dist/` without publishing. Run the native binary, for example
    `dist/tailvault_linux_amd64_v1/tailvault version`, and check it shows the version, commit and

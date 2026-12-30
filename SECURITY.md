@@ -31,7 +31,7 @@ Tailvault is pre-1.0. Only the latest minor release receives security fixes.
 
 | Version                                            | Supported |
 | -------------------------------------------------- | --------- |
-| `0.1.x`                                            | Yes       |
+| `0.2.x`                                            | Yes       |
 | Release candidates (`-rc.N`) and unreleased `main` | No        |
 
 When a new `0.x` minor is released, only that minor is supported; upgrade to receive fixes.
