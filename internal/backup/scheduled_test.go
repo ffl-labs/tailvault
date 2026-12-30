@@ -117,8 +117,8 @@ func TestSchedulerNoKitStatusAndRateLimitedWarnings(t *testing.T) {
 	if st.LastError == "" || st.LastErrorAt == nil || st.LastSuccess != nil {
 		t.Fatalf("failure not reported: %+v", st)
 	}
-	if strings.Contains(st.LastError, "s3.example.ts.net") || !strings.Contains(st.LastError, "<url>") {
-		t.Fatalf("status error leaks the URL: %q", st.LastError)
+	if strings.Contains(st.LastError, "s3.example.ts.net") || !strings.HasPrefix(st.LastError, "snapshot failed (") {
+		t.Fatalf("status error must name only the step and code: %q", st.LastError)
 	}
 	if n := strings.Count(lc.buf.String(), "scheduled backup failing"); n != 1 {
 		t.Fatalf("%d warnings for 5 failures, want 1 (rate limited):\n%s", n, lc.buf.String())
@@ -154,6 +154,32 @@ func TestSchedulerSealedIsSkippedNotAnError(t *testing.T) {
 	}
 }
 
+// The server starts sealed: the first snapshot must follow the unseal, not wait
+// for the next interval.
+func TestSchedulerSnapshotsSoonAfterUnseal(t *testing.T) {
+	v := newVault(t)
+	dirT := backup.DirTarget{Dir: t.TempDir()}
+	s := backup.NewScheduler(v.backuper(t, dirT), time.Hour)
+	s.SealedRetry = 5 * time.Millisecond
+	v.ring.Lock()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	time.Sleep(30 * time.Millisecond)
+	if st := s.Status(); st.LastSuccess != nil || st.LastError != "" {
+		t.Fatalf("while sealed: %+v", st)
+	}
+	if err := unseal.New(unseal.Config{KeyService: v.keyd, Store: v.st, Keyring: v.ring, Log: nolog}).TryKeyd(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for end := time.Now().Add(10 * time.Second); s.Status().LastSuccess == nil; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("no snapshot after unseal: %+v", s.Status())
+		}
+	}
+}
+
 // nodeKeyd is a real keyd whose caller node id can be switched, standing in
 // for the vault rejoining the tailnet as a different node.
 type nodeKeyd struct {
@@ -184,7 +210,7 @@ func (n *nodeKeyd) as(node string) {
 	})
 }
 
-// Item 1 end to end: a scheduled in-server snapshot (no kit), restored onto a
+// End to end: a scheduled in-server snapshot (no kit), restored onto a
 // vault that is a different keyd node, unsealed with the kit, re-wrapped; the
 // next restart then unseals by itself.
 func TestScheduledBackupRestoreOnDifferentNodeRewrapRestart(t *testing.T) {

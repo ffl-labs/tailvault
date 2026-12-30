@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,6 +29,11 @@ const (
 	MinEvery = time.Minute
 	// WarnInterval is the minimum gap between repeated failure warnings.
 	WarnInterval = 10 * time.Minute
+
+	// sealedRetry is how soon a snapshot skipped because the vault was sealed
+	// is tried again. The server starts sealed, so without it the first
+	// snapshot after every restart would be a whole interval late.
+	sealedRetry = 15 * time.Second
 )
 
 // ScheduleConfig is the validated in-server schedule.
@@ -87,6 +91,8 @@ type Scheduler struct {
 	clock contract.Clock
 	// WarnEvery overrides WarnInterval (tests).
 	WarnEvery time.Duration
+	// SealedRetry overrides sealedRetry (tests).
+	SealedRetry time.Duration
 
 	mu           sync.Mutex
 	lastOK       time.Time
@@ -106,7 +112,7 @@ func NewScheduler(b *Backuper, every time.Duration) *Scheduler {
 	return &Scheduler{b: b, every: every, log: b.c.Log, clock: b.c.Clock}
 }
 
-// Status reports the schedule outcome. The error text carries no URLs.
+// Status reports the schedule outcome. The error text carries no paths or URLs.
 func (s *Scheduler) Status() contract.BackupStatus {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,33 +129,42 @@ func (s *Scheduler) Status() contract.BackupStatus {
 	return st
 }
 
-// Run takes a snapshot now and then every interval until ctx ends. A sealed
-// vault is skipped silently (the unseal state is already in status).
+// Run takes a snapshot now and then every interval until ctx ends. While the
+// vault is sealed the snapshot is skipped silently (the unseal state is already
+// in status) and tried again shortly.
 func (s *Scheduler) Run(ctx context.Context) {
-	t := time.NewTicker(s.every)
-	defer t.Stop()
+	retry := s.SealedRetry
+	if retry <= 0 {
+		retry = sealedRetry
+	}
 	for {
-		s.Once(ctx)
+		wait := s.every
+		if s.Once(ctx) {
+			wait = min(retry, s.every)
+		}
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
+			t.Stop()
 			return
 		case <-t.C:
 		}
 	}
 }
 
-// Once takes one snapshot and prunes, recording the outcome.
-func (s *Scheduler) Once(ctx context.Context) {
+// Once takes one snapshot and prunes, recording the outcome. It reports
+// whether the snapshot was skipped because the vault is sealed.
+func (s *Scheduler) Once(ctx context.Context) (sealed bool) {
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	o, err := s.b.Snapshot(ctx)
 	if err != nil {
 		if contract.CodeOf(err) == contract.CodeSealed {
-			return
+			return true
 		}
 		s.fail("snapshot", err)
-		return
+		return false
 	}
 	if del, err := s.b.Prune(ctx); err != nil {
 		// The snapshot itself is safe; only retention failed.
@@ -157,7 +172,7 @@ func (s *Scheduler) Once(ctx context.Context) {
 		s.mu.Lock()
 		s.lastOK, s.lastSnapshot = s.now(), o.Name
 		s.mu.Unlock()
-		return
+		return false
 	} else if len(del) > 0 {
 		s.log.Info("backup pruned", "deleted", len(del))
 	}
@@ -171,6 +186,7 @@ func (s *Scheduler) Once(ctx context.Context) {
 	} else {
 		s.log.Info("scheduled backup uploaded", "name", o.Name)
 	}
+	return false
 }
 
 func (s *Scheduler) now() time.Time {
@@ -180,16 +196,10 @@ func (s *Scheduler) now() time.Time {
 	return time.Now().UTC()
 }
 
-var urlRE = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9+.-]*://\S+`)
-
-// statusText is err without URLs, shortened: status is visible to operators
-// and the full error is in the server log.
+// statusText names the failing step and its error code only: status is served
+// without a login, and the full error (paths, hosts) is in the server log.
 func statusText(step string, err error) string {
-	m := urlRE.ReplaceAllString(err.Error(), "<url>")
-	if len(m) > 200 {
-		m = m[:200] + "..."
-	}
-	return step + ": " + m
+	return step + " failed (" + string(contract.CodeOf(err)) + "); see the server log"
 }
 
 // fail records the failure and logs it at most once per WarnInterval; repeats

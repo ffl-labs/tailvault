@@ -94,8 +94,9 @@ passphrase or recovery kit, and never put one on a command line.
 4. Set up keyd (README step 3), either with the TPM or with a passphrase you generate straight into
    a mode-0600 file without printing it. Run it as a service (deploy/systemd or deploy/compose).
 5. Prepare the server (README step 4), but let me run `tailvault server --data <dir> --init` myself.
-   It prints the recovery kit once, and that belongs offline, not in your context. Then start the
-   server as a service and have me register a passkey at https://<vault-host>:8443/ui/.
+   It prints the recovery kit and a one-time setup code, once. Both are for me, not for your context.
+   Then start the server as a service and have me register a passkey at https://<vault-host>:8443/ui/,
+   where the console asks for that setup code.
    Strongly recommend that I add a second one on another device.
 6. Enroll each agent host (README step 5b) and tell me which request to approve.
 7. Give each agent access that matches my folder layout: the folders it may create secrets in and
@@ -214,6 +215,7 @@ itself as its own node, so it needs a tag-scoped Tailscale auth key (a tagged, r
 for `tag:tailvault`; delete it from the environment once the node appears). For an existing host
 `tailscaled` use `--tailnet-mode sidecar --ts-socket <path>` instead ([`docs/deploy.md`](docs/deploy.md#tsnet-or-sidecar)).
 Run `--init` once: it creates the master key and prints the **recovery kit once**. Store it offline.
+It also prints a one-time **setup code**, which the console asks for when you register your first passkey.
 
 Read the auth key with a hidden prompt, so it never appears in a command or in shell history. Use
 bash or zsh: `read -rs` is not available in Debian's `sh`.
@@ -235,7 +237,7 @@ export TAILVAULT_TS_AUTHKEY_FILE=$PWD/ts-authkey TAILVAULT_TS_TAGS=tag:tailvault
 
 The first HTTPS request after the first start can hang or fail for about a minute while the MagicDNS
 certificate is issued; retry. Then open `https://vault.example.ts.net:8443/ui/` from a tailnet device and
-register a passkey. Setup needs one; a second on another device is strongly recommended. For a container deployment, systemd units or Helm, see [`docs/deploy.md`](docs/deploy.md)
+register a passkey with the setup code from `--init`. Setup needs one; a second on another device is strongly recommended. For a container deployment, systemd units or Helm, see [`docs/deploy.md`](docs/deploy.md)
 (reference files in [`deploy/compose/`](deploy/compose/README.md), [`deploy/systemd/`](deploy/systemd/README.md),
 [`deploy/helm/`](deploy/helm/README.md)).
 

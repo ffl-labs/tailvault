@@ -23,8 +23,17 @@ surfaces, which may be breaking).
   optionally rename a single secret, and see every old → new pair before the preview. Typed paths are still available.
 - Bulk secret delete: `tailvault secret delete PATH|FOLDER/ ... [--file LIST] [--apply]`, Console **Secrets → Delete secrets**, and `POST /v1/secrets/delete`. All or nothing in one transaction; a dry run by default that lists what would go and anything still referenced; applying takes one passkey step-up for the whole batch and deletes exactly the previewed secrets. Each deletion is audited as `secret.delete` (`bulk: true`).
 
+- `tailvault server --init` prints a one-time **setup code** next to the recovery kit. Registering the first passkey needs it (`setup_code`) and uses it up.
+- Scheduled backups inside the server, for tsnet mode: `TAILVAULT_BACKUP_TARGET`, `_EVERY`, `_RETENTION` and `_KEEP`. Off by default; an invalid setting stops the start; the outcome is in the `backup` block of `/v1/system/status`. The separate `tailvault backup --every` process is unchanged.
+- `tailvault rewrap-keyd` and `POST /v1/system/keyd-rewrap`: after a restore onto a different node and a recovery-kit unseal, wrap the master key for the current node so the next restart unseals by itself.
+- After each unseal the database is compared once with the audit head keyd has witnessed. A rolled-back or replaced database shows in the status warnings, `degraded` and `audit_witness.rollback`.
+- A notification is sent when a passkey is added, and each operator sign-in is audited as `operator.session.create`.
+
 ### Changed
 
+- When no profile is known, enrollment hints point to `tailvault enroll <vault-url> --template builder-namespace-only --reason "..."`, and `enroll` says on stderr which flow it uses.
+- `not_found` tells an agent when its own secret is still waiting for operator approval.
+- Recovery-kit registration also works for a vault that has no passkey yet.
 - Setup and operator recovery need **one** passkey instead of two, so a hardware key is no longer a prerequisite. The
   setup screen strongly suggests a second on another device, and Settings → Passkeys keeps reminding you while there is
   only one. The first passkey now closes unauthenticated registration; adding another needs a signed-in session with a
@@ -35,6 +44,19 @@ surfaces, which may be breaking).
 
 - The published container image now contains the CLI binaries, so `GET /download/<name>` works on it. Before, only images
   built from the root `Dockerfile` had them and the published image answered `not_found`.
+- A deleted, already used `TAILVAULT_TS_AUTHKEY_FILE` no longer stops a vault that has stored tsnet state.
+- `enroll` removes the join identity file on hosts that needed no join step.
+- The sealed reason for keyd `invalid_request` names a changed vault node and the way back; keyd's wrong-tag refusal names the expected tag and `TAILVAULT_TAG_SERVER`.
+
+### Security
+
+- First-run setup now requires the setup code above. Vaults that already have a passkey are not affected. A vault that was initialised by an older version and has no passkey yet needs its recovery kit to open registration.
+
+### Documentation
+
+- The server does not run on Headscale today, and the docs now say why.
+- README quickstart: no secret on a command line, `--wait` in the smoke test, custom tag settings, and a warning that the tsnet state is the vault's identity.
+- systemd upgrade commands for the vault and keyd, and a guide to restoring a whole machine.
 
 ## [0.1.1] - 2026-12-29
 

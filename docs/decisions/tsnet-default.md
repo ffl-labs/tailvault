@@ -3,6 +3,8 @@
 **Status: DECIDED by the user — embedded tsnet becomes the default install; the sidecar stays as a documented alternative.**
 **The default is flipped:** `DefaultMode` in `internal/tailnet` is `tsnet` (OSS-5); a configured tailscaled socket with no mode implies `sidecar`. See §6.
 
+> **Correction:** the server does not run on Headscale today, because it needs a MagicDNS HTTPS certificate. The Headscale notes below cover the tailnet connection only; see [headscale.md](../headscale.md).
+
 Branch: merged to `main` (the spike). The reference deployments (compose, systemd, Helm) are in `deploy/`, indexed by [`docs/deploy.md`](../deploy.md). Each sets `TAILVAULT_TAILNET_MODE` explicitly; the built-in `DefaultMode` is also `tsnet` now.
 
 ## 1. How the sidecar is wired today

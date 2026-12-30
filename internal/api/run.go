@@ -249,7 +249,7 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 		schedStatus = sched
 	}
 	seal := unseal.New(unseal.Config{Backup: schedStatus, KeyService: d.Keyd, Store: d.Store, Keyring: ring, Log: log, Version: o.Version, Commit: o.Commit, Audit: alog,
-		// Item 16: compare the database with keyd's witnessed head once after
+		// Compare the database with keyd's witnessed head once after
 		// each unseal, so a rolled-back database shows in status at start
 		// instead of at the next checkpoint push.
 		OnUnsealed: func() { alog.CheckRollback(ctx) }})

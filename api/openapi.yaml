@@ -2612,7 +2612,7 @@ components:
         every: { type: string, description: "Interval between snapshots, for example 1h0m0s." }
         last_success: { type: string, format: date-time }
         last_snapshot: { type: string, description: Name of the last uploaded snapshot. }
-        last_error: { type: string, description: Failing step and error; URLs removed. The full error is in the server log. Cleared by the next success. }
+        last_error: { type: string, description: Failing step and its error code. The full error is in the server log. Cleared by the next success. }
         last_error_at: { type: string, format: date-time }
     AuditWitnessStatus:
       type: object

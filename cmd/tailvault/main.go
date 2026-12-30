@@ -140,7 +140,7 @@ func commands() []command {
 			}},
 		{Name: "approve", Slice: "S16", Summary: "list or decide pending approvals",
 			Example: "tailvault approve apr_123 --once   (list: tailvault approve; enrollment: tailvault approve --agent agt_123)", Run: cliRun(cli.RunApprove)},
-		{Name: "rewrap-keyd", Slice: "HO-1", Summary: "operator: re-wrap the running vault's master key through keyd as this node, so the next restart unseals by itself (after a restore onto a new node and a recovery-kit unseal; needs a fresh passkey step-up)",
+		{Name: "rewrap-keyd", Slice: "S16", Summary: "operator: re-wrap the running vault's master key through keyd as this node, so the next restart unseals by itself (after a restore onto a new node and a recovery-kit unseal; needs a fresh passkey step-up)",
 			Example: "tailvault rewrap-keyd --url https://vault.example.ts.net --cookie-file ~/.config/tailvault/session", Run: cliRun(cli.RunKeydRewrap)},
 		{Name: "policy", Slice: "S16", Summary: "manage the policy document",
 			Example: "tailvault policy diff -f policy.yaml",
