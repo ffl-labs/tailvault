@@ -59,6 +59,8 @@ describe('DeleteSecrets', () => {
     fireEvent.click(screen.getByTestId('delete-apply'))
     await screen.findByTestId('delete-done')
     expect(applyDeleteSecrets).toHaveBeenCalledTimes(1)
+    // The previewed ids, not the folder: a secret added since the preview must survive.
+    expect(applyDeleteSecrets).toHaveBeenCalledWith(['sec_1', 'sec_2'])
     expect(screen.getByTestId('delete-done').textContent).toContain('Deleted 2 secrets')
   })
 

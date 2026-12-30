@@ -107,6 +107,44 @@ describe('MoveSecrets', () => {
     expect(previewMoveSecrets).not.toHaveBeenCalled()
   })
 
+  it('picks with clicks: tick secrets, choose a folder, the preview gets the generated pairs', async () => {
+    previewMoveSecrets.mockResolvedValue(plan())
+    const onDone = vi.fn()
+    const secrets = [{ path: 'github/pat-acme' }, { path: 'github/pat-staging' }, { path: 'apps/x' }, { path: 'agent/y', origin: 'agent' as const }]
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MoveSecrets secrets={secrets} onDone={onDone} />
+      </QueryClientProvider>,
+    )
+    expect(screen.queryByLabelText('agent/y')).toBeNull() // agent-written secrets are not offered
+    expect((screen.getByRole('button', { name: 'Preview' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText('All in github'))
+    expect(screen.getByTestId('move-selected').textContent).toContain('2 secrets')
+    fireEvent.change(screen.getByLabelText('Destination folder'), { target: { value: 'apps' } })
+    expect(screen.getByTestId('move-pairs').textContent).toContain('github/pat-acme → apps/pat-acme')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await screen.findByTestId('move-plan')
+    expect(previewMoveSecrets).toHaveBeenCalledWith(
+      [{ from: 'github/pat-acme', to: 'apps/pat-acme' }, { from: 'github/pat-staging', to: 'apps/pat-staging' }],
+      undefined,
+    )
+  })
+
+  it('moving one secret offers a new name and a new folder; the typed form is still one click away', () => {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MoveSecrets initial="github/pat-acme " secrets={[{ path: 'github/pat-acme' }]} onDone={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect((screen.getByLabelText('github/pat-acme') as HTMLInputElement).checked).toBe(true) // preselected from the secret panel
+    fireEvent.change(screen.getByLabelText('Destination folder'), { target: { value: '\u0000new' } })
+    fireEvent.change(screen.getByLabelText('New folder path'), { target: { value: 'apps/github' } })
+    fireEvent.change(screen.getByLabelText('New name'), { target: { value: 'acme' } })
+    expect(screen.getByTestId('move-pairs').textContent).toContain('github/pat-acme → apps/github/acme')
+    fireEvent.click(screen.getByTestId('move-mode'))
+    expect((screen.getByRole('textbox', { name: 'Moves' }) as HTMLTextAreaElement).value).toBe('github/pat-acme apps/github/acme')
+  })
+
   it('shows a refused apply (for example a stale plan) and stays on the form', async () => {
     previewMoveSecrets.mockResolvedValue(plan())
     const { ApiError } = await import('./api')

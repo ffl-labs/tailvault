@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { movesKey, parseMoveLines } from './secret-move-model'
+import { baseName, buildMoves, folderChoices, folderOf, movablePaths, movesKey, parseMoveLines } from './secret-move-model'
+
+describe('picker model', () => {
+  it('lists movable secrets only', () => {
+    expect(movablePaths([{ path: 'b/x' }, { path: 'a/y', origin: 'agent' }, { path: 'restricted/z' }, { path: 'a/w', origin: 'operator' }])).toEqual(['a/w', 'b/x'])
+  })
+  it('splits paths and lists every folder with its parents', () => {
+    expect(folderOf('a/b/c')).toBe('a/b')
+    expect(baseName('a/b/c')).toBe('c')
+    expect(folderChoices(['a/b/c', 'x/y', 'top'])).toEqual(['a', 'a/b', 'x'])
+  })
+  it('builds moves: keeps names, renames one secret, skips no-ops, needs a destination', () => {
+    expect(buildMoves(['a/x', 'a/y'], 'b/', '')).toEqual([{ from: 'a/x', to: 'b/x' }, { from: 'a/y', to: 'b/y' }])
+    expect(buildMoves(['a/x'], 'a', 'z')).toEqual([{ from: 'a/x', to: 'a/z' }])
+    expect(buildMoves(['a/x', 'a/y'], 'a', 'z')).toEqual([]) // a new name applies to one secret only
+    expect(buildMoves(['a/x'], '', '')).toEqual([])
+  })
+})
 
 describe('parseMoveLines', () => {
   it('reads OLD NEW pairs separated by spaces', () => {

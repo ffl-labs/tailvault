@@ -82,6 +82,15 @@ dockers_v2:
       - "{{ if and (not .IsSnapshot) (not .Prerelease) }}{{ .Major }}.{{ .Minor }}{{ end }}"
       - "{{ if and (not .IsSnapshot) (not .Prerelease) }}latest{{ end }}"
     platforms: [linux/amd64, linux/arm64]
+    # The whole CLI matrix, served by the vault at GET /download/<name> (internal/api/download.go).
+    # The build context only holds the linux binaries, so the six built files are listed here.
+    extra_files:
+      - dist/tailvault_linux_amd64_v1/tailvault
+      - dist/tailvault_linux_arm64_v8.0/tailvault
+      - dist/tailvault_darwin_amd64_v1/tailvault
+      - dist/tailvault_darwin_arm64_v8.0/tailvault
+      - dist/tailvault_windows_amd64_v1/tailvault.exe
+      - dist/tailvault_windows_arm64_v8.0/tailvault.exe
     labels:
       org.opencontainers.image.title: tailvault
       org.opencontainers.image.description: Tailscale-native secrets vault broker for AI agents

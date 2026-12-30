@@ -15,9 +15,13 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Added
 
-- Bulk secret delete: `tailvault secret delete PATH|FOLDER/ ... [--file LIST] [--apply]`, Console **Secrets → Delete secrets**, and `POST /v1/secrets/delete`. All or nothing in one transaction; a dry run by default that lists what would go and anything still referenced; applying takes one passkey step-up for the whole batch. Each deletion is audited as `secret.delete` (`bulk: true`).
+- Console **Secrets → Move secrets** works by clicking: tick secrets or a whole folder, pick or name the destination,
+  optionally rename a single secret, and see every old → new pair before the preview. Typed paths are still available.
+- Bulk secret delete: `tailvault secret delete PATH|FOLDER/ ... [--file LIST] [--apply]`, Console **Secrets → Delete secrets**, and `POST /v1/secrets/delete`. All or nothing in one transaction; a dry run by default that lists what would go and anything still referenced; applying takes one passkey step-up for the whole batch and deletes exactly the previewed secrets. Each deletion is audited as `secret.delete` (`bulk: true`).
 
 ### Changed
 
@@ -26,6 +30,11 @@ surfaces, which may be breaking).
   only one. The first passkey now closes unauthenticated registration; adding another needs a signed-in session with a
   fresh step-up. `POST /v1/auth/passkey/register/finish` and
   `POST /v1/system/operator-recovery` also return `recommended`.
+
+### Fixed
+
+- The published container image now contains the CLI binaries, so `GET /download/<name>` works on it. Before, only images
+  built from the root `Dockerfile` had them and the published image answered `not_found`.
 
 ## [0.1.1] - 2026-12-29
 

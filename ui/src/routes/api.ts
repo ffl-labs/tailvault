@@ -529,8 +529,8 @@ export const api = {
     ),
   /** Bulk delete dry run: what would go and what blocks it. No passkey, nothing deleted. */
   previewDeleteSecrets: (sel: { paths: string[]; prefixes: string[] }) => req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete?dry_run=true', sel),
-  /** The real run: ONE passkey ceremony for the whole batch; all or nothing. */
-  applyDeleteSecrets: (sel: { paths: string[]; prefixes: string[] }) => withStepUp(() => req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete', sel)),
+  /** The real run: ONE passkey ceremony for the whole batch; all or nothing. Takes the previewed ids, never folders, so a secret added since the preview is not deleted. */
+  applyDeleteSecrets: (ids: string[]) => withStepUp(() => req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete', { ids })),
   secretAliases: () => req<SecretAlias[]>('GET', '/v1/secrets/aliases'),
   accessSecret: (path: string, scope: 'secret' | 'folder') => req<AccessSecretView>('GET', `/v1/access/secret?path=${encodeURIComponent(path)}&scope=${scope}`),
   accessAgent: (id: string) => req<AccessAgentView>('GET', `/v1/access/agent/${enc(id)}`),

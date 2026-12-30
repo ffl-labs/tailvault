@@ -36,7 +36,7 @@ export function DeleteSecrets({ initial = '', onDone }: { initial?: string; onDo
   const [done, setDone] = useState<SecretBulkDeleteResult | null>(null)
   const preview = useMutation({ mutationFn: () => api.previewDeleteSecrets(sel), onSuccess: (result) => setPlan({ key, result }) })
   const apply = useMutation({
-    mutationFn: () => api.applyDeleteSecrets(sel),
+    mutationFn: (ids: string[]) => api.applyDeleteSecrets(ids),
     onSuccess: async (result) => {
       setDone(result)
       setPlan(null)
@@ -100,7 +100,7 @@ export function DeleteSecrets({ initial = '', onDone }: { initial?: string; onDo
       <ErrorNote error={apply.error} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="secondary" disabled={!canPreview} onClick={() => preview.mutate()}>Preview</Button>
-        <Button type="button" className="text-bad" disabled={!canApply} onClick={() => apply.mutate()} data-testid="delete-apply">
+        <Button type="button" className="text-bad" disabled={!canApply} onClick={() => current && apply.mutate(current.secrets.map((s) => s.id))} data-testid="delete-apply">
           {current ? `Delete ${plural(current.secrets.length, 'secret')} with one passkey` : 'Delete'}
         </Button>
         <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>

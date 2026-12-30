@@ -22,6 +22,7 @@ import (
 // is all-or-nothing: an unknown or still-referenced secret refuses the whole thing.
 
 type bulkDeleteRequest struct {
+	IDs      []string `json:"ids,omitempty"`
 	Paths    []string `json:"paths,omitempty"`
 	Prefixes []string `json:"prefixes,omitempty"`
 }
@@ -38,6 +39,16 @@ type bulkDeleteResult struct {
 		Code   string `json:"code"`
 		Detail string `json:"detail"`
 	} `json:"problems"`
+}
+
+// applyRequest names exactly the planned secrets by id, never the folders: a secret
+// created below a folder after the plan was printed is not deleted unseen.
+func (r bulkDeleteResult) applyRequest() bulkDeleteRequest {
+	var req bulkDeleteRequest
+	for _, s := range r.Secrets {
+		req.IDs = append(req.IDs, s.ID)
+	}
+	return req
 }
 
 // ParseDeleteList reads a list of secret paths, one per line. Blank lines and `#` comments
@@ -107,7 +118,7 @@ func RunSecretDelete(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	post := func(target string) (bulkDeleteResult, error) {
+	post := func(target string, req bulkDeleteRequest) (bulkDeleteResult, error) {
 		var res bulkDeleteResult
 		h := http.Header{"Content-Type": {"application/json"}}
 		b, _, err := c.bytes(e.ctx(), request{method: http.MethodPost, target: target, body: jsonBody(req), header: h, mode: authOperator})
@@ -119,7 +130,7 @@ func RunSecretDelete(e *Env, args []string) error {
 		}
 		return res, nil
 	}
-	plan, err := post("/v1/secrets/delete?dry_run=true")
+	plan, err := post("/v1/secrets/delete?dry_run=true", req)
 	if err != nil {
 		return err
 	}
@@ -140,7 +151,7 @@ func RunSecretDelete(e *Env, args []string) error {
 			return err
 		}
 	}
-	res, err := post("/v1/secrets/delete")
+	res, err := post("/v1/secrets/delete", plan.applyRequest())
 	if err != nil {
 		return err
 	}

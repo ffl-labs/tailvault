@@ -49,3 +49,33 @@ export function parseMoveLines(text: string): ParsedMoves {
 
 /** A preview is only good for the exact input it was made from. */
 export const movesKey = (moves: MovePair[], graceDays: number | undefined): string => JSON.stringify([moves, graceDays ?? null])
+
+/** Secrets the console offers to move: not agent-written, not under restricted/ (the server decides the rest). */
+export const movablePaths = (secrets: { path: string; origin?: string }[]): string[] =>
+  secrets.filter((s) => s.origin !== 'agent' && !s.path.startsWith('restricted/')).map((s) => s.path).sort()
+
+export const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')))
+export const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1)
+
+/** Every folder that holds a secret, with its parents, sorted: the destinations offered as a pick list. */
+export function folderChoices(paths: string[]): string[] {
+  const out = new Set<string>()
+  for (const p of paths) {
+    const parts = folderOf(p).split('/').filter(Boolean)
+    for (let i = 1; i <= parts.length; i++) out.add(parts.slice(0, i).join('/'))
+  }
+  return [...out].sort()
+}
+
+/** The clicked choices as OLD NEW pairs. One selected secret may also be renamed; several keep their names. */
+export function buildMoves(selected: string[], destFolder: string, newName: string): MovePair[] {
+  const dest = destFolder.trim().replace(/^\/+|\/+$/g, '')
+  if (!dest) return []
+  const rename = selected.length === 1 ? newName.trim() : ''
+  const moves: MovePair[] = []
+  for (const from of selected) {
+    const to = `${dest}/${rename || baseName(from)}`
+    if (to !== from) moves.push({ from, to })
+  }
+  return moves
+}

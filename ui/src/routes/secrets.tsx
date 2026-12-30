@@ -389,7 +389,7 @@ export function SecretsScreen() {
         <Button size="sm" onClick={() => openNew()}><Plus aria-hidden className="size-4" />New secret</Button>
       </PageHeader>
       <ErrorNote error={secrets.error} />
-      {moving !== null && <MoveSecrets key={moving + ':' + moveNonce} initial={moving} onDone={() => setMoving(null)} />}
+      {moving !== null && <MoveSecrets key={moving + ':' + moveNonce} initial={moving} secrets={secrets.data} onDone={() => setMoving(null)} />}
       {deleting && <DeleteSecrets onDone={() => setDeleting(false)} />}
       {adding && (
         <NewSecret

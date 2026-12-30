@@ -288,6 +288,7 @@ func TestReleaseImage(t *testing.T) {
 	for _, want := range []string{
 		"gcr.io/distroless/static", "USER 65532:65532", "EXPOSE 8443 8080",
 		`ENTRYPOINT ["/usr/local/bin/tailvault"]`, "COPY ${TARGETPLATFORM}/tailvault",
+		"COPY --from=seed /seed/download /usr/share/tailvault/download", "sha256sum tailvault-* > SHA256SUMS",
 	} {
 		if !strings.Contains(rel, want) {
 			t.Errorf("release/Dockerfile missing %q", want)
@@ -303,6 +304,10 @@ func TestReleaseImage(t *testing.T) {
 		"dockers_v2:", "dockerfile: deploy/release/Dockerfile",
 		"ghcr.io/{{ tolower .Env.GITHUB_REPOSITORY_OWNER }}/tailvault",
 		"platforms: [linux/amd64, linux/arm64]",
+		// The published image serves GET /download/<name> for all six targets.
+		"- dist/tailvault_linux_amd64_v1/tailvault\n", "- dist/tailvault_linux_arm64_v8.0/tailvault\n",
+		"- dist/tailvault_darwin_amd64_v1/tailvault\n", "- dist/tailvault_darwin_arm64_v8.0/tailvault\n",
+		"- dist/tailvault_windows_amd64_v1/tailvault.exe\n", "- dist/tailvault_windows_arm64_v8.0/tailvault.exe\n",
 		"org.opencontainers.image.licenses: Apache-2.0",
 		"org.opencontainers.image.source", "org.opencontainers.image.version",
 		"org.opencontainers.image.revision", "org.opencontainers.image.created",
