@@ -497,6 +497,9 @@ func completeEnrollment(e, he *Env, cl *Client, base string, key ed25519.Private
 	if err := e.saveAgentState(st); err != nil {
 		return err
 	}
+	// Enrolled: the join identity has nothing left to open. Path A (host already
+	// tagged) never reaches joinPrivateNode, which is the other place it is removed.
+	cleanupJoinKey(e, st.RequestID)
 	cfg, _ := e.LoadConfig()
 	cfg.URL, cfg.AgentID, cfg.Profile, cfg.Keystore = base, st.AgentID, w.Profile, keystore
 	if err := e.SaveConfig(cfg); err != nil {

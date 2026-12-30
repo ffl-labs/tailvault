@@ -441,6 +441,23 @@ func TestEnrollOnePathAUsesHostTransport(t *testing.T) {
 	}
 }
 
+// The join identity is created when the request is filed; with no join step nothing removes it
+// except completeEnrollment.
+func TestEnrollOneNoJoinStepLeavesNoJoinIdentityFile(t *testing.T) {
+	er := newEnrollRig(t)
+	er.srv.joinRequired = false
+	if err := er.enroll("--template", "builder-namespace-only", "--name", "x", "--reason", "test"); err != nil {
+		t.Fatalf("%v\n%s", err, er.stdout)
+	}
+	if er.srv.joins != 0 {
+		t.Fatalf("test needs a host with no join step, got %d joins", er.srv.joins)
+	}
+	left, _ := filepath.Glob(filepath.Join(er.state, "enroll", "*.join.key"))
+	if len(left) != 0 {
+		t.Errorf("join identity files left after enrollment: %v", left)
+	}
+}
+
 func TestEnrollOneJSONOutputIsOneDocumentWithoutSecrets(t *testing.T) {
 	er := newEnrollRig(t)
 	er.json = true
