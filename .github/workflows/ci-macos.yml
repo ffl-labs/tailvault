@@ -16,7 +16,9 @@ env:
   GOTOOLCHAIN: local
 jobs:
   build-macos:
-    runs-on: macos-latest
+    # Intel image: it matches GOARCH below. The arm64 images (macos-latest) are a separate pool
+    # that often has no free runner, and the job then ends without starting.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     env:
       GOARCH: amd64

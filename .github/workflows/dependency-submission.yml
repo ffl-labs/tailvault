@@ -43,6 +43,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # The action fails on the "go@1.x" lines of go mod graph; see the script.
+      - run: |
+          scripts/go-mod-graph-shim.sh "$RUNNER_TEMP/go-shim"
+          echo "$RUNNER_TEMP/go-shim" >> "$GITHUB_PATH"
       - uses: actions/go-dependency-submission@f35d5c9af13ce9cc32f7930b171e315e878f6921 # v2.0.3
         with:
           go-mod-path: tools/go.mod

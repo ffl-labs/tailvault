@@ -335,8 +335,8 @@ func TestCIRequiredJobsPresent(t *testing.T) {
 	}
 	mw, mraw := loadWorkflow(t, wfDir+"ci-macos.yml")
 	mj, ok := mw.Jobs["build-macos"]
-	if !ok || !strings.Contains(mraw, "runs-on: macos-latest") {
-		t.Error(`ci-macos.yml has no "build-macos" job on macos-latest`)
+	if !ok || !strings.Contains(mraw, "runs-on: macos-15-intel") {
+		t.Error(`ci-macos.yml has no "build-macos" job on macos-15-intel`)
 	}
 	for _, want := range []string{"go build ./...", "go vet ./..."} {
 		got := false
@@ -405,6 +405,9 @@ func checkGoToolchain(t *testing.T, path string, found *bool) {
 
 const depSubmissionPath = "../.github/workflows/dependency-submission.yml"
 
+const depShimRun = `scripts/go-mod-graph-shim.sh "$RUNNER_TEMP/go-shim"
+echo "$RUNNER_TEMP/go-shim" >> "$GITHUB_PATH"`
+
 // The dependency-submission workflow is the only one allowed contents: write, and
 // only per job: it must stay SHA-pinned, GitHub-only and cover both Go modules.
 func TestDependencySubmissionWorkflow(t *testing.T) {
@@ -422,7 +425,11 @@ func TestDependencySubmissionWorkflow(t *testing.T) {
 		}
 		for _, s := range j.Steps {
 			if s.Run != "" {
-				t.Errorf("job %s: run steps are not allowed in a write-scoped job", name)
+				// The one allowed script: it gets no token (checkout does not persist it).
+				if strings.TrimSpace(s.Run) != depShimRun {
+					t.Errorf("job %s: only the go mod graph shim may run in a write-scoped job", name)
+				}
+				continue
 			}
 			_, ref, ok := strings.Cut(s.Uses, "@")
 			if !ok || !shaRe.MatchString(ref) {

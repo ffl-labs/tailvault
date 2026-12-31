@@ -44,7 +44,7 @@ the `release` job `contents`, `packages`, `id-token` and `attestations: write`),
 | `ci` / `test` | `CGO_ENABLED=1 go test -race -timeout 30m ./...` against a `postgres:18.3` service container (`TAILVAULT_TEST_PG_DSN`, used by `internal/lease/pg`), then the p95 broker-overhead gate | a test fails or a data race | `make test e2e-p95` |
 | `ci` / `docs-drift` | the `TestDrift*` doc-drift tests | docs disagree with commands, error codes or OpenAPI routes | `go test -run '^TestDrift' ./cmd/tailvault` |
 | `ci` / `build` | `go build` and `go vet` on ubuntu and Windows, amd64 | code that does not compile or vet on one OS | `GOOS=windows go vet ./...` |
-| `ci-macos` / `build-macos` | `go build` and `go vet` on `macos-latest` with `GOARCH=amd64`; a separate workflow that is not a release gate and not called by `release` | code that does not compile or vet on macOS | `GOOS=darwin GOARCH=amd64 go vet ./...` |
+| `ci-macos` / `build-macos` | `go build` and `go vet` on `macos-15-intel` (amd64); a separate workflow that is not a release gate and not called by `release` | code that does not compile or vet on macOS | `GOOS=darwin GOARCH=amd64 go vet ./...` |
 | `ci` / `cross-build` | builds `cmd/tailvault` for linux, darwin and windows on amd64 and arm64 | a target does not compile | |
 | `ci` / `ui` | `make ui-test`: typecheck, vitest, Playwright e2e, passkey journey (needs Go as well as Node: the journey runs `go run`) | any UI test fails | `make ui-test` |
 | `ci` / `openapi` | redocly lint of `api/openapi.yaml` | a lint error | `make openapi-lint` |
