@@ -798,6 +798,10 @@ tailvault keyd rotate --rewrap --db vault.db --keyd http://<keyd tailnet IP>:844
 tailvault keyd rotate --drop-retired --kek-backend age --data /var/lib/tailvault-keyd --passphrase-file /run/credentials/kek-pass
 ```
 
+keyd binds the wrapped key to the tailnet node that asks. In tsnet mode the vault is its own node, so for step 2 leave the
+server running and use `tailvault rewrap-keyd` (fresh step-up) instead. The offline command is for the sidecar layout, where
+it reaches keyd as the vault's node.
+
 Only one retired KEK is kept: a second `keyd rotate` is refused (`conflict`, exit 29, before any new
 KEK file is written, so nothing is left behind) until step 3 ran. After step 3,
 every blob wrapped under the old KEK is dead, including the keyd copy in older snapshot headers.
@@ -879,9 +883,10 @@ passphrase at boot (see [`deploy/KEYD-INSTALL.md`](../../deploy/KEYD-INSTALL.md)
 default (firmware, option ROMs, boot manager, Secure Boot state). If one of them changes, the TPM refuses to release the
 key and keyd fails at its next start. A firmware update, a Secure Boot key change or a shim or GRUB update can do this.
 An ordinary kernel update normally does not when you boot through GRUB, because the default set does not
-measure the kernel. Run `tailvault keyd reseal` (with the same `--tpm-pcrs`) **before** such a change, never after:
-it needs the old state to unseal the key. It also upgrades an older v1 blob to the current seal. If keyd is already locked
-out, the recovery kit is the way back ([§11](#11-break-glass-with-the-recovery-kit)). Steps and options:
+measure the kernel. To make such a change safely, first run `tailvault keyd reseal --tpm-pcrs ...` with a set that leaves out
+the PCRs about to change, make the change, then reseal to the full set. Resealing with the same set beforehand does not
+help. `keyd reseal` also upgrades an older v1 blob to the current seal. If keyd is already locked out, give it a new key and run
+`tailvault rewrap-keyd`; a sealed vault needs the recovery kit first ([§11](#11-break-glass-with-the-recovery-kit)). Steps:
 [`deploy/KEYD-INSTALL.md`](../../deploy/KEYD-INSTALL.md#5b-re-sealing-the-tpm-kek-after-a-firmware-update).
 
 **Upgrades (compose).** On a platform that manages the compose file for you, see

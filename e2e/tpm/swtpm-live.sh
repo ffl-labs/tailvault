@@ -48,5 +48,5 @@ stop tpmB; start tpmA; export TAILVAULT_TPM_DEVICE="$W/tpmA.sock"
 TAILVAULT_TPM_PHASE=unseal gt TPMStorePhases
 echo "## 6. CRYPTO-2: PCR policy + authValue enforced by the TPM (swtpm A)"
 export TAILVAULT_TPM_DEVICE="$W/tpmA.sock"
-gt 'TestSecurityAudit_CRYPTO2|TestTPMStoreWrongPCRUnsealFails|TestTPMStoreWrongAuthValueFails|TestTPMStoreOperatorAuthFile|TestTPMStoreResealUpgradesV1KeepingKEK|TestRunCLIMissingTPMAuthFile'
+gt 'TestSecurityAudit_CRYPTO2|TestTPMStoreWrongPCRUnsealFails|TestTPMStoreWrongAuthValueFails|TestTPMStoreOperatorAuthFile|TestTPMStoreResealUpgradesV1KeepingKEK|TestTPMStoreResealAroundPlannedPCRChange|TestRunCLIMissingTPMAuthFile'
 echo "ALL TPM LIVE CHECKS PASSED"

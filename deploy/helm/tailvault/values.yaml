@@ -2,7 +2,7 @@
 # real cluster. Treat it as a starting point and report problems.
 
 image:
-  # Build from the repo Dockerfile, push to your registry, then pin the digest.
+  # Release image: ghcr.io/ffl-labs/tailvault, tag X.Y.Z (no "v"). Or build your own. Pin the digest.
   repository: registry.example.com/tailvault
   tag: "1.0.0"
   # Strongly recommended: "sha256:<digest>". When set, it is used instead of the tag.

@@ -44,6 +44,7 @@ var flagSources = map[string][]string{
 	"secret ls":           {"RunSecretList"},
 	"secret move":         {"RunSecretMove"},
 	"secret delete":       {"RunSecretDelete"},
+	"rewrap-keyd":         {"RunKeydRewrap", "operatorFlags.register"},
 	"lease":               {"RunLease", "leaseFlags.register"},
 	"lease list":          {"RunLeaseList"},
 	"lease revoke":        {"RunLeaseRevoke"},

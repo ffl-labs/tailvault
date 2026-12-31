@@ -15,6 +15,14 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+### Changed
+
+- README opens with how secrets are handled: brokered calls, the `run --secret` and lease exceptions, redaction limits and
+  encryption at rest.
+- Operator guide and docs brought up to date with 0.2.1. `deploy/KEYD-INSTALL.md` section 5b now has the steps for a planned
+  firmware, Secure Boot or boot loader change (reseal without the affected PCRs, change, reseal to the full set) and uses
+  `rewrap-keyd` to recover after an unplanned one.
+
 ## [0.2.1] - 2026-12-30
 
 The first published 0.2 release. The `v0.2.0` tag exists, but its release build failed and no `0.2.0` archives or

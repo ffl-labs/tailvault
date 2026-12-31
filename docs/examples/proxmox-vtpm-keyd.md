@@ -40,7 +40,7 @@ Follow [deploy/KEYD-INSTALL.md](../../deploy/KEYD-INSTALL.md) (or the condensed
   it, so the first keyd start that fails can come well after the update. Ordinary kernel updates normally do
   not move the default PCRs. Plan for these changes as KEYD-INSTALL.md
   [section 5b](../../deploy/KEYD-INSTALL.md#5b-re-sealing-the-tpm-kek-after-a-firmware-update) says: reseal
-  before the change, and keep the offline recovery kit at hand.
+  without the affected PCRs, make the change, reseal to the full set, and keep the offline recovery kit at hand.
 
 ## 4. Reboot test
 

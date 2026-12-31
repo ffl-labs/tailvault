@@ -263,8 +263,8 @@ Three commands change how or under what the KEK is held. Steps are in
 | Command | What it does | KEK changes? |
 |---|---|---|
 | `tailvault keyd reseal` | Seals the same KEK again under the current PCR policy and authValue. Stop keyd first. It has to unseal first, so it works only while the PCRs still match | no |
-| `tailvault keyd rotate` | On the keyd host: makes a new KEK current and keeps the old one as retired (`.prev`), so wraps made under it still open. Then `keyd rotate --rewrap` on the vault host re-wraps the master key (server stopped), and `keyd rotate --drop-retired` deletes the retired KEK once fresh backups exist | yes |
-| `tailvault rewrap-keyd` | After a restore onto a different node and a recovery-kit unseal: wraps the master key for the current node through keyd, so the next restart unseals by itself (`POST /v1/system/keyd-rewrap`, needs a fresh passkey step-up) | no |
+| `tailvault keyd rotate` | On the keyd host: makes a new KEK current and keeps the old one as retired (`.prev`), so wraps made under it still open. Then re-wrap the master key: `rewrap-keyd` with the server running, or in the sidecar layout `keyd rotate --rewrap` on the vault host with it stopped, and `keyd rotate --drop-retired` deletes the retired KEK once fresh backups exist | yes |
+| `tailvault rewrap-keyd` | After a KEK change, or a restore onto a different node and a recovery-kit unseal: wraps the master key for the current node through keyd, so the next restart unseals by itself (`POST /v1/system/keyd-rewrap`, needs a fresh passkey step-up) | no |
 
 ## Switching modes
 

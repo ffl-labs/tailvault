@@ -467,8 +467,8 @@ func (s *TPMStore) Load() ([]byte, error) {
 		}
 		itemAuth = sess
 	} else {
-		slog.Warn("keyd: TPM blob is v1: sealed with an empty authValue and no PCR policy (CRYPTO-2); " +
-			"re-provision it (deploy/KEYD-INSTALL.md, \"Re-sealing the TPM KEK\")")
+		slog.Warn("keyd: TPM blob is v1: sealed with an empty authValue and no PCR policy; " +
+			"run `tailvault keyd reseal` (deploy/KEYD-INSTALL.md, section 5a)")
 		itemAuth = tpm2.HMAC(tpm2.TPMAlgSHA256, 16,
 			tpm2.AESEncryption(128, tpm2.EncryptOut),
 			tpm2.Salted(pri.ObjectHandle, *pub))

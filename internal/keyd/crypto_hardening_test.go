@@ -499,6 +499,68 @@ func TestTPMStoreResealUpgradesV1KeepingKEK(t *testing.T) {
 	}
 }
 
+// The documented way through a planned boot change: reseal without the PCR that
+// will move, make the change, reseal to the full set. Resealing to the same
+// set beforehand does not survive the change.
+func TestTPMStoreResealAroundPlannedPCRChange(t *testing.T) {
+	dev := tpmDevice(t)
+	const moving, steady = 16, 23
+	full := []int{moving, steady}
+	s := &TPMStore{Path: filepath.Join(t.TempDir(), "kek.tpm.json"), Device: dev, PCRs: full}
+	if err := s.Provision(); err != nil {
+		t.Fatal(err)
+	}
+	kek, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func() {
+		t.Helper()
+		tp, err := s.dial()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tp.Close()
+		h := tpm2.AuthHandle{Handle: tpm2.TPMHandle(moving), Name: tpm2.HandleName(tpm2.TPMHandle(moving)), Auth: tpm2.PasswordAuth(nil)}
+		d := sha256.Sum256([]byte("new boot loader"))
+		if _, err := (tpm2.PCRExtend{PCRHandle: h, Digests: tpm2.TPMLDigestValues{Digests: []tpm2.TPMTHA{
+			{HashAlg: tpm2.TPMAlgSHA256, Digest: d[:]}}}}).Execute(tp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		if tp, err := s.dial(); err == nil {
+			h := tpm2.AuthHandle{Handle: tpm2.TPMHandle(moving), Name: tpm2.HandleName(tpm2.TPMHandle(moving)), Auth: tpm2.PasswordAuth(nil)}
+			_, _ = tpm2.PCRReset{PCRHandle: h}.Execute(tp)
+			tp.Close()
+		}
+	})
+
+	s.PCRs = []int{steady}
+	if err := s.Reseal(); err != nil {
+		t.Fatal(err)
+	}
+	change()
+	s.PCRs = full // keyd's configuration keeps the full set; Load follows the blob
+	if got, err := s.Load(); err != nil || !bytes.Equal(got, kek) {
+		t.Fatalf("temporary seal must survive the change: %v", err)
+	}
+	if err := s.Reseal(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Load(); err != nil || !bytes.Equal(got, kek) {
+		t.Fatalf("full seal after the change: %v", err)
+	}
+
+	if err := s.Reseal(); err != nil { // same set, just before another change
+		t.Fatal(err)
+	}
+	change()
+	if _, err := s.Load(); !errors.Is(err, tpm2.TPMRCPolicyFail) {
+		t.Fatalf("want TPM_RC_POLICY_FAIL, got: %v", err)
+	}
+}
+
 // go-tpm truncates the session HMAC key at the first 0x00 of the authValue
 // while the TPM strips only trailing zeros, so the derived authValue must
 // never contain a zero byte (it would fail ~12% of the time with BAD_AUTH).
