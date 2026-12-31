@@ -48,7 +48,7 @@ lists them all.
 | **Broker** | stable | `/b/{service}/{path}` (all methods) |
 | **Discovery** | stable | `GET /llms.txt` (format of the *content* is prose and not covered), `GET /openapi.json`, `GET /v1/system/status` |
 | **Agent secret writes** | experimental | `GET/POST /v1/agent/secrets`, `POST /v1/agent/secrets/{path}/versions`, `POST /v1/agent/secret-env`, `POST /v1/agent/access-requests`, `GET /v1/agent/access-requests/{id}` |
-| **Operator API** | experimental | everything using the `operatorSession` cookie: `/v1/operator/*`, `/v1/auth/passkey/*`, `/v1/auth/logout`, `/v1/secrets*`, `/v1/imports/*`, `/v1/agents*`, `/v1/access/*`, `/v1/policy*`, `/v1/audit*`, `PUT/DELETE /v1/services/{name}`, `POST /v1/approvals/{id}/decide`, `POST /v1/system/unseal`, `POST /v1/system/operator-recovery` |
+| **Operator API** | experimental | everything using the `operatorSession` cookie: `/v1/operator/*`, `/v1/auth/passkey/*`, `/v1/auth/logout`, `/v1/secrets*`, `/v1/imports/*`, `/v1/agents*`, `/v1/enrollments*`, `/v1/enrollment-join-credential`, `/v1/access/*`, `/v1/policy*`, `/v1/audit*`, `PUT/DELETE /v1/services/{name}`, `POST /v1/approvals/{id}/decide`, `POST /v1/system/unseal`, `POST /v1/system/keyd-rewrap`, `POST /v1/system/operator-recovery` |
 | **keyd** | internal | `GET /v1/health`, `POST /v1/wrap`, `/v1/unwrap`, `/v1/checkpoint` on `tailvault keyd` |
 
 *Decision: the agent surface (what an AI agent or its tooling calls) is stable at 1.0.
@@ -83,7 +83,7 @@ exit code.
 | Command | Class |
 |---|---|
 | `enroll`, `whoami`, `services`, `curl`, `run`, `lease` (`list`, `revoke`), `mcp`, `skill install`, `version` | **stable** |
-| `secret` (`create`, `rotate`, `list`/`ls`, `move`), `run --secret`, `approve`, `access request` | experimental |
+| `secret` (`create`, `rotate`, `list`/`ls`, `move`, `delete`), `run --secret`, `approve`, `access request` | experimental |
 | `server`, `keyd`, `policy`, `audit`, `import`, `backup`, `restore`, `rotate`, `recovery` | experimental (operator commands) |
 
 Stable CLI means: command and subcommand names, flag names and meaning, the

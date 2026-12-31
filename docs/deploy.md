@@ -10,7 +10,7 @@ Docker Compose, plain systemd and Helm are the references; Dokploy and Proxmox a
 |---|---|---|
 | `tailvault server` (the vault) | API, broker, MCP, operator console, SQLite database | one container or service, a tailnet node tagged `tag:tailvault` |
 | `tailvault keyd` | holds the key-encryption key (KEK); unwraps the vault's master key at boot | **a different machine**, a tailnet node tagged `tag:tailvault-keyd` |
-| `tailvault backup` (optional) | scheduled encrypted snapshots | next to the vault |
+| `tailvault backup` (optional) | scheduled encrypted snapshots; the server can also take them itself (`TAILVAULT_BACKUP_TARGET`) | next to the vault, or inside it |
 
 Keeping keyd on a separate machine is what makes a compromise of the vault host yield only ciphertext
 and a sealed vault. The [threat model](threat-model.md) explains what each separation buys you.
@@ -98,7 +98,8 @@ bytes. The operator guide covers the `dir` and S3 targets in [§10, Day-2 operat
 
 Whatever you choose: keep copies off the vault host, back up keyd's host separately (any two of
 data, keyd KEK and recovery kit recover the vault), store the recovery kit offline, and run a restore drill
-(`scripts/restore-drill.sh`). Backups in tsnet mode need extra steps: see [backup.md](backup.md).
+(`scripts/restore-drill.sh`). In tsnet mode the separate job needs extra steps; the simpler route is the server's own schedule
+(`TAILVAULT_BACKUP_TARGET`, off by default): see [backup.md](backup.md#scheduled-backups-inside-the-server-tsnet-mode).
 A hypervisor-level example: [Proxmox vzdump to PBS](examples/proxmox-pbs-backup.md).
 
 ## Tailnet policy and Headscale

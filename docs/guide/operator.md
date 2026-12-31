@@ -26,8 +26,11 @@ Two ways to act as operator:
 
 Actions that need step-up (a passkey assertion less than 5 minutes old): reveal a secret,
 delete secrets (one or a batch), move or rename secrets, apply policy (including every change made with the access dialogs, removals
-included, and approving an agent's access request), approve an agent enrollment, create or delete a service, rotate a
-secret, re-wrap the master key through keyd (`rewrap-keyd`), and export the audit log. Creating a secret needs it too when the kind is `db_admin` or
+included, and approving an agent's access request), approve an agent enrollment, approve or deny a pending approval, create or delete a service, rotate a
+secret, roll a secret back to an earlier version, set or remove the Tailscale join credential (Settings → Agent enrollment),
+let an import compare its values with ones already stored (`tailvault import ...`), re-wrap the master key through keyd (`rewrap-keyd`), and
+export the audit log (`format=jsonl`; the on-screen list needs only a session). A dry run or preview of any of these
+changes (policy, delete, move) needs only a signed-in session. Creating a secret needs it too when the kind is `db_admin` or
 `ssh_ca`, or when the path is one that a policy service injects or a lease provisions from.
 Storing any other secret, revoking an agent and verifying the audit chain need only a signed-in
 session.
@@ -183,7 +186,7 @@ node, from the tailnet, not from the agent), the host name, name and reason the 
 **fingerprint** with the one in the agent's terminal.
 
 **Access presets.** The agent asks for one of: `--same-as <profile>` (it attaches to that profile; a later edit
-to the profile applies to both, and the card says so; choose *copy* on the card to give it its own copy),
+to the profile applies to both, and the card says so; choose **Own copy** on the card to give it its own copy),
 `--template builder-namespace-only | hermes-like | ci` (a new profile generated from a built-in template), or
 `--profile <name>`. **Change access** on the card replaces what was asked for; the card shows
 *requested X, approving Y*. Templates never grant reveal, auto-enrollment, static or SSH-certificate leases.
@@ -505,11 +508,11 @@ inlined) to the older server; see [upgrading](../upgrading.md#3-rollback-limits)
 secrets masked), the agent and node, the matched rule, and the agent's stated reason
 (`X-Tailvault-Reason`). Choose:
 
-- **Once**: exactly this request, one use.
-- **15m** (a window): the same agent and rule for that long.
+- **Approve once**: exactly this request, one use.
+- **Approve 15m** (a window): the same agent and rule for that long.
 - **Deny**.
 
-Keyboard: `A` approves, `D` denies. Approving needs the passkey step-up. Approvals expire
+Keyboard: `A` approves, `D` denies. Approving or denying needs the passkey step-up. Approvals expire
 after 15 minutes. CLI:
 
 ```sh
@@ -1064,7 +1067,7 @@ The agent side is in the
 
 ### Approval integrity notes
 
-- Brokered requests carrying `X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override` (any `-`/`_` spelling) or a `_method` query parameter are refused with `invalid_request`. Set a service's `deny_query: [...]` to replace the default `[_method]` list. Query names are compared after PHP-style normalisation (leading spaces dropped, `.`/space/unmatched `[` mapped to `_`, `[..]` suffix stripped) and `;` is treated as a pair separator.
+- Brokered requests carrying `X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`, `X-Method`, `X-HTTP-Verb`, `HTTP-Method-Override` or `Method-Override` (any `-`/`_` spelling) or a `_method` query parameter are refused with `invalid_request`. Set a service's `deny_query: [...]` to replace the default `[_method]` list. Query names are compared after PHP-style normalisation (leading spaces dropped, `.`/space/unmatched `[` mapped to `_`, `[..]` suffix stripped) and `;` is treated as a pair separator.
 - A `_method` field inside an `application/x-www-form-urlencoded` POST body is not inspected by the broker (the main Rails/Rack MethodOverride vector). Policies that gate on method should not allow form-encoded POSTs to Rack/Rails upstreams, or should require approval for them.
 - A once-approval is bound to the SHA-256 and length of the **full** request body (shown on the approval card). 15-minute approvals are not body-bound.
 - A once-approval is also bound to the forwarded request headers, names and values (the card shows them with credentials masked). `User-Agent`, `Traceparent`, `Tracestate`, `X-Request-Id` and `X-Correlation-Id` are not bound, so a retry may change them. 15-minute approvals are not header-bound.

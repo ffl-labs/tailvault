@@ -51,8 +51,10 @@ tailvault backup --db /var/lib/tailvault/vault.db --target <spec> \
 
 Retention always keeps the newest snapshot, even if it is older than the window, so a stalled
 backup can never delete the last good copy. A sealed vault or an unreachable keyd fails that cycle;
-scheduler mode logs it and retries on the next tick. The compose file ships a `backup` service that
-runs `--every 1h` into a `tailvault-backups` volume (`deploy/compose.yaml`).
+scheduler mode logs it and retries on the next tick. `deploy/compose/compose.sidecar.yaml` ships a `backup` service that
+runs `--every 1h` into a `tailvault-backups` volume. `deploy/compose/compose.yaml` has the same job as an opt-in
+`backup` profile (volume `vault-backups`); it needs `tailscaled` on the host, so with the embedded node use the
+in-server schedule below.
 
 Secrets never go on the command line. The recovery kit is read from `--kit-file` (a path, or `-`
 for stdin); target credentials come from the environment or a file as below.
