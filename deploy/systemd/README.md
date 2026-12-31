@@ -97,7 +97,8 @@ sudo systemd-run --pty --wait --collect --property=User=tailvault \
 sudo systemctl enable --now tailvault
 ```
 
-(keyd must already be running: the new master key is wrapped under it. The vault node joins the
+(keyd must already be running: the new master key is wrapped under it. `--init` prints the recovery kit
+and a one-time setup code once; store the kit offline. The console asks for the code when you register the first passkey. The vault node joins the
 tailnet during this step, so the auth key must still be in the environment file.)
 
 ### Sidecar mode (host tailscaled) instead of tsnet

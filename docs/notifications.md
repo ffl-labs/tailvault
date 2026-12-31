@@ -1,7 +1,7 @@
 # Approval notifications
 
 Tailvault can tell the operator about new pending approvals, agent secret writes and security
-alerts (passkey removed, break-glass recovery, enrollment, tailnet join). Channels are configured
+alerts (passkey added, passkey removed, sign-out everywhere, break-glass recovery and failed recovery attempts, enrollment, tailnet join). Channels are configured
 with environment variables ([`configuration.md`](configuration.md)); set any combination and
 restart. A notification is a prompt, not an approval: deciding needs a passkey in the console.
 
@@ -56,7 +56,7 @@ decision: allow | deny    meta: {channel, event, attempts, outcome: delivered|fa
 ```
 
 Other `event` values: `secret.written` and the audit action name of a security alert (for example
-`operator.recovery`). Fields are only ever added within `/1`; a removal or type change bumps the
+`operator.recovery` or `operator.passkey.added`). Fields are only ever added within `/1`; a removal or type change bumps the
 version. `internal/approval/testdata/webhook_v1.golden.json` pins the shape.
 
 ### Verifying the signature

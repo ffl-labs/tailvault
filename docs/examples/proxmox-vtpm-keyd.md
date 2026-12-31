@@ -32,15 +32,20 @@ Follow [deploy/KEYD-INSTALL.md](../../deploy/KEYD-INSTALL.md) (or the condensed
 - The vTPM state disk is part of the VM, so a **VM backup carries the vTPM state with the sealed blob**.
   Treat VM backups of this guest as secret material, keep them on storage other than the vault host's, and
   prefer a **new KEK** (`keyd rotate`) over `keyd reseal` when an old copy might have been exposed
-  (the residual described in KEYD-INSTALL.md section 5a).
+  (the limit described in KEYD-INSTALL.md section 5a).
 - Anyone who administers the hypervisor can read the vTPM state and snapshot the running guest. If that
   is inside your threat model, use a physical TPM host.
-- A firmware or Secure Boot key change moves a bound PCR; plan for the re-seal in KEYD-INSTALL.md section 5b
-  and keep the offline recovery kit at hand before updating OVMF.
+- A firmware or Secure Boot key change moves a bound PCR, and so does a shim or GRUB package update. A new
+  OVMF version takes effect when the guest is fully stopped and started again, not at a reboot from inside
+  it, so the first keyd start that fails can come well after the update. Ordinary kernel updates normally do
+  not move the default PCRs. Plan for these changes as KEYD-INSTALL.md
+  [section 5b](../../deploy/KEYD-INSTALL.md#5b-re-sealing-the-tpm-kek-after-a-firmware-update) says: reseal
+  before the change, and keep the offline recovery kit at hand.
 
 ## 4. Reboot test
 
-`sudo reboot` the VM; `systemctl is-active tailvault-keyd` once Tailscale is up. Reboot the hypervisor node and
+`sudo reboot` the VM; `systemctl is-active tailvault-keyd` once Tailscale is up. (keyd's first start can fail
+once until tailscaled has an address; it retries by itself.) Reboot the hypervisor node and
 confirm both come back with the vault unsealed and no human input.
 
 ## No Proxmox at hand: emulation for tests

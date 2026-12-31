@@ -20,6 +20,19 @@ deployments need no change. An explicit `TAILVAULT_TAILNET_MODE` always wins. Th
 deployments already set the mode explicitly. See [`docs/deploy.md`](deploy.md) and
 [`docs/decisions/tsnet-default.md`](decisions/tsnet-default.md).
 
+### Notes for 0.2.1
+
+From the changelog; nothing here needs action on an existing vault.
+
+- First-run setup now needs the one-time **setup code** that `server --init` prints. A vault that already has a
+  passkey is not affected. A vault initialised by an older version that has no passkey yet needs its recovery
+  kit to open registration.
+- After each unseal the server compares the database with the audit head keyd has witnessed. A rolled-back or
+  replaced database shows in the status `warnings`, as `degraded` and in `audit_witness.rollback`.
+- Scheduled backups inside the server (`TAILVAULT_BACKUP_TARGET` and related variables) are off unless set; see
+  [`docs/backup.md`](backup.md).
+- The published container image now carries the CLI binaries served at `GET /download/<name>`.
+
 ## 1. Server / keyd version skew
 
 The server and keyd are separate processes, usually on separate machines, and cannot always

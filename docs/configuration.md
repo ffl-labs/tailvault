@@ -76,11 +76,18 @@ If you change a port, pass the same number to `tailvault policy generate --port`
 | `TAILVAULT_BACKUP_EVERY`, `_RETENTION`, `_KEEP` | none | `1h`, `720h`, off | interval (1m or longer), age limit and newest-N limit for the scheduled backups; each needs `TAILVAULT_BACKUP_TARGET` |
 | `TAILVAULT_URL` | `--url` (CLI) | enrolled config | vault base URL for the CLI |
 | `TAILVAULT_CONFIG` | none | `~/.config/tailvault` | CLI state directory |
+| `TAILVAULT_STATE_DIR` | none | `$XDG_STATE_HOME/tailvault`, else `~/.local/state/tailvault` | CLI: where an enrolled agent keeps its private-node state (`agent.json`) |
+| `TAILVAULT_KEYSTORE` | none | `file` | CLI: where the agent key lives, `file` or `keychain` (the freedesktop Secret Service, through `secret-tool`) |
+| `TAILVAULT_OPERATOR_COOKIE` | `--cookie-file` (operator commands) | none | the console session cookie that operator-only commands (`approve`, `policy`, `audit`, `rewrap-keyd`) send |
+| `TAILVAULT_TAILSCALED` | none | none | CLI: the `tailscaled` binary the private node supervises. Default: `tailscaled` found on `PATH` |
+| `TAILVAULT_DOWNLOAD_DIR` | none | `/usr/share/tailvault/download` | server: the directory `/download/*` serves the CLI binaries from (the container image fills it). A file over 128 MiB is not served |
+| `TAILVAULT_BACKUP_DIR` | none | `$XDG_STATE_HOME/tailvault/import-backups`, else `~/.local/state/tailvault/import-backups` | `tailvault import scan --rewrite`: where copies of the original files are kept. Must be an absolute path outside the scanned tree |
 | `TAILVAULT_NTFY_SERVER`, `_TOPIC`, `_TOKEN` | none | none | ntfy approval notifications |
 | `TAILVAULT_WEBHOOK_URL`, `_SECRET` | none | none | signed (HMAC-SHA256) webhook approval notifications |
 | `TAILVAULT_TELEGRAM_BOT_TOKEN`, `TAILVAULT_TELEGRAM_CHAT_ID` | none | none | Telegram approval notifications |
 | `TAILVAULT_SMTP_ADDR`, `_FROM`, `_TO`, `_USER`, `_PASSWORD`, `_TLS` | none | `_TLS=starttls` | email approval notifications; `_TO` is comma separated; `_TLS` is `starttls`, `tls` or `none` |
 | `TAILVAULT_AUDIT_SYSLOG_ADDR`, `_PROTO`, `_HOSTNAME` | none | `_PROTO=tcp+tls` | stream the audit log as syslog (RFC 5424); `_PROTO` is `tcp+tls`, `tcp` or `udp` |
+| `TAILVAULT_KEYD_TPM_AUTH_FILE` | `keyd --tpm-auth-file` | generated `<data>/kek.tpm.auth` | tpm2 backend: file holding the KEK's TPM authValue, for example a systemd credential |
 | `TAILVAULT_KEYD_PASSPHRASE_FILE` | `keyd --passphrase-file` | stdin | age KEK passphrase file |
 | `TAILVAULT_ENROLL_TAG` | none | `tag:tailvault-agent` | the one tag whose grant carries only `{"enroll": true}` (one-request agent enrollment). Nodes with this tag may file and poll enrollment requests and nothing else; it is also the only tag the join credential mints. An invalid tag is ignored with a warning. Match it in the tailnet policy ([setup](tailnet-policy.md#agent-enrollment-setup)) |
 | `TAILVAULT_ENROLL_TTL` | none | `15m` | how long an enrollment request waits for approval before it expires, from `1m` to `24h` (Go duration, e.g. `30m`). A value outside that range is ignored with a warning. The join key a vault mints for an untagged host always lives 15 minutes |

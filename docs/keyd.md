@@ -33,6 +33,7 @@ three ways to run it:
 - [Threat-model comparison](#threat-model-comparison)
 - [Evaluation mode](#evaluation-mode)
 - [Checking which mode you are in](#checking-which-mode-you-are-in)
+- [Re-sealing, rotating and re-wrapping](#re-sealing-rotating-and-re-wrapping)
 - [Switching modes](#switching-modes)
 
 ## Where keyd runs
@@ -65,6 +66,15 @@ the TPM-wrapped blob. That blob can be loaded **only by the same TPM**, so
 copying it to another machine gets an attacker nothing. Commands to the TPM
 travel in an encrypted, authenticated session, so the KEK does not cross the
 bus in the clear.
+
+The seal also carries two conditions. Unsealing needs the **PCR values** the blob was sealed to
+(`--tpm-pcrs`, default `0,2,4,7`: firmware, Secure Boot state and the boot manager), and an **authValue** read
+from `kek.tpm.auth` in the data directory (mode `0400`; or from `--tpm-auth-file` /
+`TAILVAULT_KEYD_TPM_AUTH_FILE`, for example a systemd credential). The authValue is never stored in the blob.
+A firmware, Secure Boot or boot-manager change moves a bound PCR and keyd then cannot unseal; what does and
+does not do that, and what to do, is in [`deploy/KEYD-INSTALL.md`](../deploy/KEYD-INSTALL.md#5b-re-sealing-the-tpm-kek-after-a-firmware-update).
+A blob from an older release (version 1) has neither condition; `tailvault keyd reseal` upgrades it in place
+(see [section 5a](../deploy/KEYD-INSTALL.md#5a-wrapped-key-format-and-upgrading-an-existing-keyd)).
 
 Set up:
 
@@ -244,6 +254,17 @@ What `--eval` does and enforces:
 
 An older keyd that does not report these fields leaves them absent; treat
 absent as unknown, not as TPM.
+
+## Re-sealing, rotating and re-wrapping
+
+Three commands change how or under what the KEK is held. Steps are in
+[`deploy/KEYD-INSTALL.md`](../deploy/KEYD-INSTALL.md).
+
+| Command | What it does | KEK changes? |
+|---|---|---|
+| `tailvault keyd reseal` | Seals the same KEK again under the current PCR policy and authValue. Stop keyd first. It has to unseal first, so it works only while the PCRs still match | no |
+| `tailvault keyd rotate` | On the keyd host: makes a new KEK current and keeps the old one as retired (`.prev`), so wraps made under it still open. Then `keyd rotate --rewrap` on the vault host re-wraps the master key (server stopped), and `keyd rotate --drop-retired` deletes the retired KEK once fresh backups exist | yes |
+| `tailvault rewrap-keyd` | After a restore onto a different node and a recovery-kit unseal: wraps the master key for the current node through keyd, so the next restart unseals by itself (`POST /v1/system/keyd-rewrap`, needs a fresh passkey step-up) | no |
 
 ## Switching modes
 

@@ -1,8 +1,13 @@
-# Tailscale identity and the sidecar (S4)
+# Tailscale identity and the sidecar
 
 Tailvault identifies callers by calling LocalAPI `WhoIs` on the **real TCP source
 address** of each connection (`internal/identity`). Serve identity headers are
 never used (tagged nodes get none, and they are spoofable on any non-Serve path).
+
+This applies to both tailnet modes. In the default embedded (`tsnet`) mode the lookup goes to the
+embedded node's own LocalAPI; in `sidecar` mode (`--tailnet-mode sidecar`) it goes to the external
+tailscaled socket (`--ts-socket`). The sections on kernel and userspace networking below concern only
+the sidecar layout, where the vault shares a network namespace with a tailscaled container.
 
 ## What `identity.Resolver.Resolve` does
 

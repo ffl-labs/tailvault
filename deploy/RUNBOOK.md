@@ -40,6 +40,11 @@ Follow `deploy/KEYD-INSTALL.md` through step 4 (or `deploy/systemd/README.md`). 
 
 ## 3. Build, pin and publish the image
 
+Releases publish a signed image, so you do not have to build one. Verify it as in
+[docs/VERIFYING.md](../docs/VERIFYING.md#4-verify-the-container-image), then use
+`TAILVAULT_IMAGE=ghcr.io/ffl-labs/tailvault:X.Y.Z@sha256:<digest>` (version without a leading `v`) and skip
+to step 4. To build your own image instead:
+
 ```sh
 VERSION=1.0.0
 docker buildx build --build-arg VERSION=$VERSION --build-arg COMMIT=$(git rev-parse HEAD) -t registry.example.com/tailvault:$VERSION --push .
@@ -53,7 +58,7 @@ Attach `deploy/sbom/*.cdx.json` to the release.
 
 ```sh
 cd deploy/compose
-cp .env.example .env && $EDITOR .env   # TS_AUTHKEY, TAILVAULT_IMAGE (with the digest from step 3),
+cp .env.example .env && $EDITOR .env   # TS_AUTHKEY, TAILVAULT_IMAGE (with the digest from step 3 or the verified release),
                                        # TAILVAULT_KEYD_URL, TAILVAULT_OPERATORS
 docker compose -f compose.sidecar.yaml config -q
 docker compose -f compose.sidecar.yaml up -d
@@ -76,9 +81,10 @@ docker compose -f compose.sidecar.yaml exec tailvault /usr/local/bin/tailvault s
 ```
 (sidecar mode: the node already exists, so exec into the running container is fine; in tsnet mode run
 `docker compose run --rm vault server --init` **before** the first `up`, see `deploy/compose/README.md`.)
-It wraps a new master key under keyd and prints the **recovery kit once**, so store it offline. Then
+It wraps a new master key under keyd and prints the **recovery kit once**, so store it offline. It also prints a
+one-time **setup code**; the console asks for it when you register the first passkey. Then
 restart the service if the console still shows sealed. Open `https://tailvault.<tailnet>.ts.net:8443/ui/`
-from an operator device and register a passkey. A second one on another device is strongly recommended:
+from an operator device and register a passkey, entering the setup code. A second one on another device is strongly recommended:
 with only one, losing it means using the recovery kit.
 
 ## 6. Acceptance A: a fresh deploy reaches unsealed with no human action
@@ -142,13 +148,13 @@ cannot be authenticated (no tailscaled socket and no `TAILVAULT_KEYD_PIN`); see 
 ## Updating pins
 
 Tailscale image: `docker buildx imagetools inspect tailscale/tailscale:vX.Y.Z` → update the tag and digest in every `deploy/compose/compose*.yaml` that uses it.
-Keep the tag within one minor of the `tailscale.com` version in `go.mod`: `TestTailscaleSidecarMatchesModule` fails past that (SUPPLY-6). Bump both together.
+Keep the tag within one minor of the `tailscale.com` version in `go.mod`: `TestTailscaleSidecarMatchesModule` fails past that. Bump both together.
 Build/runtime bases: update the `ARG GO_IMAGE` / `ARG RUNTIME_IMAGE` digests in `Dockerfile` and the `FROM` digests in
 `deploy/release/Dockerfile` (keep the distroless digest identical in both)
 (`docker buildx imagetools inspect gcr.io/distroless/static-debian13:nonroot`). `go test ./deploy/`
 fails when a reference is not digest-pinned. Do not use `:latest`.
 
-Build-path tools (SEC-2) are pinned and locked; never use `@latest` or `npx --yes` (`go test ./deploy/` enforces it):
+Build-path tools are pinned and locked; never use `@latest` or `npx --yes` (`go test ./deploy/` enforces it):
 
 - GitHub Actions: every `uses:` is a full 40-hex commit SHA with a `# vX.Y.Z` comment. To bump:
   `git ls-remote https://github.com/actions/checkout 'refs/tags/v4*'` → copy the SHA of the new tag
@@ -173,7 +179,7 @@ make ci GOVULNCHECK_DB=file://$PWD/vulndb                    # may run under `un
 ### Building keyd release binaries
 
 Build keyd only from a clean checkout of the release tag, **after** `make ci` has passed using the locked
-tools above. Prefer the signed release archive (SUPPLY-5: cosign signature and provenance, see
+tools above. Prefer the signed release archive (cosign signature and provenance, see
 [docs/VERIFYING.md](../docs/VERIFYING.md) and `KEYD-INSTALL.md` section 2). A binary you build yourself
 needs its digest recorded next to the release tag. It will NOT match the SHA-256 of the signed release: a plain
 `go build` lacks the release flags (`-s -w`, version stamps), and `checksums.txt` lists archives. To check that

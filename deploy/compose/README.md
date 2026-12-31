@@ -44,7 +44,8 @@ docker compose -f compose.minimal.yaml run --rm keyd keyd init --kek-backend age
   --passphrase-file /run/secrets/kek-passphrase --data /data         # provision the KEK, once
 docker compose -f compose.minimal.yaml up -d keyd
 docker compose -f compose.minimal.yaml run --rm vault server --init  # joins the tailnet, creates the master key,
-                                                                     # prints the recovery kit ONCE: store it offline
+                                                                     # prints the recovery kit and a one-time setup code ONCE:
+                                                                     # store the kit offline; the console asks for the code
 docker compose -f compose.minimal.yaml up -d
 ```
 

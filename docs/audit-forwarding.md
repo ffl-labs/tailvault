@@ -1,6 +1,7 @@
 # Audit forwarding
 
-`tailvault audit export` writes the audit log to a file on demand. Forwarding streams it to a
+The console's **Export JSONL** button (Audit page) downloads the log on demand, and `tailvault audit tail`
+streams recent events from the CLI. Forwarding streams it to a
 syslog collector (RFC 5424) as it is written. Set `TAILVAULT_AUDIT_SYSLOG_ADDR` (`host:port`),
 optionally `TAILVAULT_AUDIT_SYSLOG_PROTO` (`tcp+tls` default, `tcp`, `udp`) and
 `TAILVAULT_AUDIT_SYSLOG_HOSTNAME`, and restart.
@@ -25,6 +26,8 @@ on the vault.
 ```
 
 - Facility 13 (log audit). Severity 4 (warning) for denials and failed outcomes, else 5 (notice).
+- Events such as `operator.session.create` (each operator sign-in) and `operator.passkey.added` arrive like any
+  other action.
 - Over TCP/TLS each message is framed by octet counting (RFC 6587): `<length> <message>`.
 - `MSGID` is the audit action. The structured-data ID uses 32473, the IANA documentation PEN;
   a registered number is on the [roadmap](roadmap.md).

@@ -84,7 +84,7 @@ such as the vault itself are always tagged) and look for a non-empty `Tags` on S
 
 Download the binary from the vault itself and check it. `GET /download/<name>` needs no
 authentication and is read-only; the names are `tailvault-{linux,darwin,windows}-{amd64,arm64}`
-plus `SHA256SUMS`. The check proves the download is intact, not who built it: only fetch from a
+plus `SHA256SUMS` (six binaries; the published container image has them since 0.2.1). The check proves the download is intact, not who built it: only fetch from a
 vault URL you were given by the operator over a channel you trust.
 
 ```sh
@@ -94,7 +94,7 @@ sha256sum -c --ignore-missing SHA256SUMS
 install -m 0755 tailvault-linux-amd64 ~/.local/bin/tailvault
 ```
 
-A vault that was not built with the binary matrix answers `not_found` for `/download/...`; use a
+A vault from an image that does not carry the binary matrix (the published image before 0.2.1, or a custom one) answers `not_found` for `/download/...`; use a
 release or build from source then.
 
 The wrapper (put it in your shell profile or a script, but do not export the variables):

@@ -28,7 +28,7 @@ example with a Proxmox vTPM: [docs/examples/proxmox-vtpm-keyd.md](../docs/exampl
 
 keyd holds the KEK path, so install only a binary whose origin you have verified. A SHA-256
 alone proves nothing about who built it: check the **signature and the build provenance** of the
-release first (SUPPLY-5; full explanation in [docs/VERIFYING.md](../docs/VERIFYING.md)). This needs
+release first (full explanation in [docs/VERIFYING.md](../docs/VERIFYING.md)). This needs
 [`cosign`](https://docs.sigstore.dev/cosign/system_config/installation/) v3 and the GitHub CLI
 (`gh`) on any machine; the verified archive can then be copied to the keyd host.
 
@@ -99,8 +99,7 @@ refuses to unseal it (`TPM_RC_POLICY_FAIL`) if any of those PCRs differs from wh
 Choose the set with `--tpm-pcrs`, for example `--tpm-pcrs 7` to survive firmware and boot-loader
 updates (much weaker, see below) or `--tpm-pcrs 0,2,4,7,11` on a unified-kernel-image system to
 bind the kernel too (every kernel update then needs a re-seal). The default does not bind the
-kernel, so routine kernel updates do not need one; a shim/GRUB (boot manager) update does, because
-it changes PCR 4.
+kernel. What does and does not trip the default set is in section 5b.
 
 What the PCR policy does and does not stop. PCR 7 records the Secure Boot *state and the
 authorities* (db certificates, shim vendor certificate) that verified each boot image, not the
@@ -205,7 +204,7 @@ for a certificate you manage yourself. The plain-HTTP setup is:
 `TAILVAULT_KEYD_URL=http://<keyd tailnet IP>:8443` (the `tailscale ip -4` value, same as
 `KEYD_LISTEN`).
 
-## 5. Authenticating keyd, and "unwrapped key does not match this vault" (SEC-1)
+## 5. Authenticating keyd, and "unwrapped key does not match this vault"
 
 The vault does not trust whatever answers at `TAILVAULT_KEYD_URL`:
 
@@ -234,7 +233,7 @@ vault stays sealed and nothing is written. Do **not** re-init. Recover with the 
 the correct KEK, or re-wrap with `tailvault restore --rewrap-keyd`). The logs show every attempt
 as `unseal attempt method=... result=...`.
 
-## 5a. Wrapped-key format and upgrading an existing keyd (CRYPTO-6)
+## 5a. Wrapped-key format and upgrading an existing keyd
 
 The wrapped master key is bound to the node that wrapped it: keyd authenticates it under the
 caller's tailnet node ID, so a different `tag:tailvault` node with an unwrap grant cannot unwrap a
@@ -247,11 +246,11 @@ them as version 2 on its next unseal (log line `re-wrapped the master key under 
 keyd format`). Once every vault has done so, add `--reject-legacy-wrap` to keyd so version 1 blobs
 are refused.
 
-Residuals, read before relying on CRYPTO-6 being closed:
+Limits to know about:
 
 - **Until `--reject-legacy-wrap` is set,** every old backup header (a v1 blob) can still be
-  unwrapped by any other node with a keyd unwrap grant. CRYPTO-6 is closed only for blobs written
-  after the upgrade; the window closes when you set the flag.
+  unwrapped by any other node with a keyd unwrap grant. The node binding covers only blobs written
+  after the upgrade; it covers old ones once you set the flag.
 - **After `--reject-legacy-wrap` is set,** restoring a pre-upgrade backup (v1 header) through keyd
   fails by design. Restore it with the recovery kit and then `restore --rewrap-keyd`.
 - Back-up copies of the *keyd* side are separate: see the `keyd reseal` note below.
@@ -267,40 +266,103 @@ sudo -u tailvault-keyd -g tss /usr/local/bin/tailvault keyd reseal --data /var/l
 and start keyd again. `keyd reseal` unseals the current blob, seals the same KEK under the current
 policy, checks that the new blob returns the same KEK, and only then replaces the old one.
 
-**Residual: reseal keeps the KEK.** Any older copy of the v1 blob (a VM or disk backup, a
-snapshot, a copied data directory) still unseals that same KEK with no secret, on a TPM or vTPM
-that holds the matching storage hierarchy; and VM backups carry the vTPM state as well as the blob.
-`keyd reseal` therefore protects the blob from now on, not copies already taken. For full closure
-provision a **new** KEK and re-wrap (`keyd rotate`, SEC-9, once merged; otherwise the recovery-kit
-path in 5b), then expire the old backups.
+**Reseal keeps the KEK.** Any older copy of a v1 `kek.tpm.json` (a VM or disk backup, a
+snapshot, a copied data directory) still opens that same KEK with no PCR check and no authValue, on
+a TPM or vTPM that holds the matching storage hierarchy; and VM backups carry the vTPM state as well
+as the blob. `keyd reseal` therefore protects the blob from now on, not copies already taken.
+
+- After a reseal, **reboot the keyd host** and confirm keyd unseals with the new blob
+  (`journalctl -u tailvault-keyd -b | grep 'keyd listening'`, and the vault unseals).
+- Then **delete the old copies**: v1 backups of `/var/lib/tailvault-keyd`, and VM backups or
+  snapshots taken before the reseal.
+- To stop old copies from opening the KEK at all, provision a **new** KEK and re-wrap the vault's
+  master key under it (`keyd rotate`, steps in 5b), then delete the old copies.
 
 ## 5b. Re-sealing the TPM KEK after a firmware update
 
-A firmware update (or a Secure Boot key change) changes a bound PCR; the TPM then refuses the
-unseal with `TPM_RC_POLICY_FAIL`, and keyd exits at start with `tpm unseal KEK (PCR policy or
-authValue not satisfied)`. A running vault stays unsealed until its next restart, so do not
-restart the vault while keyd is down.
+### What changes the default PCRs (0, 2, 4, 7)
 
-- **While the policy still holds** (you only want a different PCR set, or are moving off a v1
-  blob): `tailvault keyd reseal --tpm-pcrs ...`, as above. It cannot help once the PCRs have
-  already changed, because it has to unseal the KEK first.
-- **After a firmware update that moved a bound PCR:** the KEK is unrecoverable from the TPM. Provision
-  a new KEK (move the old `kek.tpm.json` aside, `keyd init`) and re-wrap the vault's master key
-  under it, taking the master key from the recovery kit (`tailvault restore --rewrap-keyd`, or the
-  `keyd rotate --rewrap` flow from the key-rotation work, SEC-9, once it is merged; this section
-  will then point at its steps and the two must not be duplicated). Have the offline recovery
-  kit at hand before updating firmware.
-- To avoid this, bind fewer PCRs (`--tpm-pcrs 7`, or `0,2,7`): firmware updates normally leave PCR 7
-  alone. The cost is real: as described in section 3, those sets do not stop a same-authority
-  alternate boot, so only do this together with an authValue kept off the disk, or FDE.
+These change a bound PCR, so the TPM refuses the unseal:
 
-Do not drop the PCR policy to avoid a re-seal; that reopens CRYPTO-2.
+- A firmware update. For a VM this is an OVMF (UEFI firmware) update. On a VM it takes effect at the
+  next full stop and start of the guest, not at a reboot from inside it.
+- A Secure Boot change: enabling or disabling it, or changing its keys or databases (db, dbx, KEK, PK).
+- An update of the shim or GRUB packages, because the boot manager that runs is measured into PCR 4.
+
+An ordinary kernel update normally does not change them when the host boots through shim and GRUB:
+in that setup the kernel and initrd are not measured into PCR 4. Do not take this on trust for your
+host. Read the TPM event log and see which events extend PCR 4 and PCR 7 on a boot of yours, for
+example with `tpm2_eventlog /sys/kernel/security/tpm0/binary_bios_measurements` (from `tpm2-tools`).
+A different boot path (a unified kernel image, systemd-boot) can measure the kernel.
+
+### Plan these updates
+
+When unattended upgrades are on, hold the shim and GRUB packages (`dpkg -l | grep -E 'shim|grub'`
+lists them; use `apt-mark hold`, or the `Unattended-Upgrade::Package-Blacklist` setting) and
+update them on a day you planned, with the recovery kit at hand. Otherwise they update on their own
+and the next keyd start fails.
+
+**Reseal before the change, not after.** `keyd reseal` has to unseal the KEK first, so it works
+only while the PCRs still match the blob. Once a bound PCR has moved, it cannot help. So if you
+want a different PCR set, run `keyd reseal --tpm-pcrs ...` (stop keyd first, as in 5a) before
+the update, and plan the reseal with the update.
+
+### When a bound PCR has already changed
+
+A running keyd (and so the vault) keeps working until its next restart. After a restart keyd exits
+at start with `tpm unseal KEK (PCR policy or authValue not satisfied)` (`TPM_RC_POLICY_FAIL`). Do
+not restart the vault while keyd is down. Reverting the change restores the unseal; if that is
+not possible, `keyd reseal` cannot help, and the KEK in the TPM is gone. Provision a new KEK and
+re-wrap the vault's master key under it. This needs the offline recovery kit, shown once at vault init.
+
+1. On the keyd host, stop keyd and move the old blob aside:
+
+   ```sh
+   sudo systemctl stop tailvault-keyd
+   sudo mv /var/lib/tailvault-keyd/kek.tpm.json /var/lib/tailvault-keyd/kek.tpm.json.old
+   ```
+
+2. Provision a new KEK and start keyd (the generated `kek.tpm.auth` stays in place and is reused):
+
+   ```sh
+   sudo -u tailvault-keyd -g tss /usr/local/bin/tailvault keyd init --data /var/lib/tailvault-keyd
+   sudo systemctl start tailvault-keyd
+   ```
+
+3. On the vault host, stop the vault (the command opens the database exclusively), then re-wrap the
+   master key from the recovery kit. `--kit-file` takes a file, or `-` for standard input:
+
+   ```sh
+   tailvault keyd rotate --rewrap --db /var/lib/tailvault/vault.db \
+     --keyd http://<keyd tailnet IP>:8443 --kit-file -
+   ```
+
+   It tries keyd first and falls back to the kit when keyd cannot unwrap the old blob. It checks that
+   keyd returns the same key before it replaces the stored one. Start the vault: it unseals through keyd.
+   (`tailvault restore --rewrap-keyd` does the same while restoring a backup; see
+   [docs/backup.md](../docs/backup.md).)
+
+4. Take a fresh backup. Delete `kek.tpm.json.old`, and delete any backup or VM snapshot that holds
+   an old `kek.tpm.json`. A v1 blob opens its KEK without the PCR check (see 5a).
+
+This is the same re-wrap as a planned KEK rotation, minus the retired KEK. For a rotation while the old
+blob still unseals, the steps are: `tailvault keyd rotate` on the keyd host and restart keyd;
+`tailvault keyd rotate --rewrap` on the vault host with the server stopped; fresh backups; then
+`tailvault keyd rotate --drop-retired` on the keyd host. A rotation is refused while a different
+retired KEK exists.
+
+To lessen how often this happens, bind fewer PCRs (`--tpm-pcrs 7`, or `0,2,7`): firmware
+updates normally leave PCR 7 alone. The cost is real: as section 3 describes, those sets do not stop a
+same-authority alternate boot, so only do this together with an authValue kept off the disk, or
+full-disk encryption. Do not drop the PCR policy to avoid a re-seal.
 
 ## 6. Reboot behaviour
 
 `Restart=always`, `StartLimitIntervalSec=0` and `After=tailscaled.service` mean keyd keeps
 retrying until the tailnet interface holds `KEYD_LISTEN` (it fails to bind and restarts every
-5 s until then). With the TPM or credential backend no human input is required. Test:
+5 s until then). The first start after a reboot can fail once, with an error such as `cannot read
+this node's tailnet addresses from tailscaled ... is tailscaled up?`, until tailscaled has an
+address; keyd then starts on a retry. With the TPM or credential backend no human input is required. Test:
 `sudo reboot`, then `systemctl is-active tailvault-keyd` once tailscale is up.
 
 ## 7. Backups

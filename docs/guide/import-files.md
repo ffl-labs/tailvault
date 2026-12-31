@@ -12,7 +12,7 @@ step-up is older than 5 minutes, step up again first or the import stops partway
 
 Values never appear on argv, in logs, in output or in the audit log. Output shows only `****(<length>)`:
 no value-derived hash is printed, in text or `--json`, because an unkeyed hash of a low-entropy value is an offline
-guessing oracle (STORE-2). The comparison with an existing value happens on the server, behind step-up.
+guessing oracle. The comparison with an existing value happens on the server, behind step-up.
 
 ## import file
 

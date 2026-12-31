@@ -33,7 +33,7 @@ After the node appears in the admin console, set `tsnet.mountAuthKey: false` and
 
 | Value | Meaning |
 |---|---|
-| `image.repository`, `image.tag`, `image.digest` | the image you built (digest preferred) |
+| `image.repository`, `image.tag`, `image.digest` | the image to run. Use the signed release image `ghcr.io/ffl-labs/tailvault` with `tag: "X.Y.Z"` (no `v`) and the `digest` you verified ([docs/VERIFYING.md](../../docs/VERIFYING.md#4-verify-the-container-image)), or an image you built (digest preferred) |
 | `tags.server`, `tags.keyd`, `capPrefix` | tailnet tag and capability names (defaults `tag:tailvault`, `tag:tailvault-keyd`, `tailvault.local/cap`) |
 | `ports.https`, `ports.broker` | listen ports (`8443`, `8080`; broker `off` or `0` disables it) |
 | `operators` | tailnet logins allowed into the console |

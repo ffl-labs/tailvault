@@ -27,12 +27,13 @@ re-run end to end**; report differences.
 1. Dokploy → project → **Create Service → Compose** → source **Raw** → paste
    `deploy/compose/compose.yaml`.
 2. **Environment** tab: the variables of `deploy/compose/.env.example` that apply:
-   `TAILVAULT_IMAGE` (digest-pinned), `TAILVAULT_OPERATORS`, `TAILVAULT_KEYD_URL`, `TS_AUTHKEY_VAULT`
+   `TAILVAULT_IMAGE` (the signed release image, digest-pinned: `ghcr.io/ffl-labs/tailvault:X.Y.Z@sha256:<digest>`), `TAILVAULT_OPERATORS`, `TAILVAULT_KEYD_URL`, `TS_AUTHKEY_VAULT`
    (first join only).
 3. First boot: the master key must be created before the first `up`, in a one-off container
    (a console on the Dokploy host): `docker compose -p <project> run --rm vault server --init`, or deploy
    once, stop the service, and run it from the host's Docker CLI against the same volumes. The recovery
-   kit is printed once; store it offline.
+   kit and a one-time setup code are printed once; store the kit offline. The console asks for the setup
+   code when you register the first passkey.
 4. Deploy. The node `tailvault` appears in the tailnet admin console with `tag:tailvault`.
 5. **Delete `TS_AUTHKEY_VAULT`** from the Environment tab and redeploy (state persists in the volume).
 
@@ -53,7 +54,9 @@ to the Environment tab alone does nothing: add them to the `environment:` block 
 
 ## Upgrades
 
-1. Build and push the new image; copy its digest (`docker buildx imagetools inspect ...`).
+1. Verify the new release image `ghcr.io/ffl-labs/tailvault:X.Y.Z` (no `v`) as in
+   [docs/VERIFYING.md](../VERIFYING.md#4-verify-the-container-image) and copy its digest
+   (`docker buildx imagetools inspect ghcr.io/ffl-labs/tailvault:X.Y.Z`).
 2. Dokploy → the Tailvault compose service → **Environment**: set `TAILVAULT_IMAGE` to the new
    `...@sha256:<digest>`. Never `:latest`.
 3. Take a manual backup first if it is a schema-changing release.

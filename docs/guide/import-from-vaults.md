@@ -2,7 +2,7 @@
 
 `tailvault import <source>` reads another secrets store and writes each secret into the vault
 over the operator API (the same console session cookie `tailvault import file` uses). Every source
-shares the S27 core, so every one of them has:
+shares one import core, so every one of them has:
 
 - `--dry-run`: prints the diff with values masked (`****(<length>)` plus a per-path fingerprint) and
   writes nothing;
