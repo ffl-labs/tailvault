@@ -28,8 +28,8 @@ Actions that need step-up (a passkey assertion less than 5 minutes old): reveal 
 delete secrets (one or a batch), move or rename secrets, apply policy (including every change made with the access dialogs, removals
 included, and approving an agent's access request), approve an agent enrollment, approve or deny a pending approval, create or delete a service, rotate a
 secret, roll a secret back to an earlier version, set or remove the Tailscale join credential (Settings → Agent enrollment),
-let an import compare its values with ones already stored (`tailvault import ...`), re-wrap the master key through keyd (`rewrap-keyd`), and
-export the audit log (`format=jsonl`; the on-screen list needs only a session). A dry run or preview of any of these
+let an import compare its values with ones already stored (`tailvault import ...`), re-wrap the master key through keyd (`rewrap-keyd`),
+add, rename or remove a passkey, sign out everywhere, and export the audit log (`format=jsonl`; the on-screen list needs only a session). A dry run or preview of any of these
 changes (policy, delete, move) needs only a signed-in session. Creating a secret needs it too when the kind is `db_admin` or
 `ssh_ca`, or when the path is one that a policy service injects or a lease provisions from.
 Storing any other secret, revoking an agent and verifying the audit chain need only a signed-in
