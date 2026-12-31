@@ -7,16 +7,70 @@
 
 ![status: alpha](https://img.shields.io/badge/status-alpha-orange) ![license: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)
 
-Tailvault is a broker-first secrets vault for AI agents, for people who run agents on a
-[Tailscale](https://tailscale.com) network and do not want those agents to hold API keys. The
-agent calls an upstream API *through* Tailvault. Tailvault checks policy, injects the real
-credential on the way out, redacts it from the response and audits the call. The agent proves who
-it is with its Tailscale node identity plus an Ed25519 key that stays on its own host, so there is
-no bootstrap secret to leak. Raw credentials are the exception: short-lived Postgres roles, SSH
-certificates and audited static secrets, delivered only into a child process. It exists because
-the usual alternative, a bearer token in each agent's environment, is exactly what a
-prompt-injected agent leaks. One Go binary (`tailvault`) is the server, the key daemon (`keyd`)
-and the CLI.
+Tailvault is a secrets vault for AI agents on a [Tailscale](https://tailscale.com) network. Agents
+call upstream APIs through it, so the credential stays in the vault. It is one Go binary
+(`tailvault`): the server, the key daemon (`keyd`) and the CLI. Status: **alpha**, see
+[Status](#status-alpha).
+
+## How secrets are handled
+
+**Default and recommended: a brokered call.** The agent sends its request to the vault, not to the
+API. The vault checks policy, asks a human if the rule says so, adds the credential, forwards the
+request to the upstream API and returns the response. The agent does not receive the credential.
+The operator first binds a secret to a service (an upstream host plus how to inject the credential).
+
+```text
+agent ──request──▶ VAULT ──▶ 1. policy check (deny by default)
+                             2. ask a human, if the rule requires it
+                             3. add the credential
+                             4. forward to the upstream ─────▶ upstream API
+agent ◀──response── VAULT ◀── redact known forms of the credential ◀── response
+                             5. write one audit event
+```
+
+**Exceptions.** Two other ways to use a secret do put the real value on the agent's host:
+
+- `tailvault run --secret` puts the real value in the environment of the program it starts. An agent
+  that controls that program can read it.
+- **Leases** hand over the credential itself: a short-lived Postgres role, an SSH certificate or a
+  static secret. `tailvault run --lease` injects it into a child process; `tailvault lease --reveal`
+  prints it (the profile also needs `allow_reveal`).
+
+Both need an explicit grant in the agent's policy, and both are audited. Operator-imported secrets
+used with `run --secret` can require approval for every use (`approve_operator_paths`), and a lease
+rule can require approval too.
+
+| Way to use a secret | What the agent receives | When to use it |
+|---|---|---|
+| **Brokered call** (`tailvault curl`, or HTTP to `/b/<service>/…`) | The upstream response. Known forms of the credential are replaced with `[REDACTED]`. Not the credential. | Any HTTP API. This is the default. |
+| **`tailvault run --secret`** | The real value, in the child process environment. The CLI does not print it. | A program that must read the secret from its environment and cannot be brokered. |
+| **Lease** (`run --lease`, `lease --reveal`) | The credential itself, short-lived where the lease type allows (Postgres role, SSH certificate), or a static secret. | Databases and SSH, which do not speak HTTP. |
+| **Operator reveal** (console) | Nothing. A human sees the value. | You need to read a value yourself. |
+
+**Operator reveal.** An operator can show a secret in the console after a fresh passkey step-up
+(less than 5 minutes old). The reveal is audited before the value is read.
+
+**Limits.**
+
+- Hiding the key does not limit what the agent can do with it. Policy does: per-service method and
+  path rules, rate limits and approval rules. An agent that is allowed `DELETE` on a path can
+  delete there.
+- If an upstream response echoes the credential, the broker replaces it with `[REDACTED]` in the
+  response headers and body. It matches the raw value and its URL-encoded, JSON-escaped,
+  HTML-escaped, hex and base64 forms. It does not match nested encodings, or a value the upstream
+  has hashed, split or otherwise transformed. It refuses upstream bodies with a content encoding it
+  cannot scan (only gzip is unpacked and scanned).
+- Redaction applies to brokered responses only. It does not apply to the output of a `run` child.
+
+**At rest.** Each secret version is encrypted with AES-256-GCM under its own data key. The data
+keys are wrapped by one master key. The master key is stored only in wrapped form: once by `keyd`'s
+key, and once under the recovery kit (an offline age key, printed once by `--init`). `keyd` runs on
+a separate host, keeps its key in a TPM or in a passphrase-protected file, and has no database or
+secret values. The server starts **sealed**: it refuses requests until `keyd` unwraps the master
+key (or you paste the recovery kit). While **unsealed**, the master key is in the server's memory.
+A stolen database file or backup is not enough by itself. Secret paths, policy and audit metadata
+are not encrypted in the live database; backups are. Details:
+[`docs/threat-model.md`](docs/threat-model.md), [`docs/keyd.md`](docs/keyd.md).
 
 ## Status: alpha
 
@@ -39,25 +93,23 @@ and the CLI.
 
 Full write-up: [`docs/threat-model.md`](docs/threat-model.md) (assets, adversaries, what is and is
 not protected, operator duties). Summary of [`docs/SPEC.md` §1](docs/SPEC.md#1-threat-model); the
-spec is authoritative.
+spec is authoritative. How a secret moves is in [How secrets are handled](#how-secrets-are-handled).
 
-- **Protects against a prompt-injected or compromised agent leaking credentials.** In broker mode
-  the agent never holds the value, and responses are scanned and redacted. Raw secrets reach only
-  a child process started by `tailvault run`, never MCP or `--json` output.
-- **Limits, but does not remove, misuse of access an agent was granted.** Per-service method and
-  path allow-lists, rate limits, approvals for destructive verbs and a full audit log bound what
-  an injected agent can do. The spec accepts and documents that residual risk.
-- **Protects secrets at rest and in backups.** Stored data is ciphertext under a master key that
-  exists only wrapped by `keyd`'s key (TPM-backed where available) and by the offline recovery
-  kit. A stolen database file or backup is not enough on its own, and neither is a compromise of
-  `keyd` alone.
+- **Protects against a prompt-injected or compromised agent leaking credentials,** for brokered
+  calls: the agent does not hold the value and responses are scanned and redacted. It does not
+  cover `run --secret` or leases, where the agent's host holds the value.
+- **Limits, but does not remove, misuse of access an agent was granted.** Method and path
+  allow-lists, rate limits, approvals for destructive verbs and the audit log bound what an
+  injected agent can do. The spec accepts and documents that residual risk.
+- **Protects secrets at rest and in backups,** as described above. Compromising `keyd` alone is
+  not enough.
 - **Trusts your tailnet, Tailscale and the vault host.** Node identity (WhoIs) and your tailnet
-  access policy decide which nodes may reach the vault; the spec recommends tailnet lock and
-  protecting the Tailscale admin console, and it relies on a passkey-authenticated operator on
-  one of their own devices and on host disk encryption.
-- **Out of scope:** root compromise of the vault host (as with any vault), a compromised Tailscale
-  account or control plane, a public-internet listener (there is none), and multi-tenant or HA
-  deployments. Short leases and rotation runbooks limit the blast radius.
+  access policy decide which nodes may reach the vault. The spec recommends tailnet lock, a
+  protected Tailscale admin console, a passkey-authenticated operator on their own device and host
+  disk encryption.
+- **Out of scope:** root on the vault host (as with any vault), a compromised Tailscale account or
+  control plane, a public-internet listener (there is none) and multi-tenant or HA deployments.
+  Short leases and rotation runbooks limit the blast radius.
 
 ## Quickstart (about 10 minutes once your tailnet is ready)
 
@@ -162,7 +214,8 @@ CGO_ENABLED=0 go build -trimpath -o tailvault ./cmd/tailvault
 ./tailvault version
 ```
 
-The container image is `ghcr.io/ffl-labs/tailvault` (see [`docs/deploy.md`](docs/deploy.md)); verify it by digest as
+The container image is `ghcr.io/ffl-labs/tailvault:X.Y.Z` (tag without the `v`, for example
+`ghcr.io/ffl-labs/tailvault:0.2.1`; see [`docs/deploy.md`](docs/deploy.md)). Verify it by digest as
 described in [`docs/VERIFYING.md`](docs/VERIFYING.md). The steps below call the binary as `./tailvault` (or
 `tailvault` once it is on your `PATH`).
 
@@ -285,8 +338,9 @@ and approve one request in the console with one passkey touch. The agent's side 
 tailvault enroll https://vault.example.ts.net:8443 --template builder-namespace-only --name example-profile --reason "quickstart"
 ```
 
-**6. Store and use a secret** (agent host). Secrets are write-only:
-the CLI never prints a value. You store one, then hand it to a child process. With the template from
+**6. Store and use a secret** (agent host). The `secret` commands never print a value. You store
+one, then hand it to a child process. This is the `run --secret` exception from
+[How secrets are handled](#how-secrets-are-handled); prefer a brokered call where the API is HTTP. With the template from
 step 5b the new secret waits under **Approvals**: approve it in the console and the `--wait` command
 finishes.
 
@@ -299,14 +353,16 @@ tailvault whoami --json
 tailvault secret create agents/example-profile/db-password --generate --reason "quickstart" --wait
 tailvault secret ls agents/example-profile --json
 
-# the value exists only in the child's environment; this prints "set" and nothing else
+# the value is in the child's environment only; this prints "set" and nothing else
 tailvault run --secret agents/example-profile/db-password=DB_PASSWORD -- \
   sh -c 'test -n "$DB_PASSWORD" && echo set'
 ```
 
-Next: broker an upstream API with `tailvault curl` (see the
-[agent guide](docs/guide/agent-quickstart.md)), import existing secrets, and set up backups (targets: [`docs/backup.md`](docs/backup.md); see
-the [operator guide](docs/guide/operator.md)).
+Next: broker an upstream API with `tailvault curl` (the default path; see the
+[agent guide](docs/guide/agent-quickstart.md) and [operator guide §3](docs/guide/operator.md#3-add-a-service-from-a-preset-and-bind-a-secret)),
+import existing secrets, and set up backups. Backup targets, the in-server schedule
+(`TAILVAULT_BACKUP_TARGET`) and the `rewrap-keyd` command after a restore onto a new node are in
+[`docs/backup.md`](docs/backup.md); the rest is in the [operator guide](docs/guide/operator.md).
 
 ## Documentation by role
 
