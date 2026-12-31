@@ -159,6 +159,9 @@ jobs:
           # ghcr.io/<owner>/tailvault (lower-cased there) come from the environment.
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          # Release the tag that was pushed. Without this goreleaser picks a tag of the commit by
+          # itself, and a release candidate on the same commit sorts before the final tag.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
         run: go tool -modfile=tools/go.mod goreleaser release --clean
       # SLSA build provenance for every archive: checksums.txt lists them all.
       - name: Attest archive provenance

@@ -15,7 +15,10 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
-## [0.2.0] - 2026-12-30
+## [0.2.1] - 2026-12-30
+
+The first published 0.2 release. The `v0.2.0` tag exists, but its release build failed and no `0.2.0` archives or
+image were published.
 
 ### Added
 

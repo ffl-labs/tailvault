@@ -148,13 +148,13 @@ placeholders; substitute your own.
 ```sh
 # A release archive (linux/amd64 shown; other platforms are in the release assets).
 # Verify it first: docs/VERIFYING.md.
-VERSION=0.2.0
+VERSION=0.2.1
 curl -fsSLO "https://github.com/ffl-labs/tailvault/releases/download/v${VERSION}/tailvault_${VERSION}_linux_amd64.tar.gz"
 tar -xzf "tailvault_${VERSION}_linux_amd64.tar.gz" tailvault
 ./tailvault version
 
 # Or with Go:
-go install github.com/ffl-labs/tailvault/cmd/tailvault@v0.2.0
+go install github.com/ffl-labs/tailvault/cmd/tailvault@v0.2.1
 
 # Or from a checkout:
 git clone https://github.com/ffl-labs/tailvault && cd tailvault
