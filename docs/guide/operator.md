@@ -9,7 +9,7 @@ vault is up and unsealed.
 Two ways to act as operator:
 
 - **The web UI** at `https://tailvault.<tailnet>.ts.net:8443/ui/`. Everything is here.
-- **A few CLI commands** (`approve`, `policy`, `audit`, `import infisical`, `import file`, `import scan`, `import bitwarden|1password|vault|keepass|doppler`). They cannot do a
+- **A few CLI commands** (`approve`, `policy`, `audit`, `secret move`, `secret delete`, `rewrap-keyd`, `import infisical`, `import file`, `import scan`, `import bitwarden|1password|vault|keepass|doppler`). They cannot do a
   passkey assertion, so they borrow your console session: sign in to the UI, copy the
   `__Host-tailvault_session` cookie *value* from your browser, and put it in a file
   (mode 0600) or the environment:
@@ -25,9 +25,9 @@ Two ways to act as operator:
   actions still need a fresh step-up (below).
 
 Actions that need step-up (a passkey assertion less than 5 minutes old): reveal a secret,
-delete a secret, apply policy (including every change made with the access dialogs, removals
+delete secrets (one or a batch), move or rename secrets, apply policy (including every change made with the access dialogs, removals
 included, and approving an agent's access request), approve an agent enrollment, create or delete a service, rotate a
-secret, and export the audit log. Creating a secret needs it too when the kind is `db_admin` or
+secret, re-wrap the master key through keyd (`rewrap-keyd`), and export the audit log. Creating a secret needs it too when the kind is `db_admin` or
 `ssh_ca`, or when the path is one that a policy service injects or a lease provisions from.
 Storing any other secret, revoking an agent and verifying the audit chain need only a signed-in
 session.
@@ -74,7 +74,7 @@ Every add, rename, remove, sign-out-everywhere and recovery writes an audit even
 (`operator.passkey.added`, `operator.passkey.renamed`, `operator.passkey.removed`,
 `operator.sessions.revoked_others`, `operator.recovery`). Every sign-in writes `operator.session.create`
 (login, node and passkey ID; never the session cookie). Adding a passkey, removal, sign-out-everywhere
-and recovery also notify ntfy / the webhook if you configured them.
+and recovery also send a notification on every channel you configured ([Notifications](#notifications-and-audit-forwarding)).
 
 ### Security alerts (inbox)
 
@@ -119,7 +119,7 @@ If no passkey is left, use the recovery kit (the one `tailvault server --init` p
    closes after that registration or 15 minutes, whichever comes first; if it lapses unused, run recovery
    again. Then sign in and add a second passkey.
 4. The attempt is audited (`operator.recovery`, decision `deny` for a wrong kit, `allow` for a good one, with
-   node and peer) and, on success, an alert goes to ntfy / the webhook. If you did not do it, treat the
+   node and peer) and, on success, an alert goes to every notification channel you configured. If you did not do it, treat the
    vault as compromised and [replace the kit](#11-break-glass-with-the-recovery-kit).
 
 The same route works when no passkey was ever registered. Use it if you lost the setup code, or if
@@ -578,14 +578,24 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   versions are kept for 30 days for rollback. Services bound to that path use the new
   version. API: `POST /v1/secrets/{id}/versions`. Rotating at the upstream provider (issuing the new token) is still your job; do that first.
 
-- **Rename / move** (Secrets → Move, or `tailvault secret move --map mapping.tsv`): operator-only. The default is a dry run that
-  lists every old → new path, collisions and the policy diff; `--apply` needs one passkey step-up for the whole batch. The policy is
-  rewritten in the same transaction, ids and versions are kept, and old paths keep working for `--grace-days` (default 7), each use
-  audited as `secret.alias_use`. Design: [secret-move.md](../design/secret-move.md).
-- **Bulk delete** (Secrets → Delete secrets, or `tailvault secret delete PATH|FOLDER/ ... [--file LIST] [--apply]`): operator-only,
-  all or nothing. A path ending in `/` selects every secret below that folder. The default is a dry run that lists what would go and
-  anything blocking it (an unknown secret, or one still used by a policy service, a lease or a stored service); `--apply` needs one
-  passkey step-up for the whole batch. Each deleted secret is audited as `secret.delete` with `bulk: true`. Deleting cannot be undone;
+- **Move secrets** (Secrets → **Move secrets**; or **Move / rename…** on one secret): operator-only. Tick the secrets in
+  the list (the box next to a folder ticks everything in it; the filter box narrows the list), then in
+  step 2 choose a destination folder or **A new folder…** and type its path. With exactly one secret ticked, step 3
+  offers an optional new name. Leave it empty to keep the name. **Type or paste paths instead** switches to a box
+  with one `old new` pair per line (a `mapping.tsv` works as it is). Set how many days the old paths keep working
+  (0 to 90; empty uses the server default). **Preview** shows every old → new path, the policy entries that will be
+  rewritten and a check that each profile keeps exactly the access it had. **Move N secrets with one passkey**
+  applies the whole batch with one step-up.
+  CLI: `tailvault secret move --map mapping.tsv` (or `secret move OLD NEW`). The default is a dry run;
+  `--apply` needs the step-up. `--grace-days` sets the grace period (0 to 90). The policy is
+  rewritten in the same transaction, ids and versions are kept, and old paths keep working for the grace period
+  (default 7 days, set on the server with `--secret-move-grace`), each use audited as `secret.alias_use`.
+  Design: [secret-move.md](../design/secret-move.md).
+- **Bulk delete** (Secrets → **Delete secrets**, or `tailvault secret delete PATH|FOLDER/ ... [--file LIST] [--apply]`): operator-only,
+  all or nothing. In the console, list one path or `folder/` per line, then press **Preview**. A path ending in `/` selects every
+  secret below that folder. Preview lists what would go and anything blocking it (an unknown secret, or one still used by a
+  policy service, a lease or a stored service). **Delete N secrets with one passkey** (CLI: `--apply`) needs one
+  step-up for the whole batch. Each deleted secret is audited as `secret.delete` with `bulk: true`. Deleting cannot be undone;
   versions go with the secret. API: `POST /v1/secrets/delete` (`?dry_run=true` to preview).
 
 Rotate every credential after a suspected leak, and rotate every imported credential after a
@@ -638,7 +648,16 @@ characters) in the database by hand. Then:
 for a systemd install. Failed audit appends, rejected break-glass attempts and revoked agents
 whose leases the reaper still has to finish are logged here.
 
-**Backups.** In the sidecar compose reference, the `backup` service (`deploy/compose/compose.sidecar.yaml`) runs `tailvault backup --every 1h`:
+**Backups.** There are two ways to take scheduled snapshots. Use one of them for a given target, not both.
+
+- **Inside the server (tsnet mode).** Off by default. Set `TAILVAULT_BACKUP_TARGET` (`dir:/path`, `s3://...` or
+  `restic:<repo>`) and the server snapshots itself: `TAILVAULT_BACKUP_EVERY` (default `1h`, minimum `1m`),
+  `TAILVAULT_BACKUP_RETENTION` (default `720h`, the newest is always kept) and `TAILVAULT_BACKUP_KEEP` (also keep at most
+  this many). A bad value stops the server at start. A cycle is skipped while the vault is sealed. The result is the `backup`
+  block of `GET /v1/system/status` (`enabled`, `every`, `last_success`, `last_snapshot`, `last_error`, `last_error_at`).
+  While the backups fail, the status is `degraded` with the warning `scheduled backup is failing: ...`. Details:
+  [`docs/backup.md`](../backup.md#scheduled-backups-inside-the-server-tsnet-mode).
+- **A separate process.** `tailvault backup --every 1h`. In the sidecar compose reference, the `backup` service (`deploy/compose/compose.sidecar.yaml`) runs `tailvault backup --every 1h`:
 an encrypted `VACUUM INTO` snapshot (`tailvault-<UTC>.tvbk`) per hour into the target (default: the named volume
 `tailvault-backups`), kept 30 days (newest always kept). If keyd is down a cycle fails and
 retries the next hour. The job mounts `/data` read-only and needs the server running and migrated (compose
@@ -660,10 +679,23 @@ restoring needs keyd or the recovery kit. Back up keyd separately from the vault
 Deploy only stamped builds (release archives and images are stamped by GoReleaser; for your own
 image pass `--build-arg VERSION=... --build-arg COMMIT=...`).
 `GET /v1/system/status` also reports `audit_witness` (is keyd accepting the audit-key registration and
-checkpoint pushes), `degraded` and `warnings` (a failing witness, an unreachable keyd, a version-skew
-that cannot be checked); `keyd_healthy` is false while the witness is failing. An old keyd that
+checkpoint pushes), `degraded` and `warnings` (a failing witness, an unreachable keyd, a failing scheduled backup, a version-skew
+that cannot be checked, a possible database rollback); `keyd_healthy` is false while the witness is failing. An old keyd that
 answers health but returns 404 for the witness endpoints shows up here. Key rotation has its own section
 below. Moving the vault to a replacement keyd is covered by `restore --rewrap-keyd` further down.
+
+**Rollback check after unseal.** Each time the vault unseals, it compares its audit log head with the head keyd
+witnessed. If the database is older than what keyd saw (for example an old copy was put back), the vault keeps
+serving but reports `audit_witness.rollback`, sets `degraded` and adds the warning `possible database rollback: ...`.
+Put the current database back, or, if going back in time is what you meant, run
+`tailvault restore --accept-rollback` (see **Restore** below).
+
+**Restored onto a different node.** keyd binds the wrapped master key to the node that wrapped it. If the vault
+returns as a different tailnet node, it stays sealed with a `keyd refused unwrap: invalid_request` reason. Unseal it with the
+recovery kit ([§11](#11-break-glass-with-the-recovery-kit)), then run
+`tailvault rewrap-keyd --url https://tailvault.<tailnet>.ts.net:8443 --cookie-file ~/.tailvault-cookie`
+(API: `POST /v1/system/keyd-rewrap`; there is no console button; needs a fresh step-up, audited as `system.keyd_rewrap`). The next restart then
+unseals by itself. Take a fresh snapshot afterwards. See [`docs/backup.md`](../backup.md#after-a-restore-onto-a-different-node-re-wrap-the-key).
 
 ### Notifications and audit forwarding
 
@@ -843,17 +875,28 @@ retrying. If you used the age-passphrase backend without a credential, keyd wait
 passphrase at boot (see [`deploy/KEYD-INSTALL.md`](../../deploy/KEYD-INSTALL.md)). Check with
 `curl -s https://tailvault.<tailnet>.ts.net:8443/v1/system/status` (`"sealed": false`).
 
+**keyd TPM seal.** With the TPM backend, keyd's key is sealed to the TPM and bound to PCRs 0, 2, 4 and 7 by
+default (firmware, option ROMs, boot manager, Secure Boot state). If one of them changes, the TPM refuses to release the
+key and keyd fails at its next start. A firmware update, a Secure Boot key change or a shim or GRUB update can do this.
+An ordinary kernel update normally does not when you boot through GRUB, because the default set does not
+measure the kernel. Run `tailvault keyd reseal` (with the same `--tpm-pcrs`) **before** such a change, never after:
+it needs the old state to unseal the key. It also upgrades an older v1 blob to the current seal. If keyd is already locked
+out, the recovery kit is the way back ([§11](#11-break-glass-with-the-recovery-kit)). Steps and options:
+[`deploy/KEYD-INSTALL.md`](../../deploy/KEYD-INSTALL.md#5b-re-sealing-the-tpm-kek-after-a-firmware-update).
+
 **Upgrades (compose).** On a platform that manages the compose file for you, see
 [the Dokploy example](../examples/dokploy.md#upgrades).
 
-1. Build and push the new image; copy its digest (`docker buildx imagetools inspect …`).
-2. Set `TAILVAULT_IMAGE` in `.env` to the new `…@sha256:<digest>`. Never `:latest`.
-3. Take a manual backup first if it is a schema-changing release.
-4. **Recreate the whole stack:** `docker compose up -d`. Volumes persist and the vault unseals through keyd by itself. If you only
-   restarted the `ts` sidecar the vault stays in the dead network namespace: always recreate the whole stack
-   instead.
-5. Verify: `/v1/system/status` unsealed, `tailvault audit verify` ok, one `tailvault whoami`
-   from an agent.
+1. Pick the release and verify its signature. Images are published as `ghcr.io/ffl-labs/tailvault:X.Y.Z` (no leading `v`).
+   Resolve the digest of that tag and verify it with `cosign` as in [VERIFYING.md](../VERIFYING.md#4-verify-the-container-image).
+2. Set `TAILVAULT_IMAGE` in `.env` to `ghcr.io/ffl-labs/tailvault@sha256:<digest>`. Pin the digest, never `:latest` or a bare tag.
+3. Read the release notes and [upgrading.md](../upgrading.md), then take a manual backup.
+4. Upgrade the server first and keyd second, within one minor version
+   ([order and why](../upgrading.md#required-order-server-first-then-keyd)). **Recreate the whole stack:** `docker compose up -d`.
+   Volumes persist and the vault unseals through keyd by itself. If you only restarted the `ts` sidecar the vault stays in the
+   dead network namespace: always recreate the whole stack instead.
+5. Check: `/v1/system/status` shows `sealed: false` and no `warnings`, `tailvault audit verify` is ok, and one `tailvault whoami`
+   works from an agent.
 
 Roll back by setting the previous digest and redeploying.
 
@@ -881,7 +924,8 @@ jq -Rs '{recovery_kit: .}' kit.txt | curl -fsS -X POST https://tailvault.<tailne
 ```
 
 The vault is then unsealed until the next restart. Fix keyd (or provision a replacement and
-`tailvault restore … --rewrap-keyd`), then restart the vault so that unsealing is automatic
+`tailvault restore … --rewrap-keyd`). If the vault is running as a different tailnet node than the one keyd knew, run
+`tailvault rewrap-keyd` while it is unsealed (needs a fresh step-up). Then restart the vault so that unsealing is automatic
 again.
 
 **Keyd destroyed for good.** Restore the latest snapshot with the kit and bind it to the new
@@ -948,10 +992,10 @@ segment, every release is audited with the paths, and the diff shows it as a wid
 gateway example is in [docs/integrations/hermes-example.md](../integrations/hermes-example.md).
 
 **Human approval for each use: `approve_operator_paths`.** For the secrets whose loss would hurt
-most (the MIG-5 "T0" tier: root tokens, DNS and registrar keys), put their exact paths under
+most (root tokens, DNS and registrar keys), put their exact paths under
 `use.approve_operator_paths` instead. The rules are the same as for `operator_paths` (literal
 paths of two or more segments, a final `*` only, no `**`, nothing under `restricted/`), and for
-a path in both lists the approval wins. The MIG-5 shape for a gateway that starts with three
+a path in both lists the approval wins. An example shape for a gateway that starts with three
 boot secrets and fetches the rest on demand:
 
 ```yaml
@@ -1013,10 +1057,10 @@ How it behaves:
 The agent side is in the
 [agents guide](agent-quickstart.md#writing-secrets-create-rotate-and-run---secret).
 
-### Approval integrity notes (SEC-4)
+### Approval integrity notes
 
 - Brokered requests carrying `X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override` (any `-`/`_` spelling) or a `_method` query parameter are refused with `invalid_request`. Set a service's `deny_query: [...]` to replace the default `[_method]` list. Query names are compared after PHP-style normalisation (leading spaces dropped, `.`/space/unmatched `[` mapped to `_`, `[..]` suffix stripped) and `;` is treated as a pair separator.
-- **Residual:** a `_method` field inside an `application/x-www-form-urlencoded` POST body is not inspected by the broker (the main Rails/Rack MethodOverride vector). Policies that gate on method should not allow form-encoded POSTs to Rack/Rails upstreams, or should require approval for them.
+- A `_method` field inside an `application/x-www-form-urlencoded` POST body is not inspected by the broker (the main Rails/Rack MethodOverride vector). Policies that gate on method should not allow form-encoded POSTs to Rack/Rails upstreams, or should require approval for them.
 - A once-approval is bound to the SHA-256 and length of the **full** request body (shown on the approval card). 15-minute approvals are not body-bound.
 - A once-approval is also bound to the forwarded request headers, names and values (the card shows them with credentials masked). `User-Agent`, `Traceparent`, `Tracestate`, `X-Request-Id` and `X-Correlation-Id` are not bound, so a retry may change them. 15-minute approvals are not header-bound.
 - An approval an agent requests ahead of time (`POST /v1/approvals`, MCP `request_approval`) names no body and no headers. Approved once, it covers only the plain request without a body, query string or bound headers.
