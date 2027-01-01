@@ -3539,12 +3539,12 @@ components:
       additionalProperties: false
       required: [interval]
       properties:
-        interval: { type: string, enum: [off, 6h, daily, weekly] }
+        interval: { type: string, enum: ['off', '6h', daily, weekly] }
     UpdateStatus:
       type: object
       required: [interval, intervals, running_version, status]
       properties:
-        interval: { type: string, enum: [off, 6h, daily, weekly] }
+        interval: { type: string, enum: ['off', '6h', daily, weekly] }
         intervals: { type: array, items: { type: string } }
         running_version: { type: string, description: 'As reported by this binary, for example `0.2.1` or `dev`.' }
         latest_version: { type: string, description: 'Newest stable release tag (strictly vX.Y.Z); absent until a check succeeds.' }

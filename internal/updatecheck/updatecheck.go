@@ -122,6 +122,8 @@ type Config struct {
 	client   *http.Client
 	// jitter returns the random delay added to a scheduled check; tests fix it.
 	jitter func(max time.Duration) time.Duration
+	// armed, when set, is told each wait the schedule starts (tests only).
+	armed func(time.Duration)
 }
 
 // State is what is remembered between checks. It holds no text taken from
@@ -143,8 +145,13 @@ type Checker struct {
 
 	runMu sync.Mutex // one request at a time
 
-	mu       sync.Mutex
-	lastReq  time.Time // start of the last request, any kind
+	mu      sync.Mutex
+	lastReq time.Time // start of the last request, any kind
+	// lastTry and blocked mirror the stored attempt time and rate-limit
+	// block in memory, so the schedule still waits when the database cannot
+	// be read or written (otherwise it would ask again at once, in a loop).
+	lastTry  time.Time
+	blocked  time.Time
 	kick     chan struct{}
 	nextJit  time.Duration
 	jitterOK bool
@@ -243,6 +250,14 @@ func (c *Checker) due(ctx context.Context, iv Interval) time.Time {
 	if next.Before(now) {
 		next = now
 	}
+	c.mu.Lock()
+	if !c.lastTry.IsZero() && c.lastTry.Add(iv.Duration()).After(next) {
+		next = c.lastTry.Add(iv.Duration())
+	}
+	if c.blocked.After(next) {
+		next = c.blocked
+	}
+	c.mu.Unlock()
 	if st.BlockedUntil != nil && st.BlockedUntil.After(next) {
 		next = *st.BlockedUntil
 	}
@@ -261,6 +276,9 @@ func (c *Checker) due(ctx context.Context, iv Interval) time.Time {
 // interval Off it makes no request at all.
 func (c *Checker) Run(ctx context.Context) {
 	for {
+		if ctx.Err() != nil {
+			return
+		}
 		iv := c.Interval(ctx)
 		var timer <-chan time.Time
 		var t *time.Timer
@@ -272,6 +290,9 @@ func (c *Checker) Run(ctx context.Context) {
 				c.mu.Unlock()
 				c.run(ctx)
 				continue
+			}
+			if c.cfg.armed != nil {
+				c.cfg.armed(wait)
 			}
 			t = time.NewTimer(wait)
 			timer = t.C
@@ -287,11 +308,17 @@ func (c *Checker) Run(ctx context.Context) {
 				t.Stop()
 			}
 		case <-timer:
-			c.mu.Lock()
-			c.jitterOK = false
-			c.mu.Unlock()
-			c.run(ctx)
+			// Go round again: the due time is recomputed, so a check made
+			// meanwhile (Check now) moves the schedule instead of doubling up.
 		}
+	}
+}
+
+// wake makes Run recompute when the next check is due.
+func (c *Checker) wake() {
+	select {
+	case c.kick <- struct{}{}:
+	default:
 	}
 }
 
@@ -300,12 +327,20 @@ func (c *Checker) Run(ctx context.Context) {
 // rate-limit answer is still being honoured.
 func (c *Checker) CheckNow(ctx context.Context) (State, error) {
 	c.mu.Lock()
-	if wait := ManualEvery - c.clock.Now().Sub(c.lastReq); !c.lastReq.IsZero() && wait > 0 {
+	now := c.clock.Now()
+	if wait := ManualEvery - now.Sub(c.lastReq); !c.lastReq.IsZero() && wait > 0 {
 		c.mu.Unlock()
 		return c.State(ctx), &ErrTooSoon{RetryAfter: wait}
 	}
+	// Claim the slot in the same critical section as the test, so callers
+	// arriving together cannot all pass it.
+	c.lastReq = now
 	c.mu.Unlock()
 	c.run(ctx)
+	c.mu.Lock()
+	c.jitterOK = false
+	c.mu.Unlock()
+	c.wake()
 	return c.State(ctx), nil
 }
 
@@ -316,6 +351,13 @@ func (c *Checker) run(ctx context.Context) {
 	defer c.runMu.Unlock()
 	now := c.clock.Now().UTC()
 	st := c.State(ctx)
+	c.mu.Lock()
+	if !c.blocked.IsZero() && (st.BlockedUntil == nil || c.blocked.After(*st.BlockedUntil)) {
+		b := c.blocked
+		st.BlockedUntil = &b
+	}
+	c.lastTry = now
+	c.mu.Unlock()
 	if st.BlockedUntil != nil && now.Before(*st.BlockedUntil) {
 		// GitHub asked us to wait: say so, send nothing.
 		st.AttemptedAt = &now
@@ -330,6 +372,12 @@ func (c *Checker) run(ctx context.Context) {
 	tag, retry, err := c.fetch(ctx)
 	st.AttemptedAt = &now
 	st.BlockedUntil = nil
+	c.mu.Lock()
+	c.blocked = time.Time{}
+	if err != nil && retry > 0 {
+		c.blocked = now.Add(retry)
+	}
+	c.mu.Unlock()
 	if err != nil {
 		st.Error, st.ErrorAt = err.Error(), &now
 		if retry > 0 {

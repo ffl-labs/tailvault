@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ffl-labs/tailvault/internal/contract"
 	"github.com/ffl-labs/tailvault/internal/fakes"
 )
 
@@ -433,5 +434,140 @@ func TestProductionTargetIsFixed(t *testing.T) {
 	// The check has no setting for its address: the constants are the whole of it.
 	if apiHost != "api.github.com" || apiPath != "/repos/ffl-labs/tailvault/releases/latest" {
 		t.Fatal("the release endpoint changed")
+	}
+}
+
+// brokenStateStore cannot read or write the remembered state, as on a full disk.
+type brokenStateStore struct{ contract.Store }
+
+func (s brokenStateStore) GetSystem(ctx context.Context, k string) ([]byte, error) {
+	if k == keyState {
+		return nil, errors.New("disk I/O error")
+	}
+	return s.Store.GetSystem(ctx, k)
+}
+
+func (s brokenStateStore) PutSystem(ctx context.Context, k string, v []byte) error {
+	if k == keyState {
+		return errors.New("disk full")
+	}
+	return s.Store.PutSystem(ctx, k, v)
+}
+
+func TestScheduleWaitsWhenStateCannotBeStored(t *testing.T) {
+	for _, code := range []int{200, 429} {
+		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			f := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+				if code != 200 {
+					w.WriteHeader(code)
+					return
+				}
+				releaseJSON("v0.3.0", false, false)(w, r)
+			})
+			clk := &clock{t: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}
+			c, _ := NewForTest(Config{Store: brokenStateStore{fakes.NewStore()}, Clock: clk}, f.srv.URL+"/x", f.srv.Client(),
+				func(time.Duration) time.Duration { return 0 })
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan struct{})
+			go func() { c.Run(ctx); close(done) }()
+			time.Sleep(300 * time.Millisecond)
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Run did not return after its context ended")
+			}
+			if n := f.hits.Load(); n != 1 {
+				t.Fatalf("a check that cannot be stored must still wait: %d requests", n)
+			}
+			// Check now is limited and a rate-limit answer honoured without the database too.
+			clk.Add(2 * time.Minute)
+			c.CheckNow(context.Background())
+			want := int32(2)
+			if code != 200 {
+				want = 1
+			}
+			if n := f.hits.Load(); n != want {
+				t.Fatalf("requests after Check now: %d, want %d", n, want)
+			}
+		})
+	}
+}
+
+// gatedStateStore holds reads of the state until two have arrived (or a
+// second has passed), so two Check now calls overlap at the worst point.
+type gatedStateStore struct {
+	contract.Store
+	mu      sync.Mutex
+	arrived int
+	open    chan struct{}
+}
+
+func (s *gatedStateStore) GetSystem(ctx context.Context, k string) ([]byte, error) {
+	if k == keyState {
+		s.mu.Lock()
+		s.arrived++
+		if s.arrived == 2 {
+			close(s.open)
+		}
+		s.mu.Unlock()
+		select {
+		case <-s.open:
+		case <-time.After(time.Second):
+		}
+	}
+	return s.Store.GetSystem(ctx, k)
+}
+
+func TestCheckNowLimitHoldsForSimultaneousCalls(t *testing.T) {
+	f := newFake(t, releaseJSON("v0.3.0", false, false))
+	clk := &clock{t: time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)}
+	st := &gatedStateStore{Store: fakes.NewStore(), open: make(chan struct{})}
+	c, _ := NewForTest(Config{Store: st, Clock: clk}, f.srv.URL+"/x", f.srv.Client(), func(time.Duration) time.Duration { return 0 })
+	var wg sync.WaitGroup
+	var tooSoon atomic.Int32
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			var soon *ErrTooSoon
+			if _, err := c.CheckNow(context.Background()); errors.As(err, &soon) {
+				tooSoon.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := f.hits.Load(); n != 1 || tooSoon.Load() != 1 {
+		t.Fatalf("two simultaneous Check now calls: %d requests, %d refused; want 1 and 1", n, tooSoon.Load())
+	}
+}
+
+func TestCheckNowMovesTheSchedule(t *testing.T) {
+	f := newFake(t, releaseJSON("v0.3.0", false, false))
+	c, clk := newChecker(t, f)
+	armed := make(chan time.Duration, 16)
+	c.cfg.armed = func(d time.Duration) { armed <- d }
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { c.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	// The first scheduled check runs at once, then the loop waits a day.
+	if d := <-armed; d != 24*time.Hour {
+		t.Fatalf("first wait %v", d)
+	}
+	clk.Add(12 * time.Hour)
+	if _, err := c.CheckNow(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case d := <-armed:
+		if d != 24*time.Hour {
+			t.Fatalf("after Check now the schedule waits %v, want a full day from the manual check", d)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Check now did not move the schedule; the old timer would fire 12 hours after it")
+	}
+	if f.hits.Load() != 2 {
+		t.Fatalf("requests: %d", f.hits.Load())
 	}
 }
