@@ -19,6 +19,8 @@ surfaces, which may be breaking).
 
 - The secret use report and the delete preview now name the stored policy
   version they could not read, and still fail rather than report partial use.
+- The folder-transfer import dry run now also names a stored service (one created with `PUT /v1/services`) that points
+  at a path as "already referenced by", when no policy service or lease names that path.
 
 ## [0.3.0] - 2027-01-01
 

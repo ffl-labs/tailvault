@@ -421,11 +421,13 @@ type SecretImportBatchResult struct {
 type transferState struct {
 	secs    map[string]contract.Secret
 	aliases map[string]contract.SecretAlias
-	policy  string
+	// stored names the stored service that points at a path (the first by name).
+	stored map[string]string
+	policy string
 }
 
 func (s *Server) transferState(ctx context.Context, store contract.Store, now time.Time) (transferState, error) {
-	st := transferState{secs: map[string]contract.Secret{}, aliases: map[string]contract.SecretAlias{}}
+	st := transferState{secs: map[string]contract.Secret{}, aliases: map[string]contract.SecretAlias{}, stored: map[string]string{}}
 	secs, err := store.ListSecrets(ctx, "")
 	if err != nil {
 		return st, storeErr(err, "secret")
@@ -440,6 +442,18 @@ func (s *Server) transferState(ctx context.Context, store contract.Store, now ti
 	for _, a := range as {
 		if a.Live(now) {
 			st.aliases[a.OldPath] = a
+		}
+	}
+	recs, err := store.ListServices(ctx)
+	if err != nil {
+		return st, storeErr(err, "service")
+	}
+	for _, rec := range recs {
+		if rec.Spec.Secret == "" {
+			continue
+		}
+		if cur, ok := st.stored[rec.Spec.Secret]; !ok || rec.Name < cur {
+			st.stored[rec.Spec.Secret] = rec.Name
 		}
 	}
 	d, err := store.LatestPolicyDoc(ctx)
@@ -521,7 +535,7 @@ func (s *Server) transferPlan(req SecretImportBatchRequest, st transferState) (i
 	}
 	if !already {
 		for i := range items {
-			items[i].Access = s.transferAccess(items[i].To, items[i].Kind)
+			items[i].Access = s.transferAccess(items[i].To, items[i].Kind, st.stored)
 		}
 	}
 	slices.SortFunc(items, func(a, b ImportBatchItem) int { return strings.Compare(a.From, b.From) })
@@ -530,7 +544,7 @@ func (s *Server) transferPlan(req SecretImportBatchRequest, st transferState) (i
 
 // transferAccess lists the profiles that would reach path the moment a secret
 // arrives there, through rules the destination already has.
-func (s *Server) transferAccess(path string, kind contract.SecretKind) TransferAccess {
+func (s *Server) transferAccess(path string, kind contract.SecretKind, stored map[string]string) TransferAccess {
 	acc := TransferAccess{Use: []TransferGrant{}, Rotate: []TransferGrant{}}
 	sp, ok := s.cfg.Policy.(contract.SecretPolicy)
 	if !ok {
@@ -585,6 +599,11 @@ func (s *Server) transferAccess(path string, kind contract.SecretKind) TransferA
 					break leases
 				}
 			}
+		}
+	}
+	if acc.ReferencedBy == "" {
+		if n, ok := stored[path]; ok {
+			acc.ReferencedBy = "stored service " + n
 		}
 	}
 	return acc
