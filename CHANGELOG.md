@@ -46,9 +46,28 @@ surfaces, which may be breaking).
   they send. It is a note and does not block the grant (`secret_users` in the request plan).
 - The access-change audit event for a write folder records the folder, the agent and the activation, and `access.request.approve`
   records `write_folder` and `activate` when a folder was given.
+- Trash and restore for secrets. Deleting a secret (console, `tailvault secret delete`, `DELETE /v1/secrets/{id}`,
+  `POST /v1/secrets/delete`) now moves it, with every version, to a trash that keeps it for 7 days (`tailvault server
+  --trash-retention`, default `168h`; `0` turns the trash off and a delete destroys at once, as before). Secrets ▸ **Trash**
+  and `tailvault secret trash ls` list it; **Restore** and `tailvault secret restore PATH` put a secret back at its original
+  path with its id, created time and every version, after a preview and with one passkey. A restore never overwrites a
+  live secret, does not change the policy (the entries removed with the secret are listed, not put back), warns when an
+  operator's secret lands where an agent may write new versions, and settles a pending version from its approval. **Destroy
+  now** (`tailvault secret trash destroy`, and `--destroy` or `destroy: true` on the delete) removes a secret for good and
+  truncates the write-ahead log. An hourly reaper destroys expired entries. New audit events `secret.restore`,
+  `secret.destroy` and `secret.trash.purge`; `secret.delete` records `trashed`. New routes `GET /v1/secrets/trash`,
+  `POST /v1/secrets/trash/restore` and `POST /v1/secrets/trash/destroy`.
+- `tailvault backup verify` opens the secrets in the trash too, and reports how many there are.
 
 ### Changed
 
+- **Database schema 8** adds the trash tables (migration `0008_trash`). An older binary refuses the upgraded database with
+  `schema_too_new`, so going back to 0.3.0 needs the backup taken before the upgrade. See `docs/upgrading.md`.
+- A deleted value now stays in the live database and in new backups until its trash entry is destroyed (7 days by default),
+  where it was removed at once. Use **Destroy now** for a credential that leaked. `rotate mk` re-seals trashed versions,
+  and an unseal proves the key against them when no live secret can. The threat model and operator guide say so.
+- `policy cleanup` leaves the entries of trashed secrets alone; an import to a path that only the trash holds is an
+  ordinary create, and "already imported" looks at live secrets only.
 - The secret use report and the delete preview now name the stored policy
   version they could not read, and still fail rather than report partial use.
 - The folder-transfer import dry run now also names a stored service (one created with `PUT /v1/services`) that points

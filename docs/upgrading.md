@@ -22,11 +22,20 @@ deployments already set the mode explicitly. See [`docs/deploy.md`](deploy.md) a
 
 ### Notes for the next release
 
-There is no database migration. Newer agents and older vaults:
+This release has one database migration (schema 8: the trash tables). Check the first two points before you upgrade.
 
-- `tailvault access request --write-folder` sends a new request field. A vault without it decodes requests strictly and answers
-  `400` (unknown field), and the command says the vault is too old; requests for paths are unaffected. Upgrade the vault first.
-- Access requests already stored load as before (they have no write folder).
+- **Take a backup first if you may want to go back.** An older binary refuses a database it does not know: after the
+  upgrade, starting 0.3.0 on the same `vault.db` stops with `schema_too_new`. Going back to 0.3.0 therefore means
+  restoring the backup you took before the upgrade (`tailvault backup`, then check it with `tailvault backup verify`);
+  anything written after the upgrade is not in it. There is no down migration for a live vault.
+- Deleting a secret now moves it to the trash for 7 days instead of destroying it. If you delete to remove a leaked
+  credential, use **Destroy now** (`tailvault secret delete --destroy`), and add the retention to the snapshot ageing
+  in [Key rotation and crypto-shredding](guide/operator.md#key-rotation-and-crypto-shredding). `--trash-retention 0`
+  keeps the old behaviour: a delete destroys at once.
+- Newer agents and older vaults:
+  - `tailvault access request --write-folder` sends a new request field. A vault without it decodes requests strictly and answers
+    `400` (unknown field), and the command says the vault is too old; requests for paths are unaffected. Upgrade the vault first.
+  - Access requests already stored load as before (they have no write folder).
 
 ### Notes for 0.3.0
 

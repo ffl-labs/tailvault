@@ -658,8 +658,42 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   before anything is deleted: if the audit log cannot be written, nothing is deleted. If the delete itself then fails, each event is
   followed by a `secret.delete.failed` event. Once the batch is committed the database's write-ahead log is truncated, so the deleted
   ciphertext does not linger in the `-wal` file (if a reader keeps it busy the server logs a warning and retries on the next
-  delete). The same holds for deleting a single secret. A deleted secret is gone for every agent. Deleting cannot be undone;
-  versions go with the secret. API: `POST /v1/secrets/delete` (`?dry_run=true` to preview).
+  delete). The same holds for deleting a single secret. A deleted secret is gone for every agent. By default it is moved
+  to the trash, not destroyed: see **Trash** below. API: `POST /v1/secrets/delete` (`?dry_run=true` to preview).
+
+  **Trash: deleted secrets wait for 7 days.** A delete moves the secret, with all its versions, into the trash
+  (`--trash-retention`, default `168h`; `0` turns the trash off, so a delete destroys at once, as before). It
+  disappears from every list, from agents and from the policy's reach; its value stays sealed in the database and in
+  every new backup until it is restored or destroyed. Secrets ▸ **Trash** (API `GET /v1/secrets/trash`; CLI
+  `tailvault secret trash ls` or `tailvault secret trash list`) shows each entry with when it was deleted, by whom, when it will be
+  destroyed and which policy entries went with it. Names and metadata only; agents cannot see the trash and a trashed
+  path answers `not_found` to them.
+  - **Restore** (console: **Restore**; CLI: `tailvault secret restore PATH|FOLDER/ ... [--id ID] [--apply]`; API
+    `POST /v1/secrets/trash/restore`) puts the secret back at its original path with its id, created time and every
+    version, so its use history carries on. It is a dry run first: the preview lists the profiles that can use the secret
+    as soon as it is back, and warns when it lands in a folder where an agent may write new versions (the same check as
+    create, import and move: an agent could replace an operator's secret there), when it has a version waiting for
+    approval, and when it never had an active version. The real run needs one fresh passkey and the preview's
+    `plan_digest`, and it plans again inside the transaction. A restore never overwrites: if a live secret now holds the
+    path (for instance one created after the delete), it is refused and nothing changes; move or delete the live one
+    first. The grace aliases of a move are not restored. The approval of a pending version is checked again once the
+    secret is live, so a version whose approval lapsed in the meantime is rejected, never activated. A restore does not
+    change the policy: the entries that went with the secret are shown in the preview and stay removed; grant access again
+    from the access page if the secret needs it. Wildcard and folder entries that still cover the path apply as they would
+    to a new secret there.
+  - **Destroy now** (console and `tailvault secret trash destroy PATH|FOLDER/ ... [--apply]`; API
+    `POST /v1/secrets/trash/destroy`) removes entries for good and truncates the write-ahead log, with one fresh passkey
+    and `secret.destroy` audited first. The delete dialogs offer **Destroy now** beside **Move to Trash**
+    (`tailvault secret delete --destroy`, API `destroy: true`): **use it when a value leaked**, because the trash keeps the
+    value in the database and in new backups until it is destroyed. Backups taken earlier keep their copy until they age out.
+  - **Retention.** The hourly reaper destroys entries older than the retention and audits `secret.trash.purge` with a count only;
+    with no audit log it skips the purge. Creating a secret at a trashed path is allowed, and trashed secrets do not count
+    against an agent's `max_secrets`. Import to a path that only the trash holds is an ordinary create; an export carries
+    live secrets only; the use report does not list trashed secrets and `policy cleanup` leaves their entries alone.
+  - **Audit.** `secret.delete` (with `trashed: true` or `false`), `secret.restore`, `secret.destroy`, `secret.trash.purge`; each
+    is written before the change and fails closed, and a change that then fails is followed by a `.failed` event.
+  - **Keys and backups.** `rotate mk` re-seals trashed versions too, `backup verify` opens them, and a vault whose every
+    secret is in the trash still proves its key at unseal.
 
   **The policy entries that name a deleted secret go with it.** Before this, a deleted secret left its exact-path entries
   in the policy, and any secret created or moved to that path later was granted again without anyone deciding it. Now the
@@ -1002,7 +1036,10 @@ Only one retired KEK is kept: a second `keyd rotate` is refused (`conflict`, exi
 KEK file is written, so nothing is left behind) until step 3 ran. After step 3,
 every blob wrapped under the old KEK is dead, including the keyd copy in older snapshot headers.
 
-**What crypto-shredding means here.** Deleting a secret, or rotating a value, removes the old
+**What crypto-shredding means here.** A secret you delete now waits in the trash (7 days by default,
+`--trash-retention`) before it is destroyed: during that time its ciphertext is in the live database and in every
+snapshot taken, so add the retention to the snapshot time below. **Destroy now** (or a server with the trash off)
+gives the behaviour described next. Destroying a secret, or rotating a value, removes the old
 ciphertext from the live database: it runs with `PRAGMA secure_delete=ON`, and a reaper (hourly in
 `tailvault server`) deletes superseded versions once the secret's rollback window is over, i.e. 30
 days after `rotated_at` (which every new version and every rollback resets, so a version you can

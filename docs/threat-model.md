@@ -343,11 +343,16 @@ remain:
   age out (30 days) or you delete them. Only deleting them, together with the old kit and the retired
   keyd KEK, crypto-shreds them.
 - **Deleted and superseded values** are removed from the live database (`secure_delete`, a WAL
-  truncate after each delete, and a reaper that purges superseded versions once their 30-day
+  truncate after each destroy, and a reaper that purges superseded versions once their 30-day
   rollback window, counted from `rotated_at`, is over), but they stay in
   existing snapshots, and so are exposed to an old kit, until the same condition holds. A rotation
   needs the server stopped (a database lock refuses it otherwise), and the audit log authenticates
   every key transition, so a database writer cannot fake one to rewrite history.
+- **The trash.** A deleted secret is not removed at once: it stays sealed in the live database, and so in every new
+  snapshot, for the trash retention (7 days by default) or until **Destroy now**. A credential that leaked should be
+  destroyed, not trashed, and then rotated at its source. The retention adds to the snapshot age above (up to
+  30 days plus the retention). `rotate mk` re-seals trashed values like live ones, so rotating the master key
+  shreds them in old snapshots as it does everything else.
 
 *Mitigation:* store the kit offline and separately from the database, keyd and its backups. After any
 exposure of the kit or of an MK-bearing process image, run `tailvault rotate mk` and then take a

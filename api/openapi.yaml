@@ -792,6 +792,10 @@ paths:
         use, create or rotate. The preview returns `policy_sha256`, `plan_digest` and the entries; a real run that edits
         the policy needs `If-Match` with that ETag (`428` when missing, `409` when stale) and the `plan_digest` (`400`
         when missing, `409` when anything changed since), and plans again inside the transaction.
+
+        By default the secrets move to the trash (`trash: true` in the result) and stay restorable for
+        `retention_hours`; `destroy: true` deletes them for good instead. A server run with trash retention 0 always
+        destroys. A preview made for the trash cannot be applied as a destroy (the `plan_digest` differs).
       security:
         - operatorSession: []
       parameters:
@@ -812,6 +816,86 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecretBulkDeleteResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/trash:
+    get:
+      tags: [admin]
+      operationId: listTrash
+      x-stability: experimental
+      summary: List the secrets in the trash (operator; names and metadata only)
+      description: |
+        A deleted secret waits here, with all its versions, until it is restored, destroyed or its retention ends.
+        No value is returned. Agents cannot read the trash; a trashed path answers `not_found` to them like an absent one.
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: The trash, newest deletion first.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrashList' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/trash/restore:
+    post:
+      tags: [admin]
+      operationId: restoreTrash
+      x-stability: experimental
+      summary: Restore secrets from the trash (operator; step-up for a real run)
+      description: |
+        Select trashed secrets by `ids`, exact `paths` (the newest trashed copy of each) and folder `prefixes` (each ends
+        with `/`). A secret returns to its original id and path with every version; a restore never overwrites, so a
+        live secret at the path refuses it (`409`, nothing restored) and a restore never changes the policy: the
+        entries removed with the secret are listed, not put back. Grace aliases are not restored.
+        `dry_run=true` needs only an operator session and returns the plan with warnings (profiles that can use the
+        secret as soon as it is back, an agent write folder it lands in, a version waiting for approval) and a
+        `plan_digest`. A real run needs one fresh passkey assertion and that `plan_digest` (`400` when missing, `409`
+        when anything changed), plans again inside the transaction, and settles a pending version from its approval
+        once the secret is live.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrashRestoreRequest' }
+      responses:
+        '200':
+          description: The plan (dry run; `ok` false lists the problems) or the outcome.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrashRestoreResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/trash/destroy:
+    post:
+      tags: [admin]
+      operationId: destroyTrash
+      x-stability: experimental
+      summary: Destroy trashed secrets for good (operator; step-up for a real run)
+      description: |
+        Removes the selected trash entries, every copy of a selected path, and truncates the write-ahead log once after
+        the commit. The value cannot be restored afterwards; copies in earlier backups stay until those age out.
+        `dry_run=true` lists what would go. Audit: `secret.destroy` for each entry, written first.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TrashSelect' }
+      responses:
+        '200':
+          description: The entries to destroy (dry run) or destroyed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TrashDestroyResult' }
         default: { $ref: '#/components/responses/Problem' }
   /v1/secrets/export:
     post:
@@ -959,7 +1043,8 @@ paths:
       x-stability: experimental
       summary: Delete a secret (operator, step-up; refused while referenced)
       description: |
-        The policy entries that name the secret go with it, as in `POST /v1/secrets/delete`. When that edits the policy,
+        The secret moves to the trash, as in `POST /v1/secrets/delete`; `?destroy=true` deletes it for good instead.
+        The policy entries that name the secret go with it. When that edits the policy,
         `If-Match` with the policy ETag is required (`428` when missing, `409` when the policy changed) and the delete and
         the new policy version are one transaction. A secret the policy does not name needs no `If-Match`.
       security:
@@ -967,6 +1052,10 @@ paths:
       parameters:
         - $ref: '#/components/parameters/ID'
         - $ref: '#/components/parameters/PolicyIfMatch'
+        - name: destroy
+          in: query
+          schema: { type: boolean, default: false }
+          description: Delete for good instead of moving the secret to the trash.
       responses:
         '204':
           description: Deleted
@@ -3806,6 +3895,105 @@ components:
           type: array
           description: 'Wildcard entries the preview lists under `empty_entries` that are removed as well. A wildcard entry is never removed otherwise.'
           items: { $ref: '#/components/schemas/PolicyEntryRef' }
+        destroy: { type: boolean, description: 'Delete for good instead of moving the secrets to the trash. The value then does not stay in the database or in later backups.' }
+    TrashSelect:
+      type: object
+      additionalProperties: false
+      properties:
+        ids: { type: array, maxItems: 1000, items: { type: string }, description: Trash ids (the id of the secret when it was deleted). }
+        paths: { type: array, maxItems: 1000, items: { type: string }, description: Exact secret paths. }
+        prefixes: { type: array, maxItems: 1000, items: { type: string }, description: 'Folders; each ends with `/`.' }
+    TrashRestoreRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        ids: { type: array, maxItems: 1000, items: { type: string } }
+        paths: { type: array, maxItems: 1000, items: { type: string }, description: Exact paths; the newest trashed copy of each. }
+        prefixes: { type: array, maxItems: 1000, items: { type: string }, description: 'Folders; each ends with `/`; the newest trashed copy of each path below.' }
+        plan_digest: { type: string, description: 'The `plan_digest` of the preview. Required on a real run.' }
+    RemovedEntry:
+      type: object
+      required: [list, entry]
+      properties:
+        list: { type: string }
+        entry: { type: string }
+        tier: { type: string }
+        profile: { type: string }
+        set: { type: string }
+        policy_version: { type: integer, description: The policy version the entry was removed in. }
+    TrashItem:
+      type: object
+      required: [id, path, kind, origin, created_at, deleted_at, expires_at, versions, current_version, removed_entries]
+      properties:
+        id: { type: string }
+        path: { type: string }
+        kind: { type: string }
+        origin: { type: string, enum: [operator, agent, import] }
+        created_at: { type: string, format: date-time }
+        deleted_at: { type: string, format: date-time }
+        deleted_by: { type: string }
+        expires_at: { type: string, format: date-time, description: When the reaper destroys the entry. }
+        versions: { type: integer }
+        current_version: { type: integer }
+        removed_entries: { type: array, items: { $ref: '#/components/schemas/RemovedEntry' }, description: The policy entries removed with the secret. They are not put back by a restore. }
+    TrashList:
+      type: object
+      required: [enabled, retention_hours, items]
+      properties:
+        enabled: { type: boolean, description: False when the server runs with trash retention 0. }
+        retention_hours: { type: integer }
+        items: { type: array, items: { $ref: '#/components/schemas/TrashItem' } }
+    TrashRestoreResult:
+      type: object
+      required: [dry_run, ok, secrets, problems, notes]
+      properties:
+        dry_run: { type: boolean }
+        ok: { type: boolean, description: 'False when the selection has problems; a real run then answers 409 and restores nothing.' }
+        plan_digest: { type: string, description: Absent when there are problems. }
+        notes: { type: array, items: { type: string } }
+        restored: { type: array, items: { type: string }, description: 'After a real run: the paths that are live. A never-activated secret whose approval lapsed is settled away on restore and is not listed.' }
+        secrets:
+          type: array
+          items:
+            type: object
+            required: [id, path, kind, origin, deleted_at, versions, profiles, warnings, removed_entries]
+            properties:
+              id: { type: string }
+              path: { type: string }
+              kind: { type: string }
+              origin: { type: string }
+              deleted_at: { type: string, format: date-time }
+              versions: { type: integer }
+              profiles: { type: array, items: { type: string }, description: Profiles that can use the secret as soon as it is back. }
+              warnings: { type: array, items: { type: string }, description: Shown to the operator; they do not block. }
+              removed_entries: { type: array, items: { $ref: '#/components/schemas/RemovedEntry' } }
+        problems:
+          type: array
+          items:
+            type: object
+            required: [code, detail]
+            properties:
+              id: { type: string }
+              path: { type: string }
+              code: { type: string }
+              detail: { type: string }
+    TrashDestroyResult:
+      type: object
+      required: [dry_run, ok, secrets, problems]
+      properties:
+        dry_run: { type: boolean }
+        ok: { type: boolean }
+        secrets: { type: array, items: { $ref: '#/components/schemas/TrashItem' } }
+        problems:
+          type: array
+          items:
+            type: object
+            required: [code, detail]
+            properties:
+              id: { type: string }
+              path: { type: string }
+              code: { type: string }
+              detail: { type: string }
     PolicyEntryRef:
       type: object
       required: [list, entry]
@@ -3833,6 +4021,8 @@ components:
       properties:
         dry_run: { type: boolean }
         ok: { type: boolean, description: 'False when the batch has problems; a real run then answers 409 and deletes nothing.' }
+        trash: { type: boolean, description: 'True when the secrets move to the trash, false when they are destroyed.' }
+        retention_hours: { type: integer, description: 'How long the trash keeps a deleted secret; 0 when the trash is off.' }
         policy_sha256: { type: string, description: 'The ETag of the policy the plan was made against (the `If-Match` of a real run). Absent when no policy exists.' }
         policy_version: { type: integer, description: 'The policy version the real run writes (or wrote); absent when the policy does not change.' }
         new_policy_sha256: { type: string }
