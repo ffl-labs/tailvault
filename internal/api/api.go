@@ -325,6 +325,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/policy", s.getPolicy)
 	mux.HandleFunc("PUT /v1/policy", s.putPolicy)
 	mux.HandleFunc("POST /v1/policy/diff", s.diffPolicy)
+	mux.HandleFunc("POST /v1/policy/cleanup", s.policyCleanup)
 	mux.HandleFunc("GET /v1/policy/link-targets", s.getLinkTargets)
 	mux.HandleFunc("GET /v1/policy/profiles", s.listPolicyProfiles)
 	mux.HandleFunc("POST /v1/policy/profiles", s.createPolicyProfile)

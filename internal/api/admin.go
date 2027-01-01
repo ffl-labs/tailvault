@@ -874,17 +874,35 @@ func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
 		fail(w, contract.NewProblem(contract.CodeInvalidRequest, "secret is referenced by "+user+"; remove the reference first"))
 		return
 	}
-	// Audit first, fail closed: no log, no delete. A delete that then fails is
-	// recorded as secret.delete.failed.
-	evs, err := s.auditDeletes(r, op, []BulkDeleteItem{{ID: sec.ID, Path: sec.Path}}, false)
+	// The same plan as the batch route, for one secret: the policy entries that
+	// name it go with it when the caller sends the policy ETag (If-Match).
+	// version read -> plan -> audit -> Tx -> Load must not interleave with another apply.
+	s.policyMu.Lock()
+	defer s.policyMu.Unlock()
+	st, err := s.loadPolicyState(r.Context())
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	if err := s.cfg.Store.DeleteSecret(r.Context(), sec.ID); err != nil {
-		s.auditDeleteFailed(r, evs, err)
-		fail(w, storeErr(err, "secret"))
+	req := SecretBulkDeleteRequest{IDs: []string{sec.ID}}
+	pl, err := s.planDelete(r.Context(), s.cfg.Store, st, req, false)
+	if err != nil {
+		fail(w, err)
 		return
+	}
+	if !pl.res.OK {
+		fail(w, contract.NewProblem(contract.CodeConflict, "delete refused: "+pl.res.Problems[0].Detail+"; nothing was deleted"))
+		return
+	}
+	// Audit first, fail closed: no log, no delete. A delete that then fails is
+	// recorded as secret.delete.failed.
+	applied, err := s.applyDelete(r, op, st, req, pl, false)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if applied != nil {
+		s.setMutationHeaders(w, *applied)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -892,10 +910,15 @@ func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
 // auditDeletes appends one secret.delete event per secret before anything is
 // deleted. If one cannot be written the earlier ones are marked failed and an
 // error is returned, so nothing is deleted without a complete audit trail.
-func (s *Server) auditDeletes(r *http.Request, op contract.Caller, items []BulkDeleteItem, bulk bool) ([]contract.Event, error) {
+func (s *Server) auditDeletes(r *http.Request, op contract.Caller, items []BulkDeleteItem, bulk bool, extra func(BulkDeleteItem) map[string]any) ([]contract.Event, error) {
 	evs := make([]contract.Event, 0, len(items))
 	for _, it := range items {
 		meta := map[string]any{"secret_id": it.ID}
+		if extra != nil {
+			for k, v := range extra(it) {
+				meta[k] = v
+			}
+		}
 		if bulk {
 			meta["bulk"], meta["batch_size"] = true, len(items)
 		}
@@ -928,7 +951,11 @@ func (s *Server) auditDeleteFailed(r *http.Request, evs []contract.Event, cause 
 // secretInUse names what still references path (the active policy's services
 // and leases, stored services), or "".
 func (s *Server) secretInUse(r *http.Request, path string) (string, error) {
-	pol := s.cfg.Policy.Current()
+	return s.secretInUseIn(r.Context(), s.cfg.Store, s.cfg.Policy.Current(), path)
+}
+
+// secretInUseIn is secretInUse against a given store (a transaction) and policy.
+func (s *Server) secretInUseIn(ctx context.Context, store contract.Store, pol contract.Policy, path string) (string, error) {
 	for name, svc := range pol.Services {
 		if svc.Secret == path {
 			return "policy service " + name, nil
@@ -941,7 +968,7 @@ func (s *Server) secretInUse(r *http.Request, path string) (string, error) {
 			}
 		}
 	}
-	recs, err := s.cfg.Store.ListServices(r.Context())
+	recs, err := store.ListServices(ctx)
 	if err != nil {
 		return "", storeErr(err, "service")
 	}

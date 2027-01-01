@@ -160,6 +160,7 @@ func commands() []command {
 			Sub: []command{
 				{Name: "apply", Slice: "S16", Summary: "validate and apply a policy file", Example: "tailvault policy apply -f policy.yaml [--dry-run]", Run: cliRun(cli.RunPolicyApply)},
 				{Name: "diff", Slice: "S16", Summary: "show the semantic diff against the active policy", Example: "tailvault policy diff -f policy.yaml", Run: cliRun(cli.RunPolicyDiff)},
+				{Name: "cleanup", Slice: "DP-1", Summary: "operator: remove policy entries that point at no secret (dry run by default; --apply needs a passkey step-up)", Example: "tailvault policy cleanup   (dry run: lists the leftover entries and which are ticked)", MoreExamples: []string{"tailvault policy cleanup --include ghost/path --exclude old/path --apply"}, Run: cliRun(cli.RunPolicyCleanup)},
 				{Name: "export", Slice: "C7", Summary: "print the active policy document (--expand inlines secret sets)", Example: "tailvault policy export [--expand] > policy.yaml", Run: cliRun(cli.RunPolicyExport)},
 				{Name: "generate", Slice: "OSS-5", Summary: "print a ready-to-paste tailnet policy snippet (HuJSON) for your tags, capability prefix and ports", Example: "tailvault policy generate --vault-tag tag:vault --client-tag tag:agent-ci --cap-prefix example.com/cap [--headscale]", Run: runPolicyGenerate},
 			}},

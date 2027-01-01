@@ -84,6 +84,7 @@ POST   /v1/imports/events                            experimental   recordImport
 POST   /v1/leases                                    stable         createLease
 POST   /v1/operator/alerts/ack                       experimental   ackOperatorAlerts
 POST   /v1/operator/sessions/revoke-others           experimental   signOutEverywhere
+POST   /v1/policy/cleanup                            experimental   cleanupPolicy
 POST   /v1/policy/diff                               experimental   diffPolicy
 POST   /v1/policy/profiles                           experimental   createPolicyProfile
 POST   /v1/policy/services                           experimental   createPolicyService

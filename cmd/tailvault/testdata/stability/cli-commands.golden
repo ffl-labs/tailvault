@@ -283,6 +283,12 @@ policy apply
   --file (default "")
   --force (default "false")
   --url (default "")
+policy cleanup
+  --apply (default "false")
+  --cookie-file (default "")
+  --exclude (default "")
+  --include (default "")
+  --url (default "")
 policy diff
   --cookie-file (default "")
   --f (default "")
@@ -361,8 +367,10 @@ secret create
   --wait-timeout (default "15m0s")
 secret delete
   --apply (default "false")
+  --clear-empty (default "")
   --cookie-file (default "")
   --file (default "")
+  --keep-create (default "false")
   --url (default "")
 secret export-folder
   --apply (default "false")

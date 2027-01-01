@@ -32,7 +32,7 @@ import (
 // must be in both: a new command lands here or in the docs, never silently.
 var operatorOnly = map[string]bool{
 	"server": true, "policy": true, "audit": true, "rotate": true, "recovery": true, "keyd": true, "keyd init": true, "keyd reseal": true, "keyd rotate": true,
-	"policy apply": true, "policy diff": true, "policy export": true, "policy generate": true,
+	"policy apply": true, "policy diff": true, "policy cleanup": true, "policy export": true, "policy generate": true,
 	"audit tail": true, "audit verify": true,
 	"rotate mk": true, "restore": true, "backup": true, "backup verify": true,
 	"recovery verify": true, "recovery regenerate": true,

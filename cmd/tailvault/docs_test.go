@@ -44,6 +44,7 @@ var flagSources = map[string][]string{
 	"secret ls":            {"RunSecretList"},
 	"secret move":          {"RunSecretMove"},
 	"secret delete":        {"RunSecretDelete"},
+	"policy cleanup":       {"RunPolicyCleanup"},
 	"secret export-folder": {"RunSecretExportFolder"},
 	"transfer keygen":      {"RunTransferKeygen"},
 	"import transfer":      {"RunImportTransfer"},
