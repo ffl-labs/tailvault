@@ -436,6 +436,24 @@ func (s *Server) planRegrant(ctx context.Context, store contract.Store, st polic
 				Detail: "the ticked entries would reach restricted/, which is never granted to an agent; untick them"})
 		}
 	}
+	// A ticked entry must not bring access back with less approval than it
+	// had: the entries that were removed together are judged as a whole.
+	gaps, err := approvalGaps(st, refs, after, out.res.Secrets, restored)
+	if err != nil {
+		return err
+	}
+	out.res.Problems = append(out.res.Problems, gaps...)
+	// The policy after the ticks can make a rotate rule cover a restored
+	// operator secret; the check against the policy before the ticks misses it.
+	for i := range out.res.Secrets {
+		it := &out.res.Secrets[i]
+		if it.Origin == string(contract.OriginAgent) {
+			continue
+		}
+		if detail := policy.OperatorLanding(next, it.Path); detail != "" && !slices.Contains(it.Warnings, detail) {
+			it.Warnings = append(it.Warnings, detail)
+		}
+	}
 	prot := policy.NewProtected(st.pol, after.Policy(), snap.stored)
 	as := policy.Assess(delta, prot)
 	flags := []string{}
@@ -459,6 +477,62 @@ func (s *Server) planRegrant(ctx context.Context, store contract.Store, st polic
 	}
 	out.res.Regrant, out.doc, out.reachCount = rg, doc, as.NewlyUsable
 	return nil
+}
+
+// approvalGaps refuses a tick that would let a profile use a restored secret
+// with no approval while the entries removed with it also put the use behind
+// an approval that is not ticked. It compares effective tiers: the policy after
+// the ticks against the policy with every removable entry put back, so an
+// approve entry in a secret set and an immediate entry on the profile (or the
+// reverse) are covered. Ticking only the approve entry stays allowed.
+func approvalGaps(st policyState, ticked []secretdelete.Ref, after *policy.Compiled, items []TrashRestoreItem, restored []secretwrite.SecretMeta) ([]BulkDeleteProblem, error) {
+	var all []secretdelete.Ref
+	pol := st.pol
+	for _, it := range items {
+		for _, e := range it.RemovedEntries {
+			if p, _ := refList(&pol, e.ref()); p != nil && e.Entry != "" && strings.Split(e.Entry, "/")[0] != "restricted" {
+				all = append(all, e.ref())
+			}
+		}
+	}
+	full, errs := policy.Compile(regrantPolicy(st.pol, all))
+	if len(errs) > 0 {
+		return nil, invalidPolicy(errs)
+	}
+	var probs []BulkDeleteProblem
+	for _, name := range slices.Sorted(mapKeysOf(st.pol.Profiles)) {
+		caller := profileCaller(name, "")
+		for i, m := range restored {
+			ra := policy.Reach(after, caller, []secretwrite.SecretMeta{m})
+			rf := policy.Reach(full, caller, []secretwrite.SecretMeta{m})
+			if len(ra) == 0 || len(rf) == 0 || ra[0].Tier != secretwrite.TierImmediate || rf[0].Tier != secretwrite.TierAsk {
+				continue
+			}
+			var names []string
+			offered := false
+			for _, e := range items[i].RemovedEntries {
+				if e.List != secretdelete.ListUseApproveOperator && e.List != secretdelete.SetApproveOperator {
+					continue
+				}
+				if slices.Contains(ticked, e.ref()) {
+					continue
+				}
+				names = append(names, e.List+" "+e.Entry)
+				offered = offered || e.Unavailable == ""
+			}
+			detail := "profile " + name + " would use " + m.Path + " with no approval, but it needed one before the delete"
+			if len(names) > 0 {
+				detail += " (removed entry " + strings.Join(names, ", ") + ")"
+			}
+			if offered {
+				detail += "; tick the approval entry too"
+			} else {
+				detail += "; that approval entry cannot be put back, so untick the entry that allows immediate use"
+			}
+			probs = append(probs, BulkDeleteProblem{Path: m.Path, Code: string(contract.CodeConflict), Detail: detail})
+		}
+	}
+	return probs, nil
 }
 
 func nonNilStrings(in []string) []string {
