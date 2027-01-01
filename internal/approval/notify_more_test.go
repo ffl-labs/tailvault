@@ -122,7 +122,7 @@ func TestNotifierRedactionCanary(t *testing.T) {
 	for name, n := range map[string]approval.Notifier{"webhook": wh, "ntfy": nt, "telegram": te, "smtp": sm} {
 		e.svc.Notifiers = append(e.svc.Notifiers, &approval.Retrying{Inner: n, Channel: name, Audit: aud, Attempts: 1})
 	}
-	e.svc.BaseURL = "https://vault.example.ts.net/ui/approvals"
+	e.svc.BaseURL = "https://vault.example.ts.net/ui"
 	act := del("/repos/x")
 	act.BodyPreview = "token=" + canary
 	act.Query = "api_key=" + canary

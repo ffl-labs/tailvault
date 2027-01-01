@@ -75,7 +75,7 @@ type Service struct {
 	Audit contract.AuditLog // optional
 	// Notifiers are fired (asynchronously) for each new pending approval.
 	Notifiers []Notifier
-	// BaseURL, if set, is the UI base used for notification links.
+	// BaseURL, if set, is the console base (ending in /ui) used for notification links.
 	BaseURL string
 	// PollInterval is how often Await re-checks the clock for expiry
 	// (decisions wake waiters immediately). Default 1s.
@@ -255,8 +255,7 @@ func (s *Service) AnnounceAccessRequest(agentID, agentName, nodeID string, paths
 	n := Notification{Event: EventAccessRequested, AgentID: agentID, AgentName: cut(clean(agentName), accessNameRunes), NodeID: nodeID,
 		PathCount: paths, Reason: cut(clean(reason), accessReasonRunes), ExpiresAt: expires}
 	if s.BaseURL != "" {
-		base := strings.TrimSuffix(strings.TrimRight(s.BaseURL, "/"), "/approvals")
-		n.URL = base + "/approvals"
+		n.URL = strings.TrimRight(s.BaseURL, "/") + "/approvals"
 	}
 	s.fire(n)
 }

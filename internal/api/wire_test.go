@@ -19,6 +19,7 @@ import (
 	"tailscale.com/tailcfg"
 
 	"github.com/ffl-labs/tailvault/internal/api"
+	"github.com/ffl-labs/tailvault/internal/approval"
 	"github.com/ffl-labs/tailvault/internal/contract"
 	"github.com/ffl-labs/tailvault/internal/fakes"
 	"github.com/ffl-labs/tailvault/internal/store"
@@ -155,5 +156,53 @@ func TestWireLoadsLegacyVersionedStoredPolicyAtBoot(t *testing.T) {
 	})
 	if _, ok := w.Engine.Current().Profiles["builder"]; !ok {
 		t.Fatal("legacy version: 8 stored policy not loaded at boot (deny-all)")
+	}
+}
+
+// Every alert link the real server builds opens a console page that exists.
+func TestWireAlertLinksOpenConsolePages(t *testing.T) {
+	w, _ := wire(t, nil)
+	s := &sink{}
+	w.Approvals.Notifiers = []approval.Notifier{s}
+
+	caller := contract.Caller{Kind: contract.CallerAgent, AgentID: "a1", NodeID: "n1"}
+	if _, err := w.Approvals.Request(context.Background(), caller,
+		contract.Action{Kind: contract.ActionHTTP, Service: "github", Method: "DELETE", Path: "/repos/x"}, "r1", "why"); err != nil {
+		t.Fatal(err)
+	}
+	w.Approvals.Announce(caller, "secret written", "")
+	w.Approvals.AnnounceSecurity("test.event", "n1", "summary", "detail")
+	hook := api.AccessRequestHookForTest(w.API)
+	if hook == nil {
+		t.Fatal("access request alert is not wired")
+	}
+	hook("a1", "builder", "n1", 1, time.Now().Add(time.Hour), "why")
+	w.Approvals.Flush()
+
+	const base = "https://tailvault.tailnet.ts.net:8443/ui"
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	got := map[string]string{}
+	for _, n := range s.got {
+		got[n.Event] = n.URL
+	}
+	var id string
+	for _, n := range s.got {
+		if n.ApprovalID != "" {
+			id = n.ApprovalID
+		}
+	}
+	if len(s.got) != 4 || id == "" {
+		t.Fatalf("want 4 alerts, got %d: %+v", len(s.got), s.got)
+	}
+	want := map[string]bool{base + "/approvals?id=" + id: true, base + "/approvals": true, base + "/secrets": true, base + "/audit": true}
+	for _, n := range s.got {
+		if !want[n.URL] {
+			t.Errorf("event %q has link %q; want one of %v", n.Event, n.URL, want)
+		}
+		delete(want, n.URL)
+	}
+	if len(want) != 0 {
+		t.Errorf("links not produced: %v (got %v)", want, got)
 	}
 }

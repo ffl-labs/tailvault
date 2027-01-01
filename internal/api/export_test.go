@@ -4,6 +4,8 @@
 package api
 
 import (
+	"time"
+
 	"github.com/ffl-labs/tailvault/internal/contract"
 	"github.com/ffl-labs/tailvault/internal/policy"
 	"github.com/ffl-labs/tailvault/internal/secretwrite"
@@ -27,3 +29,9 @@ func SetReachDiffForTest(f func(before, after contract.SecretPolicy, caller cont
 
 // SortPolicyPathsForTest exposes the sort marshalPolicy applies to secret path lists.
 func SortPolicyPathsForTest(p contract.Policy) contract.Policy { return sortPolicyPaths(p) }
+
+// AccessRequestHookForTest returns the hook the server calls after it stores
+// a new access request.
+func AccessRequestHookForTest(s *Server) func(agentID, agentName, nodeID string, paths int, expires time.Time, reason string) {
+	return s.cfg.OnAccessRequest
+}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/ffl-labs/tailvault/internal/approval"
 	"github.com/ffl-labs/tailvault/internal/fakes"
@@ -50,7 +51,7 @@ func TestAnnounceAccessRequestAllChannels(t *testing.T) {
 	for name, n := range map[string]approval.Notifier{"webhook": wh, "ntfy": nt, "telegram": te, "smtp": sm} {
 		e.svc.Notifiers = append(e.svc.Notifiers, &approval.Retrying{Inner: n, Channel: name, Audit: aud, Attempts: 1})
 	}
-	e.svc.BaseURL = "https://vault.example.ts.net/ui/approvals"
+	e.svc.BaseURL = "https://vault.example.ts.net/ui"
 	reason := "line1\nInjected: header\r\x00 " + strings.Repeat("é", 200)
 	exp := time.Date(2026, 12, 3, 12, 15, 0, 0, time.UTC)
 	e.svc.AnnounceAccessRequest("agent-1", "builder <b>bot</b>\n", "node-1", 3, exp, reason)
@@ -92,4 +93,80 @@ func TestAnnounceAccessRequestNoNotifiers(t *testing.T) {
 	e := setup(t)
 	e.svc.AnnounceAccessRequest("a", "n", "node", 1, time.Now(), "why")
 	e.svc.Flush()
+}
+
+// The agent name is agent-controlled: in the webhook field and in every
+// rendered text it holds no control or format character and at most 64 runes.
+func TestAnnounceAccessRequestAgentNameIsPlain(t *testing.T) {
+	var got capture
+	var hookBody []byte
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got.add(r.URL.String() + " " + r.Header.Get("Title") + " " + string(b))
+		if strings.Contains(string(b), "\"schema\"") {
+			hookBody = b
+		}
+	})
+	hook, ntfy, tg := httptest.NewServer(h), httptest.NewServer(h), httptest.NewServer(h)
+	defer hook.Close()
+	defer ntfy.Close()
+	defer tg.Close()
+	smtpAddr := fakeSMTP(t, &got)
+
+	e := setup(t)
+	aud := &fakes.AuditLog{Clock: e.clk}
+	wh, _ := approval.NewWebhook(hook.URL, nil)
+	nt, _ := approval.NewNtfy(ntfy.URL, "topic", "")
+	te, err := approval.NewTelegram(tg.URL, "123:BOTTOKEN", "42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sm, err := approval.NewSMTP(approval.SMTPConfig{Addr: smtpAddr, From: "tv@example.com", To: []string{"op@example.com"}, TLS: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, n := range map[string]approval.Notifier{"webhook": wh, "ntfy": nt, "telegram": te, "smtp": sm} {
+		e.svc.Notifiers = append(e.svc.Notifiers, &approval.Retrying{Inner: n, Channel: name, Audit: aud, Attempts: 1})
+	}
+	name := "bu\nild\u202eer\u200bbot" + strings.Repeat("x", 100)
+	e.svc.AnnounceAccessRequest("agent-1", name, "node-1", 1, time.Now().Add(time.Hour), "why")
+	e.svc.Flush()
+
+	var doc map[string]any
+	if err := json.Unmarshal(hookBody, &doc); err != nil {
+		t.Fatalf("webhook body %q: %v", hookBody, err)
+	}
+	an, _ := doc["agent_name"].(string)
+	if an == "" || len([]rune(an)) > 64 || strings.ContainsFunc(an, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+		t.Errorf("webhook agent_name %q is not plain text within 64 runes", an)
+	}
+	out := got.all()
+	for _, bad := range []string{"\u202e", "\u200b", "bu\nild"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("rendered text holds %q", bad)
+		}
+	}
+	if !strings.Contains(out, "bu ild er bot") || strings.Contains(out, strings.Repeat("x", 60)) {
+		t.Errorf("name not cleaned and capped in rendered text:\n%s", out)
+	}
+}
+
+// A channel cleans the name itself, so a caller that hands it a raw name
+// still cannot put control or format characters in the text.
+func TestAccessRequestRenderCleansAgentName(t *testing.T) {
+	var got capture
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got.add(string(b))
+	}))
+	defer srv.Close()
+	nt, _ := approval.NewNtfy(srv.URL, "topic", "")
+	err := nt.Notify(ctx, approval.Notification{Event: approval.EventAccessRequested, AgentID: "a1", AgentName: "bu\nild\u202eer\u200bbot", PathCount: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := got.all()
+	if strings.ContainsAny(out, "\u202e\u200b") || strings.Contains(out, "bu\nild") || !strings.Contains(out, "bu ild er bot") {
+		t.Errorf("name not cleaned: %q", out)
+	}
 }

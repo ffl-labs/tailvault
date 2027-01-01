@@ -272,7 +272,7 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 	}
 	ops := o.Operators
 
-	apprv := &approval.Service{Store: d.Store, Clock: clock, Audit: alog, BaseURL: d.BaseURL + "/ui/approvals",
+	apprv := &approval.Service{Store: d.Store, Clock: clock, Audit: alog, BaseURL: d.BaseURL + "/ui",
 		OnNotifyError: func(err error) { log.Warn("approval notifier", "err", err) }}
 	nts, err := buildNotifiers(o, outboundDial(d.Dialer, d.Resolver), alog)
 	if err != nil {

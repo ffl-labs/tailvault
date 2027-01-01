@@ -32,6 +32,7 @@ surfaces, which may be breaking).
   Headscale setups, which store no tags, are not affected.
 - The tsnet login error now distinguishes a node with no stored state from one with stored state that is logged out or
   whose key expired. The second says a new single-use tagged auth key is needed and the tags setting must stay.
+- Links in approval, secret-written and security alerts open the right console page.
 
 ### Changed
 

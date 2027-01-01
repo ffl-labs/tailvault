@@ -36,7 +36,7 @@ func (s *sink) Notify(_ context.Context, n approval.Notification) error {
 // names no path and no value.
 func TestAccessRequestAlertsOncePerNewRequest(t *testing.T) {
 	s := &sink{}
-	svc := &approval.Service{Notifiers: []approval.Notifier{s}, BaseURL: "https://vault.example.ts.net/ui/approvals"}
+	svc := &approval.Service{Notifiers: []approval.Notifier{s}, BaseURL: "https://vault.example.ts.net/ui"}
 	e := newAccessEnvWith(t, func(c *api.Config) { c.OnAccessRequest = svc.AnnounceAccessRequest })
 	first := e.a.mustFile("shared/prod/cf/KEY")
 	again := e.a.mustFile("shared/prod/cf/KEY")

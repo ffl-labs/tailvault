@@ -368,7 +368,7 @@ func TestNtfyAndWebhookNotifiers(t *testing.T) {
 	e := setup(t)
 	var nerr []error
 	e.svc.Notifiers = []approval.Notifier{n, w, failing}
-	e.svc.BaseURL = "https://tv.ts.net/"
+	e.svc.BaseURL = "https://tv.ts.net/ui/"
 	e.svc.OnNotifyError = func(err error) { mu.Lock(); nerr = append(nerr, err); mu.Unlock() }
 	act := del("/repos/x")
 	act.BodyPreview = "token=SUPERSECRET"
@@ -381,7 +381,7 @@ func TestNtfyAndWebhookNotifiers(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if ntfyReq == nil || ntfyReq.URL.Path != "/tv-alerts" || ntfyReq.Header.Get("Authorization") != "Bearer tok" ||
-		ntfyReq.Header.Get("Click") != "https://tv.ts.net/approvals?id="+ap.ID {
+		ntfyReq.Header.Get("Click") != "https://tv.ts.net/ui/approvals?id="+ap.ID {
 		t.Fatalf("ntfy request: %+v", ntfyReq)
 	}
 	if !strings.Contains(string(ntfyBody), "DELETE /repos/x") || !strings.Contains(string(ntfyBody), "why") {
