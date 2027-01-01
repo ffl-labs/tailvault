@@ -697,7 +697,7 @@ that cannot be checked, a possible database rollback); `keyd_healthy` is false w
 `keyd_healthy`, not only `sealed`: an unsealed vault keeps serving while keyd is down (it never reseals),
 but a restart in that window leaves it sealed until keyd returns or you use the recovery kit. Backups through keyd,
 audit checkpoints and key rotation fail meanwhile. Stopping keyd is not an emergency stop; to cut agents off, stop
-the vault (details: [`docs/keyd.md`](../keyd.md#when-keyd-is-down)). An old keyd that
+the vault and keep it stopped, because a vault that starts while keyd is up unseals by itself (details: [`docs/keyd.md`](../keyd.md#when-keyd-is-down)). An old keyd that
 answers health but returns 404 for the witness endpoints shows up here. Key rotation has its own section
 below. Moving the vault to a replacement keyd is covered by `restore --rewrap-keyd` further down.
 

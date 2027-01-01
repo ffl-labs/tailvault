@@ -69,9 +69,9 @@ key is in the vault's memory, and a keyd outage does not seal it:
   (`audit_witness` turns unhealthy) and key rotation.
 
 **Stopping keyd is not an emergency stop.** Agents keep reading on a running
-vault. To cut agents off, stop the vault; on its next start it stays sealed
-until keyd or the recovery kit unseals it. Values already released stay with the
-programs that received them either way.
+vault. To cut agents off, stop the vault and keep it stopped: if it starts while
+keyd is up, it unseals by itself within seconds and serves agents again. Values
+already released stay with the programs that received them either way.
 
 Watch `degraded` and `keyd_healthy` in the status, not only `sealed`: an operator
 who checks only `sealed` sees `false` throughout a keyd outage.

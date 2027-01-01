@@ -221,6 +221,9 @@ Observed:
   seal_reason:"keyd unreachable"`, `/v1/whoami` 503, then unsealed within 3 s of keyd start; vault up
   first and keyd last [15 s]; swtpm+bridge+keyd restart (TPM-sealed KEK survives); restart of the
   keyd host's tailscaled, keyd and vault.
+- Scenario 5b (keyd stopped under a running, unsealed vault) was added later and has not been run
+  live yet; its expected result (keeps serving, `degraded:true`, recovers without a restart) is
+  covered in-process by `TestUnsealedVaultKeepsServingWhileKeydDown`.
 - `ts-only` confirms the known limit: restarting only the sidecar leaves the vault in the dead netns
   (connection refused) until `docker compose up -d --force-recreate`.
 - From a tagged agent node: `/v1/system/status` `sealed:false` with a publicly trusted cert,
