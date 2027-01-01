@@ -966,7 +966,7 @@ paths:
         '204':
           description: Deleted
           headers:
-            ETag: { schema: { type: string }, description: The new policy ETag, when the policy was edited. }
+            ETag: { schema: { type: string }, description: 'The new policy ETag, when the policy was edited.' }
         default: { $ref: '#/components/responses/Problem' }
   /v1/secrets/{id}/versions:
     post:
