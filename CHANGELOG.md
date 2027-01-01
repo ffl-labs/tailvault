@@ -15,6 +15,11 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+### Changed
+
+- The secret use report and the delete preview now name the stored policy
+  version they could not read, and still fail rather than report partial use.
+
 ## [0.3.0] - 2027-01-01
 
 No database migration: the schema stays at 0007 and the backup format at TVBK1 format 1.

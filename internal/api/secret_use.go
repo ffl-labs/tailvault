@@ -483,7 +483,7 @@ func (s *Server) secretReferences(ctx context.Context, secs []contract.Secret, s
 		}
 		pol, _, errs := policy.ParseStored(d.YAML)
 		if len(errs) > 0 {
-			return nil, nil, contract.NewProblem(contract.CodeInternal, "a stored policy version could not be read")
+			return nil, nil, contract.NewProblem(contract.CodeInternal, fmt.Sprintf("stored policy version %d could not be read; use is not reported", d.Version))
 		}
 		from := d.AppliedAt
 		if from.Before(sc.since) {

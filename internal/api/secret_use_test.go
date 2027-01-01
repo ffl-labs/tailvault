@@ -6,6 +6,7 @@ package api_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -364,6 +365,52 @@ func TestSecretUseIgnoresAFailedMove(t *testing.T) {
 	e.appendUse("secret.use", "allow", e.clk.Now(), map[string]any{"paths": []string{"smtp/pass"}})
 	if u := findUse(e.useReport(""), "smtp/pass"); u == nil || u.Uses90d != 1 {
 		t.Fatalf("a path-only use after a failed move must count: %+v", u)
+	}
+}
+
+func TestSecretUseKeepsEarlierPathAfterAFailedMoveThenARealMove(t *testing.T) {
+	e := moveEnv(t)
+	e.advance(10 * 24 * time.Hour)
+	sec := e.mustSecret("smtp/pass")
+	mv := map[string]any{"count": 1, "plan_digest": "abc123", "moves": []map[string]string{{"secret_id": sec.ID, "from": "smtp/pass", "to": "mail/never"}}}
+	e.appendUse("secret.move", "allow", e.clk.Now(), mv)
+	e.appendUse("secret.move.failed", "error", e.clk.Now(), map[string]any{"count": 1, "plan_digest": "abc123", "changed": false})
+	e.advance(time.Hour)
+	e.appendUse("secret.use", "allow", e.clk.Now(), map[string]any{"paths": []string{"smtp/pass"}})
+	e.advance(time.Hour)
+	zero := 0
+	moves := []moveSpec{mvSpec("smtp/pass", "mail/smtp/PASS")}
+	pre := e.preview(moves, &zero)
+	if rec := e.applyMove(moves, &zero, pre); rec.Code != 200 {
+		t.Fatalf("move: %d %s", rec.Code, rec.Body)
+	}
+	e.advance(time.Hour)
+	if u := findUse(e.useReport(""), "mail/smtp/PASS"); u == nil || u.Uses90d != 1 {
+		t.Fatalf("a use before the real move, after a failed one, must count on the new path: %+v", u)
+	}
+}
+
+func TestSecretUseNamesAnUnreadablePolicyVersion(t *testing.T) {
+	e := moveEnv(t)
+	e.bulkSecret("old/plain")
+	e.advance(24 * time.Hour)
+	latest, err := e.st.LatestPolicyDoc(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := contract.PolicyDoc{Version: latest.Version + 1, YAML: []byte("services: [unterminated"), SHA256: "00", AppliedBy: "test", AppliedAt: e.clk.Now()}
+	if err := e.st.InsertPolicyDoc(context.Background(), bad); err != nil {
+		t.Fatal(err)
+	}
+	e.advance(time.Hour)
+	want := fmt.Sprintf("version %d", bad.Version)
+	rec := e.do("GET", "/v1/secrets/use", nil, asOp("op-fresh"))
+	if rec.Code < 500 || !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("report must fail naming the version: %d %s", rec.Code, rec.Body)
+	}
+	rec = e.do("POST", "/v1/secrets/delete?dry_run=true", jsonBody(map[string]any{"paths": []string{"old/plain"}}), asOp("op-stale"))
+	if rec.Code < 500 || !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("delete preview must fail naming the version: %d %s", rec.Code, rec.Body)
 	}
 }
 
