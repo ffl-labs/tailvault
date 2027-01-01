@@ -24,3 +24,6 @@ func SetReachDiffForTest(f func(before, after contract.SecretPolicy, caller cont
 	setReachDiff = f
 	return func() { setReachDiff = old }
 }
+
+// SortPolicyPathsForTest exposes the sort marshalPolicy applies to secret path lists.
+func SortPolicyPathsForTest(p contract.Policy) contract.Policy { return sortPolicyPaths(p) }

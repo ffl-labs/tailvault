@@ -1123,7 +1123,10 @@ apply through one validator and one audit trail.
   `GET|PUT|DELETE /v1/policy/profiles/{name}` (same for `/v1/policy/services`) and
   `GET /v1/policy/link-targets`; reads return an `ETag`, every write needs it as `If-Match` (without it: `428 precondition_required`), and a stale `If-Match`
   is `409 conflict` (the editor reloads and asks you to retry). A structured write
-  re-serialises the document, so YAML comments are not preserved; the meaning is.
+  re-serialises the document, so YAML comments are not preserved; the meaning is. It also writes
+  the secret path lists sorted, with exact repeats removed, so a long list stays easy to check;
+  list order does not affect access, and the policy diff shows no rows for it. Service rules keep
+  their order. An Advanced apply is stored exactly as typed.
 - **Advanced (YAML).** The third tab exports the whole policy (or one profile/service) and
   imports a YAML document: it validates, shows the diff, and applies atomically. The first
   policy is guarded with `If-None-Match: *`, later ones with the `ETag` you loaded.

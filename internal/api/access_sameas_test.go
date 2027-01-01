@@ -290,7 +290,7 @@ func TestSameAsShareExtractsSet(t *testing.T) {
 	if u := e.src("builder").Secrets.Use; len(u.OperatorPaths)+len(u.ApproveOperatorPaths) != 0 || !slices.Equal(u.Sets, []string{"builder-secrets"}) {
 		t.Fatalf("builder: %+v", u)
 	}
-	if u := e.src("revealer").Secrets.Use; !slices.Equal(u.Sets, []string{"builder-secrets"}) || !slices.Equal(u.OperatorPaths, []string{"shared/prod/cf/KEY", "db/admin"}) {
+	if u := e.src("revealer").Secrets.Use; !slices.Equal(u.Sets, []string{"builder-secrets"}) || !slices.Equal(u.OperatorPaths, []string{"db/admin", "shared/prod/cf/KEY"}) {
 		t.Fatalf("revealer: %+v", u)
 	}
 	if got := e.reachOf("builder"); !mapEq(got, beforeB) {

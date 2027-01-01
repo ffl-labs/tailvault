@@ -582,7 +582,7 @@ func TestAccessChangeOwnFolder(t *testing.T) {
 		t.Fatalf("own_folder diff must be create, rotate and use only: %v\n%s", kinds, plan.DiffText)
 	}
 	// the existing operator list is left alone
-	if !slices.Equal(sec.Use.OperatorPaths, []string{"shared/prod/cf/KEY", "db/admin"}) {
+	if !slices.Equal(sec.Use.OperatorPaths, []string{"db/admin", "shared/prod/cf/KEY"}) {
 		t.Fatalf("operator_paths touched: %v", sec.Use.OperatorPaths)
 	}
 	wantCode(t, e.previewRec(in), contract.CodeConflict)

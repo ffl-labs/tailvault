@@ -177,7 +177,7 @@ func (s *Server) expandedPolicyYAML(_ context.Context, d contract.PolicyDoc) ([]
 	if len(p.SecretSets) == 0 {
 		return d.YAML, nil
 	}
-	out, err := marshalPolicy(policy.Expand(p))
+	out, err := encodePolicy(policy.Expand(p))
 	if err != nil {
 		s.log.Error("api: marshal expanded policy", "err", err)
 		return nil, contract.NewProblem(contract.CodeInternal, "could not serialise policy")
@@ -629,9 +629,18 @@ func maps0[V any](m map[string]V) map[string]V {
 }
 
 // marshalPolicy renders the structured policy as the YAML schema documents. It
-// only differs from yaml.Marshal in omitting an unset enrollment (the Go field
-// has no omitempty because the compiler fills the default).
+// differs from yaml.Marshal in omitting an unset enrollment (the Go field has
+// no omitempty because the compiler fills the default) and in writing the
+// secret path lists sorted and de-duplicated (see sortPolicyPaths). Only
+// structured writes come through here; an Advanced apply stores its YAML as
+// typed.
 func marshalPolicy(p contract.Policy) ([]byte, error) {
+	return encodePolicy(sortPolicyPaths(p))
+}
+
+// encodePolicy is marshalPolicy without the sort, for read-only renderings
+// (the expanded export) that must keep the stored order.
+func encodePolicy(p contract.Policy) ([]byte, error) {
 	var n yaml.Node
 	if err := n.Encode(p); err != nil {
 		return nil, err

@@ -411,7 +411,7 @@ func TestMoveRefusedWhenThePolicyChangedAfterThePreview(t *testing.T) {
 	if rec := e.applyMove(moves, nil, pre); rec.Code != 200 {
 		t.Fatalf("fresh preview: %d %s", rec.Code, rec.Body)
 	}
-	if got := e.engine.Current().Profiles["builder"].Secrets.Use.OperatorPaths; len(got) != 2 || got[0] != "mail/smtp/PASS" || got[1] != "github/pat" {
+	if got := e.engine.Current().Profiles["builder"].Secrets.Use.OperatorPaths; len(got) != 2 || got[0] != "github/pat" || got[1] != "mail/smtp/PASS" {
 		t.Fatalf("operator_paths after move = %v", got)
 	}
 }

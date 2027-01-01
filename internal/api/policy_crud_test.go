@@ -543,7 +543,7 @@ profiles:
 			if len(errs) > 0 {
 				t.Fatalf("round-tripped doc invalid: %v\n%s", errs, after)
 			}
-			pa, pb := before.Policy(), c2.Policy()
+			pa, pb := api.SortPolicyPathsForTest(before.Source()), c2.Source()
 			pa.SHA256, pb.SHA256 = "", ""
 			if !reflect.DeepEqual(pa, pb) {
 				t.Fatalf("round trip changed the policy\n--- before\n%+v\n--- after\n%+v\n--- doc\n%s", pa, pb, after)

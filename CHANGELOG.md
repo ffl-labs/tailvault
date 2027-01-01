@@ -28,6 +28,9 @@ surfaces, which may be breaking).
 
 - Docs: keep `TAILVAULT_TS_TAGS` set for the life of the node; only the auth key is first-join only. Recovery steps for a
   logged-out node are in the operator guide.
+- Structured policy writes (console access changes, profile and service forms, moves, splits) now store secret path lists
+  sorted and without exact repeats. Access is unchanged, the policy diff shows no rows for the reorder, service rules keep
+  their order, and a policy applied from the Advanced editor or `tailvault policy apply` is stored as typed.
 - README opens with how secrets are handled: brokered calls, the `run --secret` and lease exceptions, redaction limits and
   encryption at rest.
 - Operator guide and docs brought up to date with 0.2.1. `deploy/KEYD-INSTALL.md` section 5b now has the steps for a planned

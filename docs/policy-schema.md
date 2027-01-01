@@ -79,6 +79,15 @@ services:                       # upstreams that hold the credentials
 Path globs use `*` (one segment) and `**` (any number); regex is not accepted.
 For the authoritative field list and constraints, read the JSON schema.
 
+**List order.** Secret path lists (`create.paths`, `rotate.paths`, `use.paths`,
+`operator_paths`, `approve_operator_paths`, and both lists of a secret set) match
+if any entry matches, so their order never changes a decision. The console and
+the structured API routes write them sorted (segment by segment, case-sensitive,
+`*` before `**` before a literal name) with exact repeats removed. A YAML
+document applied from the Advanced tab or `tailvault policy apply` is stored as
+typed. Service `allow` and `approve` rules are matched in order and are never
+reordered.
+
 ## Named secret sets
 
 Two profiles that release the same operator secrets (agent-b and
