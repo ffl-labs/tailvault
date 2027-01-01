@@ -286,39 +286,68 @@ func resealAll(ctx context.Context, tx contract.Store, oldRing, newRing *crypto.
 		if err != nil {
 			return 0, err
 		}
-		for _, v := range vs {
-			// Each version keeps its own AAD version (v1 or v2); the row's
-			// AADVersion and WriterProfile are untouched by the re-seal.
-			aad := contract.VersionAAD(s, v)
-			pt, err := oldRing.Open(aad, v.Envelope)
-			if err != nil {
-				return 0, contract.Problemf(contract.CodeConflict, "rotate: secret %s version %d does not open under the current master key; nothing was changed", s.ID, v.Version)
-			}
-			fp := v.Fingerprint
-			if fp != "" {
-				if fp, err = rekeyFingerprint(oldRing, newRing, s.ID, v, pt); err != nil {
-					crypto.Zero(pt)
-					return 0, err
-				}
-			}
-			env, err := newRing.Seal(aad, pt)
-			crypto.Zero(pt)
-			if err != nil {
-				return 0, err
-			}
-			if err := tx.ReplaceSecretEnvelope(ctx, s.ID, v.Version, env, fp); err != nil {
-				return 0, err
-			}
-			if v.ApprovalID != "" && fp != v.Fingerprint {
-				if err := refreshApprovalFingerprint(ctx, tx, v, fp); err != nil {
-					return 0, err
-				}
-			}
-			n++
+		k, err := resealVersions(ctx, tx, oldRing, newRing, s, vs, tx.ReplaceSecretEnvelope)
+		if err != nil {
+			return 0, err
 		}
+		n += k
+	}
+	// Trashed secrets are re-sealed too: a restore after the rotation must
+	// open them, and the old key must no longer open anything the vault keeps.
+	trashed, err := tx.ListTrashedSecrets(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, t := range trashed {
+		vs, err := tx.ListTrashedSecretVersions(ctx, t.ID)
+		if err != nil {
+			return 0, err
+		}
+		k, err := resealVersions(ctx, tx, oldRing, newRing, t.Secret, vs, tx.ReplaceTrashedEnvelope)
+		if err != nil {
+			return 0, err
+		}
+		n += k
 	}
 	if err := resealJoinCredential(ctx, tx, oldRing, newRing); err != nil {
 		return 0, err
+	}
+	return n, nil
+}
+
+// resealVersions re-seals the versions vs of secret s and stores each with replace.
+func resealVersions(ctx context.Context, tx contract.Store, oldRing, newRing *crypto.Keyring, s contract.Secret, vs []contract.SecretVersion,
+	replace func(ctx context.Context, secretID string, version int, env contract.Envelope, fingerprint string) error) (int, error) {
+	n := 0
+	for _, v := range vs {
+		// Each version keeps its own AAD version (v1 or v2); the row's
+		// AADVersion and WriterProfile are untouched by the re-seal.
+		aad := contract.VersionAAD(s, v)
+		pt, err := oldRing.Open(aad, v.Envelope)
+		if err != nil {
+			return 0, contract.Problemf(contract.CodeConflict, "rotate: secret %s version %d does not open under the current master key; nothing was changed", s.ID, v.Version)
+		}
+		fp := v.Fingerprint
+		if fp != "" {
+			if fp, err = rekeyFingerprint(oldRing, newRing, s.ID, v, pt); err != nil {
+				crypto.Zero(pt)
+				return 0, err
+			}
+		}
+		env, err := newRing.Seal(aad, pt)
+		crypto.Zero(pt)
+		if err != nil {
+			return 0, err
+		}
+		if err := replace(ctx, s.ID, v.Version, env, fp); err != nil {
+			return 0, err
+		}
+		if v.ApprovalID != "" && fp != v.Fingerprint {
+			if err := refreshApprovalFingerprint(ctx, tx, v, fp); err != nil {
+				return 0, err
+			}
+		}
+		n++
 	}
 	return n, nil
 }

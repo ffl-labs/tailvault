@@ -119,7 +119,17 @@ func (s *Server) planCleanup(ctx context.Context, store contract.Store, st polic
 		}
 		metas = append(metas, secretwrite.MetaOf(sec, cur))
 	}
-	cp := secretdelete.BuildCleanup(secretdelete.CleanupInput{Policy: st.pol, Secrets: metas, Seen: seen, Remove: req.Remove, UseDefaults: defaults})
+	// Entries of secrets that wait in the trash are left alone: they point at
+	// something that a restore brings back.
+	trashed, err := store.ListTrashedSecrets(ctx)
+	if err != nil {
+		return out, storeErr(err, "trash")
+	}
+	inTrash := make(map[string]bool, len(trashed))
+	for _, t := range trashed {
+		inTrash[t.Path] = true
+	}
+	cp := secretdelete.BuildCleanup(secretdelete.CleanupInput{Policy: st.pol, Secrets: metas, Trashed: inTrash, Seen: seen, Remove: req.Remove, UseDefaults: defaults})
 	out.cp = cp
 	out.res.Entries, out.res.KeptEntries, out.res.ActivateCleared = cp.Entries, cp.Kept, cp.Cleared
 	if out.res.ActivateCleared == nil {

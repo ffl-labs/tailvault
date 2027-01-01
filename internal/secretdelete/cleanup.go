@@ -17,6 +17,9 @@ import (
 type CleanupInput struct {
 	Policy  contract.Policy
 	Secrets []secretwrite.SecretMeta // every live secret
+	// Trashed holds the paths of secrets that wait in the trash. An entry for
+	// one of them is neither offered nor listed: a restore brings its secret back.
+	Trashed map[string]bool
 	// Seen holds the paths that appear as a secret in the audit history. An
 	// entry whose path never did may be staged on purpose, so it is not ticked
 	// by default.
@@ -69,7 +72,7 @@ func BuildCleanup(in CleanupInput) *CleanupPlan {
 	next, cleared := editLists(in.Policy, false, users, func(ref Ref, tier string, entries, profiles []string) []string {
 		out := make([]string, 0, len(entries))
 		for _, e := range entries {
-			if isWild(e) || live[e] {
+			if isWild(e) || live[e] || in.Trashed[e] {
 				out = append(out, e)
 				continue
 			}

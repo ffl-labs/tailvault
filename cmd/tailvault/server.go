@@ -56,6 +56,7 @@ func runServer(e *env, args []string) error {
 	fs.BoolVar(&o.AllowNonTailnet, "allow-non-tailnet", false, "TESTS ONLY: serve requests from any source address and bind every interface (default: tailnet sources and the node's tailnet IPs only)")
 	fs.BoolVar(&o.Init, "init", false, "first-boot setup: create the master key, print the recovery kit once, exit")
 	fs.DurationVar(&o.SecretMoveGrace, "secret-move-grace", 0, "how long the old path of a moved secret keeps working, e.g. 168h (default 7 days; a move request may override it)")
+	fs.DurationVar(&o.TrashRetention, "trash-retention", api.DefaultTrashRetention, "how long a deleted secret stays restorable in the trash, e.g. 168h; 0 turns the trash off, so a delete destroys at once")
 	applyNames := contract.RegisterNetNameFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {

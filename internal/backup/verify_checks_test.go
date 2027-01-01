@@ -116,7 +116,8 @@ func TestVerifyBackupSchemaSkew(t *testing.T) {
 		v := newVault(t)
 		snap := v.craftSnapshot(t, func(db *sql.DB) {
 			for _, q := range []string{
-				`DROP TABLE secret_aliases`,
+				`DROP TABLE trash_secret_versions`,
+				`DROP TABLE trash_secrets`,
 				`DELETE FROM goose_db_version WHERE version_id=(SELECT max(version_id) FROM goose_db_version)`,
 			} {
 				if _, err := db.Exec(q); err != nil {

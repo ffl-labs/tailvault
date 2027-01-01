@@ -892,7 +892,7 @@ func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	req := SecretBulkDeleteRequest{IDs: []string{sec.ID}}
+	req := SecretBulkDeleteRequest{IDs: []string{sec.ID}, Destroy: r.URL.Query().Get("destroy") == "true"}
 	pl, err := s.planDelete(r.Context(), s.cfg.Store, st, req, false)
 	if err != nil {
 		fail(w, err)

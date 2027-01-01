@@ -93,6 +93,9 @@ type Options struct {
 	// SecretMoveGrace is how long the old path of a moved secret keeps working
 	// (--secret-move-grace). Zero means secretmove.DefaultGrace (7 days).
 	SecretMoveGrace time.Duration
+	// TrashRetention is how long a deleted secret waits in the trash
+	// (--trash-retention). Zero turns the trash off.
+	TrashRetention time.Duration
 	// Init performs first-boot setup (generate MK, wrap it under keyd and a
 	// recovery identity) and prints the recovery kit once, then returns.
 	Init bool
@@ -326,7 +329,7 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 			human.RouteStepUpBegin, human.RouteStepUpFinish, human.RouteLogout,
 		}, human.ManagementRoutes...),
 		System: seal, Rewrap: seal, Gate: func(h http.Handler) http.Handler { return seal.Gate(h) },
-		BaseURL: d.BaseURL, OnAccessRequest: apprv.AnnounceAccessRequest, OnSecurityEvent: apprv.AnnounceSecurity, Version: o.Version, Log: log, AllowNonTailnet: o.AllowNonTailnet, MoveGrace: o.SecretMoveGrace,
+		BaseURL: d.BaseURL, OnAccessRequest: apprv.AnnounceAccessRequest, OnSecurityEvent: apprv.AnnounceSecurity, Version: o.Version, Log: log, AllowNonTailnet: o.AllowNonTailnet, MoveGrace: o.SecretMoveGrace, TrashRetention: o.TrashRetention,
 		Port: atoiPort(o.Listen), BrokerPort: atoiPort(o.BrokerHTTP), BrokerOff: o.BrokerHTTP == "off",
 		DownloadDir: downloadDirFromEnv(),
 		Enroll:      &EnrollOptions{Tag: enrollTag, TTL: enrollTTL, Operators: func() []string { return ops }, Notify: apprv.AnnounceSecurity},
@@ -398,6 +401,7 @@ func (w *Wired) Start(ctx context.Context) {
 	}
 	go w.Updates.Run(ctx)
 	go w.API.RunAccessRequestSweep(ctx, enrollSweepTick)
+	go w.API.RunTrashReaper(ctx, trashReapTick)
 	if es := w.API.Enrollments(); es != nil {
 		go es.Run(ctx, enrollSweepTick)
 	}

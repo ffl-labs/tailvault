@@ -38,6 +38,13 @@ type BackfillStore interface {
 	LatestCheckpoint(ctx context.Context) (contract.Checkpoint, error)
 }
 
+// TrashBackfillStore is the optional trash side of BackfillStore: envelopes of
+// trashed secrets count as data the key can be proven against.
+type TrashBackfillStore interface {
+	ListTrashedSecrets(ctx context.Context) ([]contract.TrashedSecret, error)
+	ListTrashedSecretVersions(ctx context.Context, id string) ([]contract.SecretVersion, error)
+}
+
 // VerifyMK is the single gate every MK-loading path calls BEFORE
 // Keyring.Unlock (unseal via keyd, break-glass, backup, restore, kit
 // regeneration). It returns nil only when mk is this vault's key.
@@ -110,9 +117,28 @@ func proveAgainstData(ctx context.Context, bs BackfillStore, mk []byte) (proofKi
 	if err != nil {
 		return 0, fmt.Errorf("unseal: list secrets: %w", err)
 	}
-scan:
+	type source struct {
+		sec      contract.Secret
+		versions func() ([]contract.SecretVersion, error)
+	}
+	var sources []source
 	for _, s := range secrets {
-		vs, err := bs.ListSecretVersions(ctx, s.ID)
+		sources = append(sources, source{s, func() ([]contract.SecretVersion, error) { return bs.ListSecretVersions(ctx, s.ID) }})
+	}
+	// Envelopes in the trash prove the key as well as live ones: a vault whose
+	// secrets were all deleted still has its values sealed under the key.
+	if ts, ok := bs.(TrashBackfillStore); ok {
+		trashed, err := ts.ListTrashedSecrets(ctx)
+		if err != nil {
+			return 0, fmt.Errorf("unseal: list trash: %w", err)
+		}
+		for _, t := range trashed {
+			sources = append(sources, source{t.Secret, func() ([]contract.SecretVersion, error) { return ts.ListTrashedSecretVersions(ctx, t.ID) }})
+		}
+	}
+scan:
+	for _, src := range sources {
+		vs, err := src.versions()
 		if err != nil {
 			return 0, fmt.Errorf("unseal: list versions: %w", err)
 		}
@@ -121,7 +147,7 @@ scan:
 			if v.Envelope.KeyID != ring.KeyID() {
 				continue
 			}
-			aad := contract.VersionAAD(s, v)
+			aad := contract.VersionAAD(src.sec, v)
 			if pt, err := ring.Open(aad, v.Envelope); err == nil {
 				crypto.Zero(pt)
 				return proofEnvelope, nil

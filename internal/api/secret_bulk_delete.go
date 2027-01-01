@@ -5,6 +5,8 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"net/http"
 	"sort"
 	"strings"
@@ -48,6 +50,10 @@ type SecretBulkDeleteRequest struct {
 	KeepCreate bool `json:"keep_create,omitempty"`
 	// ClearEmpty are wildcard entries, offered by the preview as now empty, to remove as well.
 	ClearEmpty []secretdelete.Ref `json:"clear_empty,omitempty"`
+	// Destroy deletes for good instead of moving the secrets to the trash: the
+	// value does not stay in the database or in later backups. It is the only
+	// choice when the server runs with trash retention 0.
+	Destroy bool `json:"destroy,omitempty"`
 }
 
 // BulkDeleteItem is one secret selected for deletion.
@@ -77,6 +83,10 @@ type SecretBulkDeleteResult struct {
 	OK       bool                `json:"ok"`
 	Secrets  []BulkDeleteItem    `json:"secrets"`
 	Problems []BulkDeleteProblem `json:"problems"`
+	// Trash is true when the secrets move to the trash (false: they are
+	// destroyed). RetentionHours is how long the trash keeps them.
+	Trash          bool `json:"trash"`
+	RetentionHours int  `json:"retention_hours"`
 
 	// PolicySHA256 is the ETag of the policy the plan was made against (the
 	// If-Match of the apply). PolicyVersion is the version the apply writes
@@ -212,6 +222,7 @@ func (s *Server) planDelete(ctx context.Context, store contract.Store, st policy
 		pol = s.cfg.Policy.Current()
 	}
 	res, err := s.bulkDeletePlan(ctx, store, pol, req)
+	res.Trash, res.RetentionHours = s.trashOn() && !req.Destroy, int(s.cfg.TrashRetention/time.Hour)
 	out := deletePlan{res: res}
 	if err != nil {
 		return out, err
@@ -278,6 +289,11 @@ func (s *Server) planDelete(ctx context.Context, store contract.Store, st policy
 		}
 	}
 	out.res.PlanDigest = secretdelete.Digest(ids, dp, st.doc.SHA256)
+	if !out.res.Trash {
+		// A preview of a move to the trash must not authorise a destroy.
+		sum := sha256.Sum256([]byte(out.res.PlanDigest + "|destroy"))
+		out.res.PlanDigest = hex.EncodeToString(sum[:])
+	}
 	return out, nil
 }
 
@@ -410,7 +426,7 @@ func (s *Server) applyDelete(r *http.Request, op contract.Caller, st policyState
 	}
 	// Audit first, fail closed. Each event names the policy entries that go with its secret.
 	evs, err := s.auditDeletes(r, op, pl.res.Secrets, bulk, func(it BulkDeleteItem) map[string]any {
-		m := map[string]any{}
+		m := map[string]any{"trashed": pl.res.Trash}
 		if !st.exists {
 			return m
 		}
@@ -443,7 +459,15 @@ func (s *Server) applyDelete(r *http.Request, op contract.Caller, st policyState
 			return contract.NewProblem(contract.CodeConflict, "the secrets, services or policy changed since the preview; preview again")
 		}
 		for _, it := range p2.res.Secrets {
-			if err := tx.DeleteSecret(r.Context(), it.ID); err != nil {
+			if !p2.res.Trash {
+				if err := tx.DeleteSecret(r.Context(), it.ID); err != nil {
+					return err
+				}
+				continue
+			}
+			info := contract.TrashInfo{At: s.clock.Now().UTC(), By: op.OperatorID,
+				RemovedEntries: removedEntriesJSON(p2.removedFor(), it.Path, p2.res.PolicyVersion)}
+			if err := tx.TrashSecret(r.Context(), it.ID, info); err != nil {
 				return err
 			}
 		}

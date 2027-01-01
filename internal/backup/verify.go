@@ -21,9 +21,12 @@ import (
 type VerifyResult struct {
 	SnapshotTime string `json:"snapshot_time"`
 	Paths        int    `json:"paths"`
-	Versions     int    `json:"versions"`
-	AuditEvents  int64  `json:"audit_events"`
-	Checkpoints  int    `json:"checkpoints"`
+	// Trashed counts the secrets waiting in the trash; their versions are
+	// included in Versions.
+	Trashed     int   `json:"trashed"`
+	Versions    int   `json:"versions"`
+	AuditEvents int64 `json:"audit_events"`
+	Checkpoints int   `json:"checkpoints"`
 }
 
 // VerifyBackup proves a snapshot is restorable using only the recovery kit,
@@ -95,14 +98,38 @@ func VerifyBackup(ctx context.Context, src io.Reader, kit string) (*VerifyResult
 		if err != nil {
 			return nil, err
 		}
-		for _, v := range vs {
-			pt, err := ring.Open(contract.VersionAAD(sec, v), v.Envelope)
-			if err != nil {
-				return nil, fmt.Errorf("secret %s version %d does not decrypt", sec.ID, v.Version)
-			}
-			crypto.Zero(pt)
-			res.Versions++
+		if err := openAll(ring, sec, vs, res); err != nil {
+			return nil, err
+		}
+	}
+	// Trashed secrets are restorable, so a snapshot whose trash does not open
+	// is not a good backup.
+	trashed, err := st.ListTrashedSecrets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	res.Trashed = len(trashed)
+	for _, t := range trashed {
+		vs, err := st.ListTrashedSecretVersions(ctx, t.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := openAll(ring, t.Secret, vs, res); err != nil {
+			return nil, fmt.Errorf("trashed %w", err)
 		}
 	}
 	return res, nil
+}
+
+// openAll opens every version vs of sec with its AAD and counts it in res.
+func openAll(ring *crypto.Keyring, sec contract.Secret, vs []contract.SecretVersion, res *VerifyResult) error {
+	for _, v := range vs {
+		pt, err := ring.Open(contract.VersionAAD(sec, v), v.Envelope)
+		if err != nil {
+			return fmt.Errorf("secret %s version %d does not decrypt", sec.ID, v.Version)
+		}
+		crypto.Zero(pt)
+		res.Versions++
+	}
+	return nil
 }
