@@ -38,6 +38,13 @@ surfaces, which may be breaking).
   firmware, Secure Boot or boot loader change (reseal without the affected PCRs, change, reseal to the full set) and uses
   `rewrap-keyd` to recover after an unplanned one.
 
+### Security
+
+- Deleting a secret (single or bulk) writes its audit event first and fails closed: if the audit log
+  cannot be written nothing is deleted, and a delete that then fails is recorded as `secret.delete.failed`.
+- A bulk delete now truncates the database's write-ahead log once the batch has committed (it was skipped
+  inside the transaction), and the truncate is retried and logged if a reader keeps it busy.
+
 ## [0.2.1] - 2026-12-30
 
 The first published 0.2 release. The `v0.2.0` tag exists, but its release build failed and no `0.2.0` archives or

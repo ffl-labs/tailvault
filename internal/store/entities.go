@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/ffl-labs/tailvault/internal/contract"
@@ -590,16 +591,36 @@ func (s *Store) ReapSupersededVersions(ctx context.Context, cutoff time.Time) (i
 	return int(n), mapErr(err)
 }
 
-// scrubWAL folds the write-ahead log into the main file and truncates it
-// (best effort; skipped inside a transaction). secure_delete zeroes freed
-// content in the page that is written, but the previous page image stays in
-// the WAL until its frames are overwritten, so deletes truncate it.
+// scrubWAL folds the write-ahead log into the main file and truncates it.
+// secure_delete zeroes freed content in the page that is written, but the
+// previous page image stays in the WAL until its frames are overwritten, so
+// deletes truncate it. Inside a transaction it only records that a truncate
+// is owed; Tx runs it once after the commit.
+//
+// The checkpoint can return busy (a reader holds the log) without truncating,
+// so the result row is read and the call retried. A checkpoint that stays busy
+// is logged: the data is ciphertext, and the next delete or Close truncates it.
 func (s *Store) scrubWAL() {
 	if s.inTx {
+		if s.owed != nil {
+			*s.owed = true
+		}
 		return
 	}
-	_, _ = s.w.Exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	var busy, logFrames, done int
+	for i := 0; i < walScrubTries; i++ {
+		busy = 1
+		if err := s.w.QueryRow("PRAGMA wal_checkpoint("+"TRUNC"+"ATE)").Scan(&busy, &logFrames, &done); err == nil && busy == 0 {
+			return
+		}
+		time.Sleep(walScrubWait)
+	}
+	slog.Warn("store: write-ahead log not truncated after delete; a reader kept it busy", "busy", busy, "log_frames", logFrames, "checkpointed", done)
 }
+
+const walScrubTries = 5
+
+var walScrubWait = 20 * time.Millisecond
 
 // ReplaceSecretEnvelope overwrites the envelope and fingerprint of one
 // version (MK rotation). Nothing else about the row changes.

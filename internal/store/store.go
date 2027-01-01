@@ -46,6 +46,9 @@ type Store struct {
 	rq   *sqlcgen.Queries
 	path string
 	inTx bool
+	// owed is set on a transaction view when a delete inside it needs the WAL
+	// truncated once the transaction has committed.
+	owed *bool
 	lock *os.File // advisory process guard, see lock.go
 	// readOnly: opened with OpenReadOnly; w and r are the same read-only pool,
 	// so Close must not checkpoint or close it twice.
@@ -340,12 +343,19 @@ func (s *Store) Tx(ctx context.Context, fn func(tx contract.Store) error) (err e
 			panic(p)
 		}
 	}()
-	view := &Store{w: s.w, r: s.r, wq: sqlcgen.New(tx), rq: sqlcgen.New(tx), path: s.path, inTx: true, readOnly: s.readOnly}
+	var owed bool
+	view := &Store{w: s.w, r: s.r, wq: sqlcgen.New(tx), rq: sqlcgen.New(tx), path: s.path, inTx: true, readOnly: s.readOnly, owed: &owed}
 	if err := fn(view); err != nil {
 		_ = tx.Rollback()
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if owed {
+		s.scrubWAL() // deletes inside the transaction: one pass, after the commit
+	}
+	return nil
 }
 
 // beforePublish is a test hook between VACUUM and publish.

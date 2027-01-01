@@ -858,12 +858,55 @@ func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
 		fail(w, contract.NewProblem(contract.CodeInvalidRequest, "secret is referenced by "+user+"; remove the reference first"))
 		return
 	}
+	// Audit first, fail closed: no log, no delete. A delete that then fails is
+	// recorded as secret.delete.failed.
+	evs, err := s.auditDeletes(r, op, []BulkDeleteItem{{ID: sec.ID, Path: sec.Path}}, false)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	if err := s.cfg.Store.DeleteSecret(r.Context(), sec.ID); err != nil {
+		s.auditDeleteFailed(r, evs, err)
 		fail(w, storeErr(err, "secret"))
 		return
 	}
-	s.auditOp(r, op, "secret.delete", "secret "+sec.Path, map[string]any{"secret_id": sec.ID})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// auditDeletes appends one secret.delete event per secret before anything is
+// deleted. If one cannot be written the earlier ones are marked failed and an
+// error is returned, so nothing is deleted without a complete audit trail.
+func (s *Server) auditDeletes(r *http.Request, op contract.Caller, items []BulkDeleteItem, bulk bool) ([]contract.Event, error) {
+	evs := make([]contract.Event, 0, len(items))
+	for _, it := range items {
+		meta := map[string]any{"secret_id": it.ID}
+		if bulk {
+			meta["bulk"], meta["batch_size"] = true, len(items)
+		}
+		ev := contract.Event{TS: s.clock.Now().UTC(), ActorType: contract.ActorOperator, ActorID: op.OperatorID, NodeID: op.NodeID,
+			Action: "secret.delete", Target: "secret " + it.Path, Decision: "allow", Meta: meta}
+		if _, err := s.cfg.Audit.Append(r.Context(), ev); err != nil {
+			s.auditDeleteFailed(r, evs, err)
+			return nil, contract.NewProblem(contract.CodeInternal, "audit log unavailable; nothing was deleted")
+		}
+		evs = append(evs, ev)
+	}
+	return evs, nil
+}
+
+// auditDeleteFailed records that the deletes announced by evs did not happen
+// (best effort: the delete already failed, there is nothing left to protect).
+func (s *Server) auditDeleteFailed(r *http.Request, evs []contract.Event, cause error) {
+	for _, ev := range evs {
+		meta := map[string]any{"code": string(contract.CodeOf(cause)), "deleted": false}
+		for k, v := range ev.Meta {
+			meta[k] = v
+		}
+		ev.Action, ev.Decision, ev.TS, ev.Meta = "secret.delete.failed", "error", s.clock.Now().UTC(), meta
+		if _, err := s.cfg.Audit.Append(context.WithoutCancel(r.Context()), ev); err != nil {
+			s.log.Error("api: audit append failed", "action", ev.Action, "err", err)
+		}
+	}
 }
 
 // secretInUse names what still references path (the active policy's services

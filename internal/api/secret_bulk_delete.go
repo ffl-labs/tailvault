@@ -172,6 +172,12 @@ func (s *Server) bulkDeleteSecrets(w http.ResponseWriter, r *http.Request) {
 		fail(w, contract.NewProblem(contract.CodeConflict, "bulk delete refused: "+res.Problems[0].Detail+"; nothing was deleted"))
 		return
 	}
+	// Audit first, fail closed. The WAL is truncated once after the commit.
+	evs, err := s.auditDeletes(r, op, res.Secrets, true)
+	if err != nil {
+		fail(w, err)
+		return
+	}
 	err = s.cfg.Store.Tx(r.Context(), func(tx contract.Store) error {
 		for _, it := range res.Secrets {
 			if err := tx.DeleteSecret(r.Context(), it.ID); err != nil {
@@ -181,11 +187,9 @@ func (s *Server) bulkDeleteSecrets(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
+		s.auditDeleteFailed(r, evs, err)
 		fail(w, storeErr(err, "secret"))
 		return
-	}
-	for _, it := range res.Secrets {
-		s.auditOp(r, op, "secret.delete", "secret "+it.Path, map[string]any{"secret_id": it.ID, "bulk": true, "batch_size": len(res.Secrets)})
 	}
 	writeJSON(w, http.StatusOK, res)
 }
