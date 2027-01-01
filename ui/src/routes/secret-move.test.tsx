@@ -156,4 +156,18 @@ describe('MoveSecrets', () => {
     await screen.findByText(/plan is stale/)
     expect(screen.queryByTestId('move-done')).toBeNull()
   })
+
+  it('shows a warning that the new place is a folder an agent writes in, in the preview and after the move', async () => {
+    const w = { kind: 'agent_writable' as const, scope: 'secret' as const, secret: 'team/builds/A', summary: 'team/builds/A is in a folder where an agent can write new versions' }
+    previewMoveSecrets.mockResolvedValue(plan({ warnings: [w] }))
+    applyMoveSecrets.mockResolvedValue(plan({ dry_run: false, warnings: [w] }))
+    mount()
+    type('shared/prod/dns/A team/builds/A')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    await screen.findByTestId('move-plan')
+    expect(screen.getByTestId('move-plan').textContent).toContain('where an agent can write new versions')
+    fireEvent.click(screen.getByTestId('move-apply'))
+    await screen.findByTestId('move-done')
+    expect(screen.getByTestId('move-done-warnings').textContent).toContain('where an agent can write new versions')
+  })
 })

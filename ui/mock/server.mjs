@@ -35,7 +35,7 @@ function send(res, status, body, headers = {}) {
   res.writeHead(status, { ...(isObj ? { 'Content-Type': 'application/json' } : {}), ...headers })
   res.end(isObj ? JSON.stringify(body) : body)
 }
-const problem = (res, status, code, detail) => send(res, status, { type: `https://tailvault/errors/${code}`, title: code, status, code, detail })
+const problem = (res, status, code, detail, fields) => send(res, status, { type: `https://tailvault/errors/${code}`, title: code, status, code, detail, ...(fields ? { fields } : {}) })
 
 async function readJSON(req) {
   let s = ''

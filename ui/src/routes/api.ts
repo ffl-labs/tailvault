@@ -66,6 +66,8 @@ export interface Secret {
   writers?: string[]
   agent_written?: boolean
 }
+/** POST /v1/secrets: the secret, plus notes when it was created but something deserves a look (for example an agent can write new versions in its folder). */
+export type SecretCreated = Secret & { warnings?: string[] }
 export interface SecretMoveItem { secret_id: string; from: string; to: string; kind: SecretKind; versions: number; resealed: number }
 /** One entry of one path list of a profile (or a secret set), as a delete plans it. */
 export interface PolicyEntryRef { list: string; entry: string; profile?: string; set?: string }
@@ -197,10 +199,12 @@ export type AccessFlag = 'protected_immediate' | 'wide_reach' | 'shared_profile'
 export type GrantTier = 'immediate' | 'ask' | 'none'
 export interface AccessTarget { path: string; kind: 'secret' | 'folder'; include_subfolders?: boolean }
 export interface AccessIntent {
-  action: 'grant' | 'revoke' | 'own_folder' | 'split_profile' | 'same_as' | 'dedupe'
+  action: 'grant' | 'revoke' | 'own_folder' | 'write_folder' | 'split_profile' | 'same_as' | 'dedupe'
   profile?: string
   agent_id?: string
   new_profile?: string
+  /** write_folder: the folder (no wildcard, inside a project) where the agent's profile may create, rotate and use secrets. Sent without a tier or targets. */
+  folder?: string
   /** same_as: the profile whose access the agent gets. */
   source_profile?: string
   /** same_as: share follows the source's secret list; copy takes a snapshot of it. */
@@ -236,8 +240,8 @@ export interface AccessChangePlan {
 }
 export interface AccessChangeApplied { policy_version: number; policy_sha256: string; plan_digest: string; diff: PolicyChange[]; diff_text: string }
 export interface PolicyWarning {
-  kind: 'secret_missing' | 'use_overlap'
-  scope: 'service' | 'lease' | 'profile'
+  kind: 'secret_missing' | 'use_overlap' | 'agent_writable'
+  scope: 'service' | 'lease' | 'profile' | 'secret'
   service?: string
   profile?: string
   lease?: string
@@ -541,7 +545,7 @@ export const api = {
   /** Rejecting only narrows, so it needs no step-up. */
   rejectEnrollment: (id: string, reason?: string) => req<EnrollmentView>('POST', `/v1/enrollments/${enc(id)}/reject`, reason ? { reason } : {}),
   accessRequests: (status = 'pending') => req<AccessRequestView[]>('GET', `/v1/access/requests?status=${enc(status)}`),
-  previewAccessRequest: (id: string, tier: AccessRequestTier) => req<AccessRequestPlan>('GET', `/v1/access/requests/${enc(id)}/plan?tier=${tier}`),
+  previewAccessRequest: (id: string, tier: AccessRequestTier, activate?: 'approve' | 'auto') => req<AccessRequestPlan>('GET', `/v1/access/requests/${enc(id)}/plan?tier=${tier}${activate ? `&activate=${activate}` : ''}`),
   /** Needs a fresh passkey assertion; the body is exactly the plan on screen, so a policy edit since the preview is a 409. */
   approveAccessRequest: (id: string, body: AccessRequestApproval) => withStepUp(() => req<AccessRequestView>('POST', `/v1/access/requests/${enc(id)}/approve`, body)),
   /** Rejecting only narrows, so it needs no step-up. */
@@ -563,7 +567,7 @@ export const api = {
   secretUse: () => req<SecretUseReport>('GET', '/v1/secrets/use'),
   // Step-up is required for db_admin / ssh_ca kinds and service- or lease-bound paths (AUTH-7);
   // withStepUp only prompts when the server answers step_up_required.
-  createSecret: (path: string, kind: SecretKind, value: string) => withStepUp(() => req<Secret>('POST', '/v1/secrets', { path, kind, value })),
+  createSecret: (path: string, kind: SecretKind, value: string) => withStepUp(() => req<SecretCreated>('POST', '/v1/secrets', { path, kind, value })),
   rotateSecret: (id: string, value: string) => withStepUp(() => req<Secret>('POST', `/v1/secrets/${enc(id)}/versions`, { value })),
   revealSecret: (id: string) => withStepUp(() => req<{ id: string; version: number; value: string }>('POST', `/v1/secrets/${enc(id)}/reveal`)),
   deleteSecret: (id: string) => withStepUp(() => req<void>('DELETE', `/v1/secrets/${enc(id)}`)),
@@ -670,6 +674,16 @@ export function timeAgo(iso?: string): string {
 // Every string the agent wrote (name, reason) is untrusted: render it as text, never as markup.
 export type AccessRequestTier = 'ask' | 'immediate'
 export type AccessRequestFlag = 'missing_path' | 'ungrantable_kind' | 'restricted' | 'already_granted'
+export type AccessRequestWriteFlag = 'restricted' | 'operator_secrets' | 'overlaps_profile' | 'activation_conflict' | 'already_granted'
+/** What approving would give the agent's profile: create, rotate and use under `folder`. `agents` is everyone who shares the profile. */
+export interface AccessRequestWriteFolder {
+  folder: string
+  activate: 'approve' | 'auto'
+  flags: AccessRequestWriteFlag[]
+  operator_secrets: number
+  detail?: string
+  agents: AccessAgentRef[]
+}
 export interface AccessRequestPath { path?: string; folder?: string }
 export interface AccessRequestResolved { path: string; flags: AccessRequestFlag[]; protected: boolean }
 export interface AccessRequestItem { path?: string; folder?: string; flags: ('missing_path' | 'restricted')[]; resolved: AccessRequestResolved[] }
@@ -680,6 +694,7 @@ export interface AccessRequestPlan {
   policy_version: number
   policy_sha256: string
   items: AccessRequestItem[]
+  write_folder?: AccessRequestWriteFolder
   grant_paths: string[]
   approvable: boolean
   blocked?: string
@@ -690,6 +705,9 @@ export interface AccessRequestView {
   status: EnrollmentStatus
   agent: { id: string; name: string; profile: string; origin?: 'enrollment' | 'legacy' }
   paths: AccessRequestPath[]
+  /** The folder the agent asked to write to. Untrusted text: render it as text. */
+  write_folder?: string
+  write_granted?: boolean
   reason: string
   created_at: string
   expires_at: string
@@ -704,6 +722,7 @@ export interface AccessRequestView {
 }
 export interface AccessRequestApproval {
   tier: AccessRequestTier
+  activate?: 'approve' | 'auto'
   plan_digest: string
   policy_version: number
   policy_sha256: string

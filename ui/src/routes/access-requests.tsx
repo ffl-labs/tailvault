@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { ApiError, api, describeError, type AccessFlag, type AccessRequestFlag, type AccessRequestPlan, type AccessRequestTier, type AccessRequestView } from './api'
+import { ApiError, api, describeError, type AccessFlag, type AccessRequestFlag, type AccessRequestPlan, type AccessRequestWriteFlag, type AccessRequestWriteFolder, type AccessRequestTier, type AccessRequestView } from './api'
 import { Badge, Mono } from './kit'
 import { POLL_MS, countdown, useNow } from './hooks'
 import { canConfirm, confirmation } from './access-change-model'
@@ -19,6 +19,23 @@ const FLAGS: Record<AccessRequestFlag, string> = {
   already_granted: 'already granted',
 }
 
+/** One plain line per flag on a write folder. The server's `detail` (when it has one) is appended for the flags it explains. */
+export function writeFlagText(f: AccessRequestWriteFlag, w: AccessRequestWriteFolder): string {
+  const detail = w.detail ? `: ${w.detail}` : ''
+  switch (f) {
+    case 'restricted':
+      return 'restricted/ is never written by an agent'
+    case 'operator_secrets':
+      return w.operator_secrets === 1 ? '1 secret here was written by an operator or is protected; an agent could replace it' : `${w.operator_secrets} secrets here were written by an operator or are protected; an agent could replace them`
+    case 'overlaps_profile':
+      return `This folder overlaps what another profile can write${detail}`
+    case 'activation_conflict':
+      return `Activation conflict${detail}`
+    case 'already_granted':
+      return 'This profile can already write here'
+  }
+}
+
 const TIERS: { value: AccessRequestTier; label: string; hint: string }[] = [
   { value: 'ask', label: 'Ask me each time', hint: 'Recommended. Every use waits for your approval.' },
   { value: 'immediate', label: 'Immediately', hint: 'The agent can use it whenever it asks, and each use is audited.' },
@@ -33,8 +50,9 @@ const askedText = (p: { path?: string; folder?: string }) => (p.folder !== undef
  * nodes only (never innerHTML, never markdown), inside a quote labelled as untrusted. The plan is the server's;
  * every tier change re-fetches it and Approve sends exactly the plan on screen (409 if policy moved).
  */
-export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; now: number; onDone?: () => void }) {
+export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; now: number; onDone?: (approved?: AccessRequestView) => void }) {
   const [tier, setTier] = useState<AccessRequestTier>('ask')
+  const [activate, setActivate] = useState<'approve' | 'auto'>('approve')
   const [plan, setPlan] = useState<AccessRequestPlan | undefined>(r.plan)
   const [planError, setPlanError] = useState<string | undefined>(r.plan_error)
   const [loading, setLoading] = useState(false)
@@ -49,11 +67,11 @@ export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; no
   const expired = r.status === 'expired' || (r.status === 'pending' && left <= 0)
   const live = r.status === 'pending' && !expired
 
-  async function refresh(t: AccessRequestTier) {
+  async function refresh(t: AccessRequestTier, a: 'approve' | 'auto' = activate) {
     const n = ++seq.current
     setLoading(true)
     try {
-      const p = await api.previewAccessRequest(r.id, t)
+      const p = r.write_folder ? await api.previewAccessRequest(r.id, t, a) : await api.previewAccessRequest(r.id, t)
       if (n !== seq.current) return
       setPlan(p)
       setPlanError(undefined)
@@ -73,6 +91,14 @@ export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; no
     setError(null)
     void refresh(t)
   }
+  function pickActivate(a: 'approve' | 'auto') {
+    setActivate(a)
+    setTicked([])
+    setTyped('')
+    setConflict(false)
+    setError(null)
+    void refresh(tier, a)
+  }
   // The list carries the plan for the default tier; a request that arrives without one is previewed once.
   useEffect(() => {
     if (!r.plan && !r.plan_error && r.status === 'pending') void refresh('ask')
@@ -80,22 +106,24 @@ export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; no
   }, [r.id])
 
   const conf = plan?.change ? confirmation(plan.change) : null
-  const ready = !!plan && plan.approvable && !!plan.change && !loading && canConfirm(plan.change, { ticked, typed }) && busy === null
+  // A request for a write folder only has no secret paths, so there may be no grant plan: approvable is what counts.
+  const ready = !!plan && plan.approvable && !loading && (!plan.change || canConfirm(plan.change, { ticked, typed })) && busy === null
 
   async function approve() {
-    if (!plan || !plan.change || !ready) return
+    if (!plan || !ready) return
     setBusy('approve')
     setError(null)
     try {
-      await api.approveAccessRequest(r.id, {
+      const done = await api.approveAccessRequest(r.id, {
         tier: plan.tier,
+        ...(plan.write_folder ? { activate } : {}),
         plan_digest: plan.plan_digest,
         policy_version: plan.policy_version,
         policy_sha256: plan.policy_sha256,
         ...(conf && conf.ack.length ? { acknowledge: conf.ack.filter((f) => ticked.includes(f)) } : {}),
         ...(conf && conf.typedCount !== null ? { confirm_count: conf.typedCount } : {}),
       })
-      onDone?.()
+      onDone?.(done)
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.code === 'conflict')) {
         // Policy moved since the preview: nothing was applied. Show the fresh plan; the operator decides again.
@@ -123,6 +151,11 @@ export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; no
 
   const others = (plan?.change?.affects.agents ?? []).filter((a) => a.id !== r.agent.id)
   const grantN = plan?.grant_paths.length ?? 0
+  const wf = plan?.write_folder
+  const wfFolder = wf?.folder ?? r.write_folder
+  // The activation choice only makes sense for a clean ask. A lone activation conflict keeps it so the operator can go back.
+  const showActivate = live && !!r.write_folder && !!wf && wf.flags.every((f) => f === 'activation_conflict')
+  const wfNames = (wf?.agents ?? []).map((a) => a.name || a.id)
   const agentLabel = r.agent.name || r.agent.id
 
   return (
@@ -151,8 +184,8 @@ export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; no
             </span>
           )}
         </dd>
-        <dt className="text-muted">Asks for</dt>
-        <dd>
+        {(plan?.items ?? r.paths).length > 0 && <dt className="text-muted">Asks for</dt>}
+        {(plan?.items ?? r.paths).length > 0 && <dd>
           <ul className="space-y-1" data-testid="access-request-paths">
             {(plan?.items ?? r.paths.map((p) => ({ ...p, flags: [], resolved: [] }))).map((it, i) => (
               <li key={i}>
@@ -169,7 +202,16 @@ export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; no
               </li>
             ))}
           </ul>
-        </dd>
+        </dd>}
+        {wfFolder && <dt className="text-muted">Wants to write here</dt>}
+        {wfFolder && (
+          <dd data-testid="access-request-write" className="space-y-1">
+            <Mono className="break-all">{wfFolder}/</Mono>
+            {wf && wf.flags.map((f) => <p key={f} role="note" className="text-bad" data-testid={`write-flag-${f}`}>{writeFlagText(f, wf)}</p>)}
+            {wf && wfNames.length > 0 && <p className="text-xs text-muted" data-testid="access-request-write-agents">Gets this access: {wfNames.join(', ')}. The rules belong to the profile, so everyone who shares it gets the folder.</p>}
+            {r.write_granted && <p className="text-ok" data-testid="write-granted">Write access to {wfFolder}/ given.</p>}
+          </dd>
+        )}
         <dt className="text-muted">Reason</dt>
         <dd>
           <blockquote className="whitespace-pre-wrap break-words border-l-2 border-border pl-3" data-testid="access-request-reason">{r.reason}</blockquote>
@@ -184,6 +226,18 @@ export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; no
             <label key={c.value} className={`flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm ${tier === c.value ? 'border-accent bg-accent/10' : 'border-border'}`}>
               <input type="radio" name={`tier-${r.id}`} value={c.value} checked={tier === c.value} className="mt-1" onChange={() => pickTier(c.value)} />
               <span><span className="block font-medium">{c.label}</span><span className="block text-muted">{c.hint}</span></span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+
+      {showActivate && (
+        <fieldset className="flex flex-col gap-2" data-testid="access-request-activate">
+          <legend className="mb-1 text-sm font-medium">When do new versions in {wfFolder}/ go live?</legend>
+          {([['approve', 'New versions go live after I approve them', 'Recommended. Each new version waits in Approvals.'], ['auto', 'New versions go live at once', 'Caution: nobody reviews a new version before the agent can use it.']] as const).map(([v, label, hint]) => (
+            <label key={v} className={`flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm ${activate === v ? 'border-accent bg-accent/10' : 'border-border'}`}>
+              <input type="radio" name={`activate-${r.id}`} value={v} checked={activate === v} className="mt-1" onChange={() => pickActivate(v)} />
+              <span><span className="block font-medium">{label}</span><span className={`block ${v === 'auto' ? 'text-accent-text' : 'text-muted'}`}>{hint}</span></span>
             </label>
           ))}
         </fieldset>
@@ -224,7 +278,10 @@ export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; no
             )}
             {plan.approvable && (
               <p className="font-medium" data-testid="confirm-line">
-                Confirm: {agentLabel} can use {plural(grantN, 'secret')}, {plan.tier === 'ask' ? 'asking you each time' : 'immediately, with no approval'}.
+                Confirm:{' '}
+                {grantN > 0 && <>{agentLabel} can use {plural(grantN, 'secret')}, {plan.tier === 'ask' ? 'asking you each time' : 'immediately, with no approval'}.</>}
+                {grantN > 0 && wf && ' '}
+                {wf && <>{wfNames.length > 0 ? wfNames.join(', ') : agentLabel} can create, rotate and use secrets under `{wf.folder}/**`. New versions go live {activate === 'auto' ? 'at once' : 'after you approve them'}.</>}
               </p>
             )}
           </>
@@ -241,7 +298,7 @@ export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; no
 
       <div className="flex flex-wrap justify-end gap-2">
         {!live ? (
-          <span className="text-sm text-muted">{expired ? 'This request expired. The agent must file a new one.' : `This request was ${r.status}.`}</span>
+          <span className="text-sm text-muted">{expired ? 'This request expired. The agent must file a new one.' : `This request was ${r.status}.`}{r.write_granted && r.write_folder ? ` Write access to ${r.write_folder}/ given.` : ''}</span>
         ) : (
           <>
             <Button variant="secondary" onClick={deny} disabled={busy !== null} aria-label={`Deny ${agentLabel}`}>Deny</Button>
@@ -261,8 +318,11 @@ export function AccessRequestQueue() {
   const now = useNow()
   const list = usePendingAccessRequests()
   const items = list.data ?? []
-  if (items.length === 0) return null
-  const done = () => {
+  // A request leaves the list the moment it is approved; keep one line about the folder it gave.
+  const [given, setGiven] = useState<AccessRequestView[]>([])
+  if (items.length === 0 && given.length === 0) return null
+  const done = (approved?: AccessRequestView) => {
+    if (approved?.write_granted && approved.write_folder) setGiven((g) => [...g.filter((x) => x.id !== approved.id), approved])
     void qc.invalidateQueries({ queryKey: ['access-requests'] })
     void qc.invalidateQueries({ queryKey: ['access'] })
     void qc.invalidateQueries({ queryKey: ['agents'] })
@@ -270,6 +330,11 @@ export function AccessRequestQueue() {
   return (
     <section aria-labelledby="access-req-h" className="mb-8">
       <h2 id="access-req-h" className="mb-2 text-sm font-medium text-accent-text">Access requests ({items.length})</h2>
+      {given.length > 0 && (
+        <ul role="status" className="mb-3 space-y-1 text-sm text-ok" data-testid="access-request-given">
+          {given.map((g) => <li key={g.id}>{g.agent.name || g.agent.id}: write access to {g.write_folder}/ given.</li>)}
+        </ul>
+      )}
       <ul className="space-y-3">
         {items.map((r) => (
           <li key={r.id}><AccessRequestCard r={r} now={now} onDone={done} /></li>

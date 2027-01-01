@@ -179,6 +179,16 @@ describe('AgentAccess', () => {
     render(<AgentAccess view={agentView()} actions={{ grant: vi.fn(), revoke: vi.fn(), ownFolder: vi.fn() }} />)
     expect(screen.queryByRole('button', { name: 'Same access as…' })).toBeNull() // a screen without the dialog does not show it
   })
+  it('offers one \"Let this agent write here\" entry, also when the agent already has its own folder', () => {
+    const ownFolder = vi.fn()
+    render(<AgentAccess view={agentView()} actions={{ grant: vi.fn(), revoke: vi.fn(), ownFolder }} />)
+    expect(screen.queryByRole('button', { name: /own folder/i })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Let this agent write here' }))
+    expect(ownFolder).toHaveBeenCalledTimes(1)
+    cleanup()
+    render(<AgentAccess view={agentView({ agent: { ...agentView().agent, status: 'revoked' } })} actions={{ grant: vi.fn(), revoke: vi.fn(), ownFolder }} />)
+    expect(screen.queryByRole('button', { name: 'Let this agent write here' })).toBeNull()
+  })
   it('every access-removal control reads Remove access and none says Delete', () => {
     render(<AgentAccess view={agentView()} actions={{ grant: vi.fn(), revoke: vi.fn(), ownFolder: vi.fn() }} />)
     const btns = screen.getAllByRole('button').filter((b) => /remove/i.test(b.textContent ?? ''))

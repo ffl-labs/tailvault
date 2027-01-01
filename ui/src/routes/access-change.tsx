@@ -6,20 +6,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import * as Dialog from '@radix-ui/react-dialog'
 import { Button } from '@/components/ui/button'
 import { GrantPanel, DEFAULT_NETWORK } from './policy-grant'
-import { api, type AccessChangePlan, type AccessFlag, type AccessTarget, type GrantTier } from './api'
+import { api, FieldFailure, type AccessChangePlan, type AccessFlag, type AccessTarget, type GrantTier } from './api'
 import { Badge, ErrorNote, Field, inputCls, Mono } from './kit'
 import {
-  TIER_CHOICES, affectsKind, applyIntent, canConfirm, commonAll, confirmLine, confirmation, effectiveTier, isSetAction, isStale, optionLabel, otherAgents, overlaps, previewIntent, suggestProfileName, targetOptions, validSetName,
+  TIER_CHOICES, affectsKind, applyIntent, canConfirm, cleanFolder, commonAll, confirmLine, confirmation, effectiveTier, folderProblem, isSetAction, isStale, optionLabel, otherAgents, overlaps, ownFolderPath, previewIntent, suggestProfileName, targetOptions, validSetName, writeFolderChoices, writeSentence,
   type ChangeSpec, type SetPicks, type TargetOption,
 } from './access-change-model'
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
 const selectCls = inputCls + ' pr-8'
 
-const TITLE: Record<ChangeSpec['action'], string> = { grant: 'Give access', revoke: 'Remove access', own_folder: 'Own folder', split_profile: 'Own copy', same_as: 'Same access as…', dedupe: 'Tidy up: share a list' }
+const TITLE: Record<ChangeSpec['action'], string> = { grant: 'Give access', revoke: 'Remove access', own_folder: 'Own folder', write_folder: 'Write here', split_profile: 'Own copy', same_as: 'Same access as…', dedupe: 'Tidy up: share a list' }
 
 function title(spec: ChangeSpec): string {
   if (spec.action === 'own_folder') return `Let ${spec.agentName} write under its own folder`
+  if (spec.action === 'write_folder') return `Let ${spec.agentName} write here`
   if (spec.action === 'split_profile') return `Give ${spec.agentName} its own copy of ${spec.profile}`
   if (spec.action === 'same_as') return `Same access as…: ${spec.agentName}`
   if (spec.action === 'dedupe') return `Tidy up: share a list with ${spec.profile}`
@@ -51,11 +52,15 @@ function ChangeBody({ spec, onClose, onApplied }: { spec: ChangeSpec; onClose: (
   const setAct = isSetAction(spec.action)
   const needsTarget = (spec.action === 'grant' || spec.action === 'revoke') && !spec.target
   const needsProfile = (spec.action === 'grant' || spec.action === 'revoke') && !spec.profile
+  const writePick = spec.action === 'write_folder'
 
   const [profile, setProfile] = useState('')
   const [targetPath, setTargetPath] = useState('')
   const [picked, setPicked] = useState<GrantTier | null>(spec.action === 'grant' ? spec.tier ?? null : null)
   const [activate, setActivate] = useState<'approve' | 'auto'>('approve')
+  const [writeMode, setWriteMode] = useState<'own' | 'tree' | 'typed'>('own')
+  const [treeFolder, setTreeFolder] = useState('')
+  const [typedFolder, setTypedFolder] = useState('')
   const [ticked, setTicked] = useState<AccessFlag[]>([])
   const [typed, setTyped] = useState('')
   const [stale, setStale] = useState(false)
@@ -64,8 +69,13 @@ function ChangeBody({ spec, onClose, onApplied }: { spec: ChangeSpec; onClose: (
   const pick = (p: Partial<SetPicks>) => { setPicks((x) => ({ ...x, ...p })); setTicked([]); setTyped('') }
 
   const profiles = useQuery({ queryKey: ['policy-profiles'], queryFn: api.policyProfiles, enabled: needsProfile || setAct })
-  const secrets = useQuery({ queryKey: ['secrets'], queryFn: api.secrets, enabled: needsTarget })
+  const secrets = useQuery({ queryKey: ['secrets'], queryFn: api.secrets, enabled: needsTarget || writePick })
   const options: TargetOption[] = targetOptions(secrets.data ?? [])
+  const writeChoices = writeFolderChoices((secrets.data ?? []).map((s) => s.path))
+  const typedClean = cleanFolder(typedFolder)
+  const typedProblem = writeMode === 'typed' && typedFolder.trim() !== '' ? folderProblem(typedClean) : null
+  // undefined = the agent's own folder; null = nothing usable picked yet.
+  const writeFolder: string | null | undefined = writeMode === 'own' ? undefined : writeMode === 'tree' ? treeFolder || null : typedClean && !folderProblem(typedClean) ? typedClean : null
   const chosen = options.find((o) => o.path === targetPath)
   const target: AccessTarget | null = spec.action === 'grant' || spec.action === 'revoke' ? spec.target ?? (chosen ? { path: chosen.path, kind: chosen.kind } : null) : null
 
@@ -79,7 +89,7 @@ function ChangeBody({ spec, onClose, onApplied }: { spec: ChangeSpec; onClose: (
   const accessSettled = !grant || !target || access.isSuccess || access.isError
   const tier = grant ? effectiveTier(picked, isProtected) : null
 
-  const intent = previewIntent(spec, { profile, target, tier, activate, ...picks })
+  const intent = previewIntent(spec, { profile, target, tier, activate, writeFolder, ...picks })
   const intentKey = JSON.stringify(intent)
   const preview = useQuery({
     queryKey: ['access-change', 'preview', intentKey],
@@ -110,8 +120,13 @@ function ChangeBody({ spec, onClose, onApplied }: { spec: ChangeSpec; onClose: (
 
   const conf = plan ? confirmation(plan) : null
   const ready = !!plan && !preview.isFetching && canConfirm(plan, { ticked, typed }) && !apply.isPending
-  const agentId = spec.action === 'grant' || spec.action === 'revoke' || spec.action === 'own_folder' || spec.action === 'split_profile' || spec.action === 'same_as' ? spec.agentId : undefined
-  const agentName = spec.action === 'own_folder' || spec.action === 'split_profile' || spec.action === 'same_as' ? spec.agentName : undefined
+  const agentId = spec.action === 'grant' || spec.action === 'revoke' || spec.action === 'own_folder' || spec.action === 'write_folder' || spec.action === 'split_profile' || spec.action === 'same_as' ? spec.agentId : undefined
+  const agentName = spec.action === 'own_folder' || spec.action === 'write_folder' || spec.action === 'split_profile' || spec.action === 'same_as' ? spec.agentName : undefined
+  // A refusal that names the folder or the activation choice is shown next to that control, not as a general error.
+  const refusal = (e: unknown, f: 'folder' | 'activate') => (e instanceof FieldFailure ? e.fields[f] : undefined)
+  const folderMsg = refusal(preview.error, 'folder') ?? refusal(apply.error, 'folder')
+  const activateMsg = refusal(preview.error, 'activate') ?? refusal(apply.error, 'activate')
+  const generalError = (e: unknown) => (refusal(e, 'folder') || refusal(e, 'activate') ? null : e)
   const profileName = spec.action === 'grant' || spec.action === 'revoke' ? (spec.profile ?? profile) : plan?.profile
 
   if (apply.isSuccess) {
@@ -134,7 +149,9 @@ function ChangeBody({ spec, onClose, onApplied }: { spec: ChangeSpec; onClose: (
         <Dialog.Description id="access-change-desc" className="mt-1 text-sm text-muted">
           {spec.action === 'own_folder'
             ? 'Writes the same rules as a fresh enrollment: create, rotate and use under the agent’s folder.'
-            : spec.action === 'split_profile'
+            : spec.action === 'write_folder'
+              ? 'Pick the folder. The agent’s profile gets create, rotate and use there. Read the change below, then confirm with your passkey. Nothing is stored until you do.'
+              : spec.action === 'split_profile'
               ? 'Creates a new profile that starts as an exact copy of this one and moves only this agent to it. No agent’s access changes. Read the change below, then confirm with your passkey. Nothing is stored until you do.'
               : spec.action === 'same_as'
               ? 'Give this agent the access of another profile. Read the change below, then confirm with your passkey. Nothing is stored until you do.'
@@ -194,6 +211,47 @@ function ChangeBody({ spec, onClose, onApplied }: { spec: ChangeSpec; onClose: (
         </fieldset>
       )}
 
+      {spec.action === 'write_folder' && (
+        <fieldset className="flex flex-col gap-2" data-testid="write-folder-choice">
+          <legend className="mb-1 text-sm font-medium">Where may {spec.agentName} write?</legend>
+          {([
+            ['own', <>Its own folder <Mono>{ownFolderPath(spec.agentName)}/</Mono></>],
+            ['tree', 'A folder from my secrets'],
+            ['typed', 'A folder path I type'],
+          ] as const).map(([v, label]) => (
+            <label key={v} className={`flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm ${writeMode === v ? 'border-accent bg-accent/10' : 'border-border'}`}>
+              <input type="radio" name="write-where" value={v} checked={writeMode === v} className="mt-1" onChange={() => { setWriteMode(v); setTicked([]); setTyped('') }} />
+              <span className="block font-medium">{label}</span>
+            </label>
+          ))}
+          {writeMode === 'tree' && (
+            <select className={selectCls} value={treeFolder} aria-label="Folder" onChange={(e) => { setTreeFolder(e.target.value); setTicked([]); setTyped('') }}>
+              <option value="">Choose a folder…</option>
+              {writeChoices.map((f) => <option key={f} value={f}>{f}/</option>)}
+            </select>
+          )}
+          {writeMode === 'typed' && (
+            <input className={inputCls + ' font-mono text-xs'} value={typedFolder} placeholder="for example team/builds" aria-label="Folder path" autoComplete="off" spellCheck={false}
+              onChange={(e) => { setTypedFolder(e.target.value); setTicked([]); setTyped('') }} />
+          )}
+          {typedProblem && <p role="alert" className="text-xs text-bad" data-testid="folder-problem">{typedProblem}</p>}
+          {folderMsg && <p role="alert" className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-sm text-bad" data-testid="folder-refusal">{folderMsg}</p>}
+        </fieldset>
+      )}
+
+      {spec.action === 'write_folder' && (
+        <fieldset className="flex flex-col gap-2" data-testid="activate-choice">
+          <legend className="mb-1 text-sm font-medium">When do new versions go live?</legend>
+          {([['approve', 'New versions go live after I approve them', 'Recommended. Each new version waits in Approvals.'], ['auto', 'New versions go live at once', 'Caution: nobody reviews a new version before the agent can use it.']] as const).map(([v, label, hint]) => (
+            <label key={v} className={`flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm ${activate === v ? 'border-accent bg-accent/10' : 'border-border'}`}>
+              <input type="radio" name="activate" value={v} checked={activate === v} className="mt-1" onChange={() => { setActivate(v); setTicked([]); setTyped('') }} />
+              <span><span className="block font-medium">{label}</span><span className={`block ${v === 'auto' ? 'text-accent-text' : 'text-muted'}`}>{hint}</span></span>
+            </label>
+          ))}
+          {activateMsg && <p role="alert" className="rounded-md border border-bad/40 bg-bad/10 px-3 py-2 text-sm text-bad" data-testid="activate-refusal">{activateMsg}</p>}
+        </fieldset>
+      )}
+
       {spec.action === 'own_folder' && (
         <fieldset className="flex flex-col gap-2" data-testid="activate-choice">
           <legend className="mb-1 text-sm font-medium">When does a new secret go live?</legend>
@@ -207,7 +265,7 @@ function ChangeBody({ spec, onClose, onApplied }: { spec: ChangeSpec; onClose: (
       )}
 
       {/* --- preview --- */}
-      <ErrorNote error={preview.error} />
+      <ErrorNote error={generalError(preview.error)} />
       {preview.isFetching && <p className="text-sm text-muted" role="status">Checking what this changes…</p>}
       {stale && !preview.isFetching && (
         <p role="alert" data-testid="stale-note" className="rounded-md border border-accent/50 bg-accent/10 px-3 py-2 text-sm">
@@ -217,6 +275,9 @@ function ChangeBody({ spec, onClose, onApplied }: { spec: ChangeSpec; onClose: (
       {plan && !preview.isFetching && (
         <section aria-label="What this changes" data-testid="plan" data-digest={plan.plan_digest} className="flex flex-col gap-3">
           <pre data-testid="diff-text" className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-border bg-bg p-3 font-mono text-xs">{plan.diff_text.trim() || '(no policy lines change)'}</pre>
+          {spec.action === 'write_folder' && intent && (intent.action === 'own_folder' || intent.action === 'write_folder') && (
+            <p className="text-sm" data-testid="write-sentence">{writeSentence(intent.action === 'own_folder' ? ownFolderPath(spec.agentName) : intent.folder ?? '', intent.activate, plan, spec.agentName)}</p>
+          )}
           <Reach plan={plan} profile={plan.profile} />
           {setAct || spec.action === 'split_profile' ? <SetAffects plan={plan} agentId={agentId} /> : <Affects plan={plan} agentId={agentId} />}
           {plan.flags.includes('grants_missing_path') && <p className="text-sm text-muted" data-testid="flag-missing">This path matches no secret yet. The access applies when one is created.</p>}
@@ -244,7 +305,7 @@ function ChangeBody({ spec, onClose, onApplied }: { spec: ChangeSpec; onClose: (
         </section>
       )}
 
-      <ErrorNote error={apply.error} />
+      <ErrorNote error={generalError(apply.error)} />
       <div className="mt-auto flex flex-wrap justify-end gap-2">
         <Button variant="ghost" onClick={onClose} disabled={apply.isPending}>Cancel</Button>
         <Button disabled={!ready} onClick={() => apply.mutate()}>{apply.isPending ? 'Waiting for your passkey…' : 'Confirm with passkey'}</Button>
@@ -264,7 +325,7 @@ export function Reach({ plan, profile }: { plan: AccessChangePlan; profile: stri
     <div className="flex flex-col gap-2" data-testid="reach">
       {plan.no_access_change && <p role="note" data-testid="no-access-change" className="rounded-md border border-border bg-bg px-3 py-2 text-sm font-medium">No agent’s access changes.</p>}
       {r.warn && <p role="note" data-testid="reach-warn" className="rounded-md border border-accent/50 bg-accent/10 px-3 py-2 text-sm">This lets {profile} use {plural(r.total_newly_usable, 'secret')} it could not before.</p>}
-      {rows.length === 0 && plan.action !== 'own_folder' && !plan.no_access_change && <p className="text-sm text-muted">No secret becomes usable or unusable right now.</p>}
+      {rows.length === 0 && plan.action !== 'own_folder' && plan.action !== 'write_folder' && !plan.no_access_change && <p className="text-sm text-muted">No secret becomes usable or unusable right now.</p>}
       {rows.map((g) => (
         <details key={g.key} className="text-sm" data-testid={`reach-${g.key}`} open={g.items.length <= 5}>
           <summary className="cursor-pointer">{g.label}</summary>

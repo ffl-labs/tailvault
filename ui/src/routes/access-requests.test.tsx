@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({ previewAccessRequest: vi.fn(), approveAccessRequest: vi.fn(), rejectAccessRequest: vi.fn() }))
 vi.mock('./api', async (orig) => ({ ...(await orig<typeof import('./api')>()), api: h }))
-import { ApiError, type AccessChangePlan, type AccessRequestPlan, type AccessRequestView } from './api'
+import { ApiError, type AccessChangePlan, type AccessRequestPlan, type AccessRequestView, type AccessRequestWriteFolder } from './api'
 import { AccessRequestCard } from './access-requests'
 
 afterEach(cleanup)
@@ -154,5 +154,98 @@ describe('AccessRequestCard', () => {
     show(req({ plan: undefined }))
     await waitFor(() => expect(h.previewAccessRequest).toHaveBeenCalledTimes(1))
     expect(h.previewAccessRequest).toHaveBeenCalledWith('acr_1', 'ask')
+  })
+})
+
+describe('access request for a write folder', () => {
+  const agents = [{ id: 'agt_1', name: 'agent-a', origin: 'enrollment' as const, status: 'active' as const }, { id: 'agt_2', name: 'agent-b', origin: 'enrollment' as const, status: 'active' as const }]
+  const wf = (o: Partial<AccessRequestWriteFolder> = {}): AccessRequestWriteFolder => ({ folder: 'team/builds', activate: 'approve', flags: [], operator_secrets: 0, agents, ...o })
+  const writeOnly = (p: Partial<AccessRequestPlan> = {}, r: Partial<AccessRequestView> = {}) => req({
+    paths: [], write_folder: 'team/builds',
+    plan: plan({ items: [], grant_paths: [], approvable: true, change: undefined, write_folder: wf(), ...p }), ...r,
+  })
+
+  it('shows a second block for the folder asked for, and names every agent that would get it', () => {
+    show(writeOnly())
+    const b = screen.getByTestId('access-request-write')
+    expect(b.textContent).toContain('team/builds/')
+    expect(screen.getByText('Wants to write here')).toBeTruthy()
+    expect(screen.getByTestId('access-request-write-agents').textContent).toContain('agent-a, agent-b')
+    expect(screen.queryByText('Asks for')).toBeNull() // nothing but the folder was asked for
+    expect(screen.getByTestId('confirm-line').textContent).toBe('Confirm: agent-a, agent-b can create, rotate and use secrets under `team/builds/**`. New versions go live after you approve them.')
+  })
+
+  it('renders the folder the agent wrote as text only', () => {
+    const evil = '<img src=x onerror=alert(1)>/x'
+    const { container } = render(<AccessRequestCard r={writeOnly({ write_folder: undefined }, { write_folder: evil })} now={NOW} />)
+    expect(screen.getByTestId('access-request-write').textContent).toContain(evil)
+    expect(container.querySelector('img')).toBeNull()
+  })
+
+  it('a request with only a write folder can be approved, with the activation and the ask tier', async () => {
+    const onDone = show(writeOnly())
+    expect(approveBtn().disabled).toBe(false)
+    h.approveAccessRequest.mockResolvedValue(req({ status: 'approved', paths: [], write_folder: 'team/builds', write_granted: true }))
+    fireEvent.click(approveBtn())
+    await waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(h.approveAccessRequest).toHaveBeenCalledWith('acr_1', { tier: 'ask', activate: 'approve', plan_digest: 'd'.repeat(64), policy_version: 3, policy_sha256: 's3' })
+    expect(onDone.mock.calls[0][0].write_granted).toBe(true)
+  })
+
+  it('an activation choice defaults to approve, is sent to the plan and to the approval', async () => {
+    show(writeOnly())
+    expect((screen.getByLabelText(/New versions go live after I approve them/) as HTMLInputElement).checked).toBe(true)
+    h.previewAccessRequest.mockResolvedValue(plan({ items: [], grant_paths: [], change: undefined, plan_digest: '7'.repeat(64), write_folder: wf({ activate: 'auto' }) }))
+    fireEvent.click(screen.getByLabelText(/New versions go live at once/))
+    await waitFor(() => expect(h.previewAccessRequest).toHaveBeenCalledWith('acr_1', 'ask', 'auto'))
+    await waitFor(() => expect(screen.getByTestId('confirm-line').textContent).toContain('New versions go live at once.'))
+    h.approveAccessRequest.mockResolvedValue(req({ status: 'approved' }))
+    fireEvent.click(approveBtn())
+    await waitFor(() => expect(h.approveAccessRequest).toHaveBeenCalled())
+    expect(h.approveAccessRequest).toHaveBeenCalledWith('acr_1', expect.objectContaining({ tier: 'ask', activate: 'auto', plan_digest: '7'.repeat(64) }))
+  })
+
+  it('a request without a write folder shows no activation choice and sends no activate', async () => {
+    const onDone = show()
+    expect(screen.queryByTestId('access-request-activate')).toBeNull()
+    expect(screen.queryByText('Wants to write here')).toBeNull()
+    h.approveAccessRequest.mockResolvedValue(req({ status: 'approved' }))
+    fireEvent.click(approveBtn())
+    await waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(h.approveAccessRequest.mock.calls[0][1]).not.toHaveProperty('activate')
+  })
+
+  it.each([
+    [{ flags: ['restricted'] }, 'restricted/ is never written by an agent'],
+    [{ flags: ['operator_secrets'], operator_secrets: 3 }, '3 secrets here were written by an operator or are protected; an agent could replace them'],
+    [{ flags: ['overlaps_profile'], detail: 'ci-runner writes under team/builds/deep' }, 'ci-runner writes under team/builds/deep'],
+    [{ flags: ['activation_conflict'], detail: 'the profile already writes under other paths with activate=approve; edit it in the policy editor' }, 'activate=approve; edit it in the policy editor'],
+    [{ flags: ['already_granted'] }, 'This profile can already write here'],
+  ] as [Partial<AccessRequestWriteFolder>, string][])('shows a plain line for the flag %j', (o, text) => {
+    show(writeOnly({ approvable: false, blocked: 'the write folder is flagged', write_folder: wf(o) }))
+    expect(screen.getByTestId('access-request-write').textContent).toContain(text)
+    expect(approveBtn().disabled).toBe(true)
+  })
+
+  it('hides the activation choice when the folder is flagged, except to step back from an activation conflict', () => {
+    show(writeOnly({ approvable: false, write_folder: wf({ flags: ['restricted'] }) }))
+    expect(screen.queryByTestId('access-request-activate')).toBeNull()
+    cleanup()
+    show(writeOnly({ approvable: false, write_folder: wf({ flags: ['activation_conflict'], detail: 'x' }) }))
+    expect(screen.getByTestId('access-request-activate')).toBeTruthy()
+  })
+
+  it('together with paths, one approval carries both and the folder block sits beside the paths', () => {
+    show(req({ write_folder: 'team/builds', plan: plan({ write_folder: wf() }) }))
+    expect(screen.getByTestId('access-request-paths').textContent).toContain('shared/prod/example/TOKEN')
+    expect(screen.getByTestId('access-request-write').textContent).toContain('team/builds/')
+    expect(screen.getByTestId('confirm-line').textContent).toContain('hermes-1 can use 1 secret, asking you each time.')
+    expect(screen.getByTestId('confirm-line').textContent).toContain('agent-a, agent-b can create, rotate and use secrets under `team/builds/**`')
+    expect(approveBtn().disabled).toBe(false)
+  })
+
+  it('says the folder was given once the request is approved', () => {
+    show(req({ status: 'approved', paths: [], write_folder: 'team/builds', write_granted: true, plan: undefined }))
+    expect(screen.getByTestId('write-granted').textContent).toBe('Write access to team/builds/ given.')
   })
 })

@@ -1,12 +1,15 @@
 // Pure logic for the grant / revoke / own-folder dialogs (docs/design/policy-ux.md §3, §7). No React, no DOM.
 // The server resolves and enforces everything; this only decides what the console asks for and when the
 // confirm button may be pressed.
-import { ApiError, type AccessAgentRef, type AccessChangePlan, type AccessFlag, type AccessIntent, type AccessTarget, type GrantTier, type Secret } from './api'
+import { ApiError, FieldFailure, type AccessAgentRef, type AccessChangePlan, type AccessFlag, type AccessIntent, type AccessTarget, type GrantTier, type Secret } from './api'
+import { folderChoices } from './secret-move-model'
 
 export type ChangeSpec =
   | { action: 'grant'; profile?: string; target?: AccessTarget; agentId?: string; /** Starts the dialog on this tier (the multi-grant dialog hands over the one it already asked). */ tier?: GrantTier }
   | { action: 'revoke'; profile: string; target: AccessTarget; agentId?: string }
   | { action: 'own_folder'; agentId: string; agentName: string }
+  /** "Let this agent write here": the picker. Starts on the agent's own folder; a chosen folder becomes a write_folder intent. */
+  | { action: 'write_folder'; agentId: string; agentName: string }
   /** "Give this agent its own copy": the agent (bound to `profile`, shared with others) moves to a new profile that starts as a copy of it. */
   | { action: 'split_profile'; agentId: string; agentName: string; profile: string }
   /** "Same access as…": the agent (bound to `profile`) gets the access of another profile. */
@@ -55,8 +58,16 @@ export function effectiveTier(picked: GrantTier | null, isProtected: boolean): G
 }
 
 /** The intent to preview, or null while it is incomplete (no profile, no target, or no tier). */
-export function previewIntent(spec: ChangeSpec, o: { profile?: string; target?: AccessTarget | null; tier?: GrantTier | null; activate?: 'approve' | 'auto' } & SetPicks): AccessIntent | null {
+export function previewIntent(spec: ChangeSpec, o: { profile?: string; target?: AccessTarget | null; tier?: GrantTier | null; activate?: 'approve' | 'auto'; /** write_folder: the folder picked; undefined = the agent's own folder, null = nothing valid picked yet. */ writeFolder?: string | null } & SetPicks): AccessIntent | null {
   if (spec.action === 'own_folder') return { action: 'own_folder', agent_id: spec.agentId, activate: o.activate ?? 'approve' }
+  if (spec.action === 'write_folder') {
+    const folder = o.writeFolder === undefined ? ownFolderPath(spec.agentName) : o.writeFolder
+    if (!folder) return null
+    const activate = o.activate ?? 'approve'
+    // The agent's own folder keeps its own intent (same plan and wording as before); any other folder is a write_folder.
+    if (folder === ownFolderPath(spec.agentName)) return { action: 'own_folder', agent_id: spec.agentId, activate }
+    return { action: 'write_folder', agent_id: spec.agentId, folder, activate }
+  }
   if (spec.action === 'split_profile') return o.newProfile && validSetName(o.newProfile) ? { action: 'split_profile', agent_id: spec.agentId, new_profile: o.newProfile } : null
   if (spec.action === 'same_as') {
     if (!o.source || !o.mode) return null
@@ -125,7 +136,7 @@ export function applyIntent(intent: AccessIntent, plan: AccessChangePlan, input:
 }
 
 /** A changed policy or a repeated request: the preview is stale and must be reloaded. */
-export const isStale = (e: unknown): boolean => e instanceof ApiError && e.status === 409
+export const isStale = (e: unknown): boolean => e instanceof ApiError && e.status === 409 && !(e instanceof FieldFailure)
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
 
@@ -151,6 +162,7 @@ export function confirmLine(intent: AccessIntent, plan: AccessChangePlan, agentN
   if (intent.action === 'own_folder') {
     return `Confirm: ${agentName ?? who} can write under agents/${agentName ?? who}/, and new secrets go live ${intent.activate === 'auto' ? 'at once' : 'after you approve them'}.`
   }
+  if (intent.action === 'write_folder') return `Confirm: ${writeSentence(intent.folder ?? '', intent.activate, plan, agentName)}`
   if (intent.action === 'revoke' || intent.tier === 'none') {
     const gone = plan.reach.no_longer_usable.length
     return `Confirm: ${who} can no longer use ${gone > 0 ? plural(gone, 'secret') : 'these paths'}. The secret stays; only this access is removed.`
@@ -217,6 +229,38 @@ export function affectsKind(plan: AccessChangePlan): SplitNote {
 }
 
 export const optionLabel = (o: TargetOption) => (o.kind === 'folder' ? `${o.path}/  (folder)` : o.path)
+
+// ---- "Let this agent write here" ----
+
+export const ownFolderPath = (agentName: string): string => `agents/${agentName}`
+
+/** What the operator typed, as a folder path: outer slashes and spaces dropped, so "team/builds/" works. */
+export const cleanFolder = (s: string): string => s.trim().replace(/^\/+|\/+$/g, '')
+
+/** The server's folder rules, checked early so the preview is not asked for nonsense. The server still decides. Null when fine. */
+export function folderProblem(folder: string): string | null {
+  if (!folder) return 'Enter a folder.'
+  if (/[*?[\]]/.test(folder)) return 'No wildcards: name the folder itself.'
+  if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(folder)) return 'Use letters, digits, . _ - and / between folder names.'
+  if (folder.split('/')[0] === 'restricted') return 'restricted/ is never written by an agent.'
+  if (folder.split('/').length < 2) return 'Name a folder inside a project, like team/builds.'
+  return null
+}
+
+/** Folders offered in the picker: every folder that holds a secret (and its parents), inside a project, never restricted/. */
+export function writeFolderChoices(paths: string[]): string[] {
+  return folderChoices(paths).filter((f) => folderProblem(f) === null)
+}
+
+/**
+ * The sentence under the picker and next to the passkey button. It names every agent that shares the profile
+ * (the rules belong to the profile, so they all get the folder), not only the one the dialog started from.
+ */
+export function writeSentence(folder: string, activate: 'approve' | 'auto' | undefined, plan: AccessChangePlan, agentName?: string): string {
+  const names = [...new Set(plan.affects.agents.map((a) => a.name))].sort()
+  const who = names.length > 0 ? names.join(', ') : agentName ?? plan.profile
+  return `${who} can create, rotate and use secrets under \`${folder}/**\`. New versions go live ${activate === 'auto' ? 'at once' : 'after you approve them'}.`
+}
 
 // ---- "Tidy up: share a list" candidates ----
 

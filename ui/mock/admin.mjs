@@ -237,7 +237,7 @@ export function createAdmin(h) {
       shared_with: agentsOf(profile).filter((x) => x.id !== a.id),
       tiers: { ask: rows.filter((r) => r.tier === 'ask'), immediate: rows.filter((r) => r.tier === 'immediate'), agent_written: rows.filter((r) => r.class === 'agent_written') },
       counts: countRows(rows, st.secrets.length),
-      write: live && ACCESS_PROFILES[profile] ? { create_paths: [...(profile === 'claude-code-builder' ? ['agents/builder/**'] : []), ...ACCESS_PROFILES[profile].own.map((n) => `agents/${n.name}/**`)], create_activate: 'approve', rotate_paths: [], use_paths: profile === 'claude-code-builder' ? ['agent/*'] : [], from_profiles: [] } : { create_paths: [], rotate_paths: [], use_paths: [], from_profiles: [] },
+      write: live && ACCESS_PROFILES[profile] ? { create_paths: [...(profile === 'claude-code-builder' ? ['agents/builder/**'] : []), ...ACCESS_PROFILES[profile].own.map((n) => `agents/${n.name}/**`), ...(ACCESS_PROFILES[profile].writes ?? []).map((w) => `${w.folder}/**`)], create_activate: 'approve', rotate_paths: [], use_paths: profile === 'claude-code-builder' ? ['agent/*'] : [], from_profiles: [] } : { create_paths: [], rotate_paths: [], use_paths: [], from_profiles: [] },
       services: live && profile === 'claude-code-builder' ? 1 : 0, leases: 0, truncated: false,
     }
   }
@@ -253,12 +253,39 @@ export function createAdmin(h) {
     return crypto.createHash('sha256').update(JSON.stringify([rest, st.policyVersion, accessRev])).digest('hex')
   }
   const badAccess = (status, code, detail) => Object.assign(new Error(detail), { status, code })
+  // A refusal that names one input (the real server answers `fields`). `flag` is what the request screen shows for it.
+  const badField = (status, field, detail, flag, extra = {}) => Object.assign(new Error(detail), { status, code: status === 409 ? 'conflict' : 'invalid_request', fields: { [field]: detail }, flag, ...extra })
+  const sendErr = (res, err) => problem(res, err.status ?? 400, err.code ?? 'invalid_request', err.message, err.fields)
+  // Where a profile's agents may write: their own agents/<name>/ rules plus the folders given by write_folder.
+  const writeFolders = (p) => [...(p?.own ?? []).map((n) => n.name && `agents/${n.name}`), ...(p?.writes ?? []).map((w) => w.folder)].filter(Boolean)
   function resolveAccess(intent) {
     if (intent.action === 'dedupe') return resolveDedupe(intent)
     if (intent.action === 'same_as') return resolveSameAs(intent)
     let profile = intent.profile
     let own
-    if (intent.action === 'own_folder') {
+    let wf
+    if (intent.action === 'write_folder') {
+      const a = st.agents.find((x) => x.id === intent.agent_id)
+      if (!a) throw badAccess(404, 'not_found', 'No such agent.')
+      profile = a.profile
+      if (intent.tier !== undefined || intent.targets !== undefined) throw badAccess(400, 'invalid_request', 'tier: a write folder takes no tier and no targets')
+      const f = intent.folder ?? ''
+      if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(f)) throw badField(400, 'folder', 'folder: must be a plain folder path (no wildcard, no leading or trailing slash)')
+      if (f.split('/')[0] === 'restricted') throw badField(400, 'folder', 'folder: restricted/ is never written by an agent', 'restricted')
+      if (f.split('/').length < 2) throw badField(400, 'folder', 'folder: name a folder inside a project; a whole project cannot be given')
+      if (intent.activate !== undefined && !['approve', 'auto'].includes(intent.activate)) throw badField(400, 'activate', 'activate: approve or auto')
+      wf = { folder: f, activate: intent.activate === 'auto' ? 'auto' : 'approve' }
+      const prof = ACCESS_PROFILES[profile]
+      if (!prof) throw badAccess(404, 'not_found', 'profile not found in the active policy')
+      const held = st.secrets.filter((s) => s.path.startsWith(`${f}/`) && s.origin !== 'agent')
+      if (held.length) throw badField(409, 'folder', `${held.length} secret(s) under ${f}/ were written by an operator or are protected; an agent could replace them. Move them out first`, 'operator_secrets', { count: held.length })
+      for (const [name, other] of Object.entries(ACCESS_PROFILES)) {
+        if (name !== profile && writeFolders(other).some((o) => o === f || o.startsWith(`${f}/`) || f.startsWith(`${o}/`))) throw badField(409, 'folder', `${f}/ overlaps a folder that profile ${name} writes under`, 'overlaps_profile')
+      }
+      const mine = prof.writes ?? []
+      if (mine.some((w) => w.folder === f && w.activate === wf.activate)) throw badField(409, 'folder', 'no change: the profile already writes here', 'already_granted')
+      if (mine.some((w) => w.activate !== wf.activate)) throw badField(409, 'activate', `the profile already writes under other paths with activate=${mine[0].activate}; edit it in the policy editor`, 'activation_conflict')
+    } else if (intent.action === 'own_folder') {
       const a = st.agents.find((x) => x.id === intent.agent_id)
       if (!a) throw badAccess(404, 'not_found', 'No such agent.')
       profile = a.profile
@@ -271,8 +298,11 @@ export function createAdmin(h) {
     const next = JSON.parse(JSON.stringify(cur))
     const notes = []
     const targets = intent.targets ?? []
+    if (wf) next.writes = [...(cur.writes ?? []), wf]
     if (intent.action === 'grant' && !['immediate', 'ask', 'none'].includes(intent.tier)) throw badAccess(400, 'invalid_request', 'tier: choose immediately, ask me each time or no')
-    if (own) {
+    if (wf) {
+      // nothing else to resolve: the rules are added above
+    } else if (own) {
       if (cur.own.some((n) => n.name === own.name && n.activate === own.activate)) throw badAccess(409, 'conflict', 'no change: the policy already says this')
       next.own = [...cur.own.filter((n) => n.name !== own.name), own]
     } else {
@@ -338,10 +368,13 @@ export function createAdmin(h) {
     if (protImm) flags.push('protected_immediate')
     if (newly.length >= ReachConfirm) flags.push('wide_reach')
     if (agents.length > 1) flags.push('shared_profile')
-    if (!own && !removing && targets.some((t) => !st.secrets.some((s) => (t.kind === 'folder' ? parentOf(s.path) === t.path : s.path === t.path)))) flags.push('grants_missing_path')
-    if (own && own.activate === 'auto') flags.push('auto_activate')
+    if (!own && !wf && !removing && targets.some((t) => !st.secrets.some((s) => (t.kind === 'folder' ? parentOf(s.path) === t.path : s.path === t.path)))) flags.push('grants_missing_path')
+    if ((own ?? wf)?.activate === 'auto') flags.push('auto_activate')
     const at = targets.map(entryOf).join(', ')
-    const diff_text = own
+    if (wf) notes.push(`${agents.map((a) => a.name).sort().join(', ')} can create, rotate and use secrets under ${wf.folder}/**. The rules belong to profile ${profile}, so every agent that uses it gets this folder.`)
+    const diff_text = wf
+      ? `+ ${profile} may now create, rotate and use secrets under: ${wf.folder}/**\n  new secrets go live ${wf.activate === 'auto' ? 'at once' : 'after you approve them'}\n`
+      : own
       ? `+ ${profile} may now create, rotate and use secrets under: agents/${own.name}/**\n  new secrets go live ${own.activate === 'auto' ? 'at once' : 'after you approve them'}\n`
       : removing
         ? `- ${profile} may no longer use operator-imported secrets at: ${at}\n`
@@ -349,7 +382,7 @@ export function createAdmin(h) {
     const direction = removing ? 'narrowed' : 'widened'
     const plan = {
       plan_digest: digestOf(intent), policy_version: st.policyVersion, policy_sha256: docSha(), action: intent.action, profile,
-      diff: [{ scope: 'profile', kind: own ? 'secret_write_added' : 'secret_use_changed', direction, profile, subject: own ? `agents/${own.name}/**` : at, summary: diff_text.trim() }],
+      diff: [{ scope: 'profile', kind: own || wf ? 'secret_write_added' : 'secret_use_changed', direction, profile, subject: wf ? `${wf.folder}/**` : own ? `agents/${own.name}/**` : at, summary: diff_text.trim() }],
       diff_text,
       reach: { newly_usable: newly, no_longer_usable: gone, tier_changed: changed, total_newly_usable: newly.length, truncated: false, warn: newly.length >= ReachWarn },
       affects: { profiles: [profile], agents, can_split: agents.length > 1 && agents.some((a) => a.origin === 'enrollment') },
@@ -743,7 +776,7 @@ export function createAdmin(h) {
     if (key === 'POST /__request') {
       // test hook: an agent files an access request right now ({id, agent_id, paths:[{path}|{folder}], reason})
       const b = await readJSON(req)
-      st.accessRequests.push({ id: b.id, status: 'pending', agent_id: b.agent_id ?? 'ag_active', paths: b.paths, reason: b.reason, created_at: iso(), expires_at: iso(15 * 60_000) })
+      st.accessRequests.push({ id: b.id, status: 'pending', agent_id: b.agent_id ?? 'ag_active', paths: b.paths ?? [], ...(b.write_folder ? { write_folder: b.write_folder } : {}), reason: b.reason, created_at: iso(), expires_at: iso(15 * 60_000) })
       return send(res, 204)
     }
     if (key === 'POST /__seed/large-secrets') {
@@ -878,7 +911,7 @@ export function createAdmin(h) {
         st.policyVersion++
         accessRev++
         return send(res, 200, { policy_version: st.policyVersion, policy_sha256: docSha(), plan_digest: plan.plan_digest, diff: plan.diff, diff_text: plan.diff_text })
-      } catch (err) { return problem(res, err.status ?? 400, err.code ?? 'invalid_request', err.message) }
+      } catch (err) { return sendErr(res, err) }
     }
     if (key === 'GET /v1/access/secret') {
       const path = url.searchParams.get('path') ?? ''
@@ -936,7 +969,7 @@ export function createAdmin(h) {
     // ---- agent access requests (/v1/access/requests*; policy-ux §8). The plan is the C4 grant plan for the literal paths. ----
     const reqExpired = (r) => r.status === 'pending' && Date.parse(r.expires_at) <= Date.now()
     const reqStatus = (r) => (reqExpired(r) ? 'expired' : r.status)
-    function requestPlan(r, tier) {
+    function requestPlan(r, tier, activate = 'approve') {
       const agent = st.agents.find((a) => a.id === r.agent_id)
       const items = r.paths.map((p) => {
         if (p.folder) {
@@ -950,11 +983,25 @@ export function createAdmin(h) {
       })
       const grant = items.flatMap((i) => i.resolved.filter((x) => x.flags.length === 0).map((x) => x.path))
       const plan = { plan_digest: '', request_id: r.id, tier, policy_version: st.policyVersion, policy_sha256: docSha(), items, grant_paths: grant, approvable: grant.length > 0 }
-      if (!grant.length) plan.blocked = 'every requested path is flagged'
-      else {
-        try { plan.change = resolveAccess({ action: 'grant', profile: agent.profile, targets: grant.map((p) => ({ path: p, kind: 'secret' })), tier }).plan } catch (err) { plan.approvable = false; plan.blocked = err.message }
+      let wfOK = false
+      if (r.write_folder) {
+        const w = { folder: r.write_folder, activate, flags: [], operator_secrets: 0, agents: agentsOf(agent.profile) }
+        try { plan.write_folder_plan = resolveAccess({ action: 'write_folder', agent_id: agent.id, folder: r.write_folder, activate }).plan; wfOK = true } catch (err) {
+          if (!err.flag) { w.flags.push('restricted'); w.detail = err.message } else {
+            w.flags.push(err.flag)
+            if (err.count) w.operator_secrets = err.count
+            if (err.flag !== 'operator_secrets' && err.flag !== 'restricted') w.detail = err.message
+          }
+        }
+        plan.write_folder = w
+        plan.approvable = (grant.length > 0 || wfOK) && (wfOK || w.flags.length === 0)
       }
-      plan.plan_digest = crypto.createHash('sha256').update(JSON.stringify([r.id, tier, grant, st.policyVersion, accessRev])).digest('hex')
+      if (!plan.approvable) plan.blocked = r.write_folder && plan.write_folder.flags.length ? 'the write folder is flagged' : 'every requested path is flagged'
+      else if (grant.length) {
+        try { plan.change = resolveAccess({ action: 'grant', profile: agent.profile, targets: grant.map((p) => ({ path: p, kind: 'secret' })), tier }).plan } catch (err) { plan.approvable = false; plan.blocked = err.message }
+      } else plan.change = plan.write_folder_plan
+      delete plan.write_folder_plan
+      plan.plan_digest = crypto.createHash('sha256').update(JSON.stringify([r.id, tier, grant, r.write_folder ?? '', activate, st.policyVersion, accessRev])).digest('hex')
       return plan
     }
     function resolvedOf(agent, s) {
@@ -965,7 +1012,7 @@ export function createAdmin(h) {
     }
     function requestView(r) {
       const agent = st.agents.find((a) => a.id === r.agent_id)
-      const v = { id: r.id, status: reqStatus(r), agent: { id: agent.id, name: agent.name, profile: agent.profile, origin: agent.origin ?? 'enrollment' }, paths: r.paths, reason: r.reason, created_at: r.created_at, expires_at: r.expires_at }
+      const v = { id: r.id, status: reqStatus(r), agent: { id: agent.id, name: agent.name, profile: agent.profile, origin: agent.origin ?? 'enrollment' }, paths: r.paths, ...(r.write_folder ? { write_folder: r.write_folder } : {}), ...(r.write_granted ? { write_granted: true } : {}), reason: r.reason, created_at: r.created_at, expires_at: r.expires_at }
       for (const k of ['decided_by', 'decided_at', 'tier', 'granted', 'reject_reason', 'applied_policy_version']) if (r[k] !== undefined) v[k] = r[k]
       if (v.status === 'pending') v.plan = requestPlan(r, 'ask')
       return v
@@ -982,28 +1029,33 @@ export function createAdmin(h) {
         if (reqStatus(r) !== 'pending') return problem(res, 409, 'conflict', `request is ${reqStatus(r)}, not pending; reload`)
         const tier = url.searchParams.get('tier') ?? 'ask'
         if (tier !== 'ask' && tier !== 'immediate') return problem(res, 400, 'invalid_request', 'tier: ask or immediate')
-        return send(res, 200, requestPlan(r, tier))
+        const activate = url.searchParams.get('activate') ?? 'approve'
+        if (activate !== 'approve' && activate !== 'auto') return problem(res, 400, 'invalid_request', 'activate: approve or auto', { activate: 'approve or auto' })
+        return send(res, 200, requestPlan(r, tier, activate))
       }
       if (req.method === 'POST' && seg[5] === 'approve') {
         if (!needStepUp(req, res)) return
         const b = await readJSON(req)
         if (reqStatus(r) !== 'pending') return problem(res, 409, 'conflict', `request is ${reqStatus(r)}, not pending; reload`)
         if (b.tier !== 'ask' && b.tier !== 'immediate') return problem(res, 400, 'invalid_request', 'tier: ask or immediate')
-        const plan = requestPlan(r, b.tier)
+        const plan = requestPlan(r, b.tier, b.activate ?? 'approve')
         if (b.plan_digest !== plan.plan_digest) return problem(res, 409, 'conflict', 'the policy changed since you looked; reload the plan and approve again')
-        if (!plan.approvable || !plan.change) return problem(res, 409, 'conflict', 'nothing in this request can be approved')
+        if (!plan.approvable) return problem(res, 409, 'conflict', 'nothing in this request can be approved')
         try {
-          enforceAccessAck({ acknowledge: b.acknowledge, confirm_count: b.confirm_count }, plan.change)
+          if (plan.change) enforceAccessAck({ acknowledge: b.acknowledge, confirm_count: b.confirm_count }, plan.change)
           const agent = st.agents.find((a) => a.id === r.agent_id)
-          const { next, commit } = resolveAccess({ action: 'grant', profile: agent.profile, targets: plan.grant_paths.map((p) => ({ path: p, kind: 'secret' })), tier: b.tier })
           audit({ action: 'access.request.approve', target: r.id, decision: 'allow' })
-          if (commit) commit()
-          else ACCESS_PROFILES[agent.profile] = next
+          if (plan.grant_paths.length) {
+            const { next, commit } = resolveAccess({ action: 'grant', profile: agent.profile, targets: plan.grant_paths.map((p) => ({ path: p, kind: 'secret' })), tier: b.tier })
+            if (commit) commit()
+            else ACCESS_PROFILES[agent.profile] = next
+          }
+          if (r.write_folder) ACCESS_PROFILES[agent.profile] = resolveAccess({ action: 'write_folder', agent_id: agent.id, folder: r.write_folder, activate: b.activate ?? 'approve' }).next
           st.policyVersion++
           accessRev++
-          Object.assign(r, { status: 'approved', decided_by: 'operator@example', decided_at: iso(), tier: b.tier, granted: plan.grant_paths, applied_policy_version: st.policyVersion })
+          Object.assign(r, { status: 'approved', decided_by: 'operator@example', decided_at: iso(), tier: b.tier, granted: plan.grant_paths, applied_policy_version: st.policyVersion, ...(r.write_folder ? { write_granted: true } : {}) })
           return send(res, 200, requestView(r))
-        } catch (err) { return problem(res, err.status ?? 400, err.code ?? 'invalid_request', err.message) }
+        } catch (err) { return sendErr(res, err) }
       }
       if (req.method === 'POST' && seg[5] === 'reject') {
         const b = await readJSON(req)
@@ -1085,7 +1137,9 @@ export function createAdmin(h) {
       addVersion(s, { version: 1, status: 'active', created_by: 'operator@example', created_at: iso(), fingerprint: fp(b.value) })
       st.secrets.push(s)
       st.values.set(s.id, b.value)
-      return send(res, 201, summary(s))
+      const under = Object.values(ACCESS_PROFILES).flatMap(writeFolders).find((f) => b.path.startsWith(`${f}/`))
+      const warnings = under ? [`An agent can write new versions under ${under}/, so it could replace this secret. It was created.`] : []
+      return send(res, 201, { ...summary(s), ...(warnings.length ? { warnings } : {}) })
     }
     if (seg[2] === 'secrets' && seg[3] && seg[3] !== 'move' && seg[3] !== 'delete' && seg[3] !== 'aliases' && seg[3] !== 'use') {
       const s = st.secrets.find((x) => x.id === seg[3])

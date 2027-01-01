@@ -96,3 +96,32 @@ describe('NewSecret initialPath', () => {
     expect(document.activeElement).not.toBe(input)
   })
 })
+
+describe('NewSecret warnings', () => {
+  it('shows the server warnings after a create and closes only on Done; the secret was created either way', async () => {
+    const created = { ...sec('agents/builder/db'), warnings: ['An agent can write new versions under agents/builder/, so it could replace this secret.'] }
+    createSecret.mockResolvedValue(created)
+    const onDone = vi.fn()
+    wrap(<NewSecret onDone={onDone} />)
+    fireEvent.change(screen.getByLabelText('Path'), { target: { value: 'agents/builder/db' } })
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'v' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Store secret' }))
+    const w = await screen.findByTestId('create-warnings')
+    expect(w.textContent).toContain('An agent can write new versions under agents/builder/')
+    expect(onDone).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(onDone).toHaveBeenCalledWith(created)
+  })
+
+  it('without warnings it closes at once, as before', async () => {
+    const created = sec('apps/web/db')
+    createSecret.mockResolvedValue({ ...created, warnings: [] })
+    const onDone = vi.fn()
+    wrap(<NewSecret onDone={onDone} />)
+    fireEvent.change(screen.getByLabelText('Path'), { target: { value: 'apps/web/db' } })
+    fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'v' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Store secret' }))
+    await waitFor(() => expect(onDone).toHaveBeenCalled())
+    expect(screen.queryByTestId('create-warnings')).toBeNull()
+  })
+})

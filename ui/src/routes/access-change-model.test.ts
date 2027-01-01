@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { ApiError, type AccessChangePlan } from './api'
+import { ApiError, FieldFailure, type AccessChangePlan } from './api'
 import {
   affectsKind, applyIntent, canConfirm, canGrantTarget, confirmLine, confirmation, effectiveTier, grantablePath, isStale, optionLabel, otherAgents, previewIntent, targetOptions, TIER_CHOICES,
+  cleanFolder, folderProblem, ownFolderPath, writeFolderChoices, writeSentence,
 } from './access-change-model'
 
 const plan = (o: Partial<AccessChangePlan> = {}, reach: Partial<AccessChangePlan['reach']> = {}): AccessChangePlan => ({
@@ -199,5 +200,46 @@ describe('affectsKind', () => {
     expect(affectsKind(of([ag('a', 'enrollment'), ag('b', 'enrollment')], true))).toBe('split')
     expect(affectsKind(of([ag('a', 'legacy'), ag('b', 'legacy')], false))).toBe('acl')
     expect(affectsKind(of([ag('a', 'legacy'), ag('b', 'enrollment')], true))).toBe('both')
+  })
+})
+
+describe('write folder', () => {
+  const writeHere = { action: 'write_folder' as const, agentId: 'a1', agentName: 'agent-a' }
+  it('the default pick is the agent\u2019s own folder and maps to the own_folder intent', () => {
+    expect(previewIntent(writeHere, {})).toEqual({ action: 'own_folder', agent_id: 'a1', activate: 'approve' })
+    expect(previewIntent(writeHere, { activate: 'auto' })).toEqual({ action: 'own_folder', agent_id: 'a1', activate: 'auto' })
+    expect(previewIntent(writeHere, { writeFolder: ownFolderPath('agent-a') })).toEqual({ action: 'own_folder', agent_id: 'a1', activate: 'approve' })
+  })
+  it('a chosen folder maps to write_folder with no tier, no targets and no profile', () => {
+    const i = previewIntent(writeHere, { writeFolder: 'team/builds', tier: 'immediate', profile: 'p', target: { path: 'x/y', kind: 'folder' } })
+    expect(i).toEqual({ action: 'write_folder', agent_id: 'a1', folder: 'team/builds', activate: 'approve' })
+    expect(i).not.toHaveProperty('tier')
+    expect(i).not.toHaveProperty('targets')
+    expect(i).not.toHaveProperty('profile')
+    expect(previewIntent(writeHere, { writeFolder: 'team/builds', activate: 'auto' })).toMatchObject({ activate: 'auto' })
+  })
+  it('waits while no usable folder is picked', () => {
+    expect(previewIntent(writeHere, { writeFolder: null })).toBeNull()
+  })
+  it('checks the folder the way the server does', () => {
+    expect(folderProblem('team/builds')).toBeNull()
+    expect(folderProblem('')).toMatch(/Enter/)
+    expect(folderProblem('team')).toMatch(/inside a project/)
+    expect(folderProblem('team/*')).toMatch(/wildcard/)
+    expect(folderProblem('restricted/x')).toMatch(/restricted/)
+    expect(cleanFolder(' /team/builds/ ')).toBe('team/builds')
+  })
+  it('offers folders that hold secrets, inside a project, never restricted/', () => {
+    expect(writeFolderChoices(['github/a', 'team/builds/x', 'team/builds/deep/y', 'restricted/z/k'])).toEqual(['team/builds', 'team/builds/deep'])
+  })
+  it('the sentence names every agent on the profile and the activation', () => {
+    const p = plan({ affects: { profiles: ['hermes'], agents: [agent('a2', 'agent-b'), agent('a1', 'agent-a')], can_split: true } })
+    expect(writeSentence('team/builds', 'approve', p)).toBe('agent-a, agent-b can create, rotate and use secrets under `team/builds/**`. New versions go live after you approve them.')
+    expect(writeSentence('team/builds', 'auto', p)).toContain('New versions go live at once.')
+    expect(confirmLine({ action: 'write_folder', folder: 'team/builds', activate: 'auto' }, p, 'agent-a')).toBe('Confirm: agent-a, agent-b can create, rotate and use secrets under `team/builds/**`. New versions go live at once.')
+  })
+  it('a field refusal on a 409 is a refusal, not a stale preview', () => {
+    expect(isStale(new FieldFailure(409, 'conflict', 'no', { folder: 'no' }, []))).toBe(false)
+    expect(isStale(new ApiError(409, 'conflict', 'policy moved'))).toBe(true)
   })
 })

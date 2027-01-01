@@ -118,7 +118,7 @@ test('agent: Access section groups by tier, ask first, with via and extras', asy
   await expect(access.getByTestId('access-extras')).toContainText('1 service')
   // C5: the entry points exist (Add access, a Remove per operator row); nothing here edits in place or changes the profile
   await expect(access.getByRole('button', { name: 'Add access' })).toBeVisible()
-  await expect(access.getByRole('button', { name: 'Let it write in its own folder' })).toBeVisible()
+  await expect(access.getByRole('button', { name: 'Let this agent write here' })).toBeVisible()
   await expect(access.getByRole('button', { name: /change profile/i })).toHaveCount(0)
   await expect(access.getByTestId('tier-group-agent_written').getByRole('button', { name: /remove/i })).toHaveCount(0)
   await shot(page, `agent-${page.viewportSize()?.width ?? 0}`)

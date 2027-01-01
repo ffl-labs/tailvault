@@ -2,7 +2,7 @@
 // (the api's own step-up is exercised in policy tests; here applyAccessChange is the single call that carries it)
 // and the 409 reload.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
@@ -14,7 +14,7 @@ const h = vi.hoisted(() => ({
   policyLinkTargets: vi.fn(),
 }))
 vi.mock('./api', async (orig) => ({ ...(await orig<typeof import('./api')>()), api: h }))
-import { ApiError, type AccessChangePlan } from './api'
+import { ApiError, FieldFailure, type AccessChangePlan } from './api'
 import { AccessChangeDialog } from './access-change'
 import type { ChangeSpec } from './access-change-model'
 
@@ -179,5 +179,104 @@ describe('AccessChangeDialog', () => {
     expect((screen.getByRole('radio', { name: /After I approve it/ }) as HTMLInputElement).checked).toBe(true)
     fireEvent.click(screen.getByRole('radio', { name: /Automatically/ }))
     await waitFor(() => expect(h.previewAccessChange).toHaveBeenCalledWith({ action: 'own_folder', agent_id: 'a1', activate: 'auto' }))
+  })
+})
+
+describe('write here picker', () => {
+  const writeHere: ChangeSpec = { action: 'write_folder', agentId: 'a1', agentName: 'agent-a' }
+  const two = [{ id: 'a1', name: 'agent-a', origin: 'enrollment' as const, status: 'active' as const }, { id: 'a2', name: 'agent-b', origin: 'enrollment' as const, status: 'active' as const }]
+  const wplan = (o: Partial<AccessChangePlan> = {}) => plan({ action: 'write_folder', diff_text: '+ hermes may now create, rotate and use secrets under: team/builds/**\n', affects: { profiles: ['hermes'], agents: two, can_split: true }, flags: ['shared_profile'], ...o }, { newly_usable: [], total_newly_usable: 0 })
+  const secret = (path: string) => ({ id: path, path, kind: 'api_key', current_version: 1, created_at: '2026-01-01T00:00:00Z' })
+  const refused = (field: string, msg: string) => new FieldFailure(409, 'conflict', msg, { [field]: msg }, [])
+  beforeEach(() => {
+    h.secrets.mockResolvedValue([secret('team/builds/x'), secret('github/pat')])
+  })
+
+  it('starts on the agent\u2019s own folder and previews the own_folder intent', async () => {
+    h.previewAccessChange.mockResolvedValue(wplan({ action: 'own_folder' }))
+    open(writeHere)
+    await screen.findByTestId('diff-text')
+    expect(h.previewAccessChange).toHaveBeenCalledWith({ action: 'own_folder', agent_id: 'a1', activate: 'approve' })
+    expect((screen.getByRole('radio', { name: /Its own folder/ }) as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('radio', { name: /New versions go live after I approve them/ }) as HTMLInputElement).checked).toBe(true)
+    expect(screen.getByTestId('write-sentence').textContent).toBe('agent-a, agent-b can create, rotate and use secrets under `agents/agent-a/**`. New versions go live after you approve them.')
+  })
+
+  it('a folder chosen from the tree previews write_folder with no tier, names every agent, and applies it', async () => {
+    h.previewAccessChange.mockResolvedValue(wplan())
+    open(writeHere)
+    await screen.findByTestId('diff-text')
+    fireEvent.click(screen.getByRole('radio', { name: /A folder from my secrets/ }))
+    const sel = (await screen.findByRole('combobox', { name: 'Folder' })) as HTMLSelectElement
+    await waitFor(() => expect(sel.options.length).toBeGreaterThan(1))
+    expect(Array.from(sel.options).map((o) => o.value)).toEqual(['', 'team/builds']) // github is a whole project, not a folder inside one
+    fireEvent.change(sel, { target: { value: 'team/builds' } })
+    await waitFor(() => expect(h.previewAccessChange).toHaveBeenCalledWith({ action: 'write_folder', agent_id: 'a1', folder: 'team/builds', activate: 'approve' }))
+    for (const [intent] of h.previewAccessChange.mock.calls) expect(intent).not.toHaveProperty('tier')
+    await waitFor(() => expect(screen.getByTestId('write-sentence').textContent).toContain('agent-a, agent-b can create, rotate and use secrets under `team/builds/**`'))
+    expect(screen.getByTestId('confirm-line').textContent).toBe('Confirm: agent-a, agent-b can create, rotate and use secrets under `team/builds/**`. New versions go live after you approve them.')
+    expect(screen.getByTestId('affects').textContent).toContain('agent-b')
+    await waitFor(() => expect(confirmBtn().disabled).toBe(false))
+    fireEvent.click(confirmBtn())
+    await waitFor(() => expect(h.applyAccessChange).toHaveBeenCalled())
+    const [intent, digest] = h.applyAccessChange.mock.calls[0]
+    expect(intent).toEqual({ action: 'write_folder', agent_id: 'a1', folder: 'team/builds', activate: 'approve' })
+    expect(digest).toBe('a'.repeat(64))
+  })
+
+  it('a typed path is cleaned, and the auto choice says so in words and shows a caution', async () => {
+    h.previewAccessChange.mockResolvedValue(wplan({ flags: ['shared_profile', 'auto_activate'] }))
+    open(writeHere)
+    await screen.findByTestId('diff-text')
+    fireEvent.click(screen.getByRole('radio', { name: /A folder path I type/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Folder path' }), { target: { value: ' team/builds/ ' } })
+    fireEvent.click(screen.getByRole('radio', { name: /New versions go live at once/ }))
+    await waitFor(() => expect(h.previewAccessChange).toHaveBeenCalledWith({ action: 'write_folder', agent_id: 'a1', folder: 'team/builds', activate: 'auto' }))
+    expect(screen.getByTestId('activate-choice').textContent).toContain('Caution')
+    await waitFor(() => expect(screen.getByTestId('write-sentence').textContent).toContain('New versions go live at once.'))
+  })
+
+  it('a path the server would refuse is flagged before any preview call', async () => {
+    h.previewAccessChange.mockResolvedValue(wplan({ action: 'own_folder' }))
+    open(writeHere)
+    await screen.findByTestId('diff-text')
+    h.previewAccessChange.mockClear()
+    fireEvent.click(screen.getByRole('radio', { name: /A folder path I type/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Folder path' }), { target: { value: 'team/*' } })
+    expect((await screen.findByTestId('folder-problem')).textContent).toMatch(/wildcard/)
+    expect(h.previewAccessChange).not.toHaveBeenCalled()
+    expect(confirmBtn().disabled).toBe(true)
+  })
+
+  it('shows a folder refusal next to the folder control', async () => {
+    h.previewAccessChange.mockResolvedValue(wplan({ action: 'own_folder' }))
+    open(writeHere)
+    await screen.findByTestId('diff-text')
+    fireEvent.click(screen.getByRole('radio', { name: /A folder path I type/ }))
+    h.previewAccessChange.mockReset()
+    h.previewAccessChange.mockRejectedValue(refused('folder', '2 secret(s) under team/builds/ were written by an operator or are protected; move them first'))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Folder path' }), { target: { value: 'team/builds' } })
+    const refusal = await screen.findByTestId('folder-refusal')
+    expect(refusal.textContent).toContain('written by an operator or are protected')
+    expect(within(screen.getByTestId('write-folder-choice')).getByTestId('folder-refusal')).toBe(refusal)
+    expect(screen.queryByTestId('activate-refusal')).toBeNull()
+    expect(confirmBtn().disabled).toBe(true)
+  })
+
+  it('shows the activation conflict next to the activation choice', async () => {
+    h.previewAccessChange.mockResolvedValue(wplan({ action: 'own_folder' }))
+    open(writeHere)
+    await screen.findByTestId('diff-text')
+    fireEvent.click(screen.getByRole('radio', { name: /A folder path I type/ }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Folder path' }), { target: { value: 'team/builds' } })
+    await waitFor(() => expect(h.previewAccessChange).toHaveBeenCalledWith(expect.objectContaining({ action: 'write_folder' })))
+    h.previewAccessChange.mockReset()
+    h.previewAccessChange.mockRejectedValue(refused('activate', 'the profile already writes under other paths with activate=approve; edit it in the policy editor'))
+    fireEvent.click(screen.getByRole('radio', { name: /New versions go live at once/ }))
+    const conflict = await screen.findByTestId('activate-refusal')
+    expect(conflict.textContent).toContain('activate=approve')
+    expect(within(screen.getByTestId('activate-choice')).getByTestId('activate-refusal')).toBe(conflict)
+    expect(screen.queryByTestId('folder-refusal')).toBeNull()
+    expect(confirmBtn().disabled).toBe(true)
   })
 })

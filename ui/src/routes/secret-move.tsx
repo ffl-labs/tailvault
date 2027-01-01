@@ -121,6 +121,7 @@ export function MoveSecrets({ initial = '', secrets, onDone }: { initial?: strin
           Moved {plural(done.moves.length, 'secret')}. The policy is now version {done.policy_version}.{' '}
           {done.grace_days > 0 ? `The old paths keep working for ${plural(done.grace_days, 'day')}; every use of one is audited with who used it.` : 'The old paths stopped working at once.'}
         </p>
+        {done.warnings.length > 0 && <ul role="alert" data-testid="move-done-warnings" className="list-disc rounded-md border border-accent/50 bg-accent/10 py-2 pl-7 pr-3 text-sm">{done.warnings.map((w, i) => <li key={i}>{w.summary}</li>)}</ul>}
         <div><Button size="sm" onClick={onDone}>Done</Button></div>
       </Card>
     )

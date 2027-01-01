@@ -386,6 +386,7 @@ export function NewSecret({ onDone, initialPath = '', focusNonce = 0 }: { onDone
   const [path, setPath] = useState(initialPath)
   const [kind, setKind] = useState<SecretKind>('api_key')
   const [value, setValue] = useState('')
+  const [notes, setNotes] = useState<{ created: Secret; warnings: string[] } | null>(null)
   const pathRef = useRef<HTMLInputElement>(null)
   // Coming from a folder's "+" (on mount, or again while the form is open): put the prefix in the path
   // and focus it with the caret after the prefix. Kind and value typed so far are kept.
@@ -404,9 +405,22 @@ export function NewSecret({ onDone, initialPath = '', focusNonce = 0 }: { onDone
     mutationFn: () => api.createSecret(path, kind, value),
     onSuccess: async (created) => {
       await Promise.all([qc.invalidateQueries({ queryKey: ['secrets'] }), qc.invalidateQueries({ queryKey: ['services'] })])
-      onDone(created)
+      // The secret exists either way. With notes to read, stay on them until the operator moves on.
+      if (created.warnings?.length) setNotes({ created, warnings: created.warnings })
+      else onDone(created)
     },
   })
+  if (notes) {
+    return (
+      <Card className="mb-6 flex flex-col gap-3 p-4" aria-label="Secret created">
+        <p role="status" className="text-sm">Stored <Mono>{notes.created.path}</Mono>.</p>
+        <ul role="alert" data-testid="create-warnings" className="list-disc rounded-md border border-accent/50 bg-accent/10 py-2 pl-7 pr-3 text-sm">
+          {notes.warnings.map((w, i) => <li key={i}>{w}</li>)}
+        </ul>
+        <div><Button type="button" size="sm" onClick={() => onDone(notes.created)}>Done</Button></div>
+      </Card>
+    )
+  }
   return (
     <Card className="mb-6 p-4">
       <form onSubmit={(e) => { e.preventDefault(); create.mutate() }} className="grid gap-3 sm:grid-cols-3">

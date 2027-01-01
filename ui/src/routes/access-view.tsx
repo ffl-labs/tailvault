@@ -259,7 +259,6 @@ export function AgentAccess({ view, actions, aclSnippet }: { view: AccessAgentVi
   const total = view.counts.immediate + view.counts.ask + view.counts.agent_written
   const writes = writeSummary(view.write)
   const live = view.agent.status !== 'revoked' && view.profile_in_policy
-  const hasOwn = view.write.create_paths.includes(`agents/${view.agent.name}/**`)
   const shared = view.shared_with.length > 0
   // Only a database-row binding (enrollment) can be re-pointed; an ACL-bound agent gets the grant snippet instead.
   const canSplit = live && shared && b.can_change_profile && b.origin === 'enrollment'
@@ -273,7 +272,7 @@ export function AgentAccess({ view, actions, aclSnippet }: { view: AccessAgentVi
             <Button size="sm" variant="secondary" onClick={actions.grant}>Add access</Button>
             {actions.sameAs && <Button size="sm" variant="secondary" onClick={actions.sameAs}>Same access as…</Button>}
             {actions.split && canSplit && <Button size="sm" variant="secondary" onClick={actions.split}>Give this agent its own copy</Button>}
-            {!hasOwn && <Button size="sm" variant="secondary" onClick={actions.ownFolder}>Let it write in its own folder</Button>}
+            <Button size="sm" variant="secondary" onClick={actions.ownFolder}>Let this agent write here</Button>
           </span>
         )}
       </div>
@@ -327,7 +326,7 @@ export function AgentAccessPanel({ agentId }: { agentId: string }) {
           actions={{
             grant: () => setSpec({ action: 'grant', profile: v.binding.profile, agentId: v.agent.id }),
             revoke: (r) => setSpec({ action: 'revoke', profile: v.binding.profile, target: { path: r.path, kind: 'secret' }, agentId: v.agent.id }),
-            ownFolder: () => setSpec({ action: 'own_folder', agentId: v.agent.id, agentName: v.agent.name }),
+            ownFolder: () => setSpec({ action: 'write_folder', agentId: v.agent.id, agentName: v.agent.name }),
             sameAs: () => setSpec({ action: 'same_as', agentId: v.agent.id, agentName: v.agent.name, profile: v.binding.profile }),
             split: () => setSpec({ action: 'split_profile', agentId: v.agent.id, agentName: v.agent.name, profile: v.binding.profile }),
           }}
