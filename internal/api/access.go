@@ -174,6 +174,7 @@ type accessSnapshot struct {
 	stored    []string
 	protected *policy.Protected
 	agents    []contract.Agent
+	services  []contract.ServiceRecord
 }
 
 func (s *Server) accessSnapshot(ctx context.Context, withSecrets bool) (*accessSnapshot, error) {
@@ -224,7 +225,41 @@ func (s *Server) accessSnapshot(ctx context.Context, withSecrets bool) (*accessS
 		return nil, storeErr(err, "agent")
 	}
 	snap.agents = agents
+	if snap.services, err = s.cfg.Store.ListServices(ctx); err != nil {
+		return nil, storeErr(err, "service")
+	}
 	return snap, nil
+}
+
+// secretUsersUnder names, sorted, each policy service, stored service and lease whose secret
+// path is under folder/, whether or not a secret exists there yet. An agent that may write the
+// folder can create or replace the value such a service or lease sends.
+func (snap *accessSnapshot) secretUsersUnder(folder string) []string {
+	under := func(p string) bool { return strings.HasPrefix(p, folder+"/") }
+	set := map[string]bool{}
+	for n, svc := range snap.pol.Services {
+		if under(svc.Secret) {
+			set["policy service "+n+" ("+svc.Secret+")"] = true
+		}
+	}
+	for _, rec := range snap.services {
+		if under(rec.Spec.Secret) {
+			set["stored service "+rec.Name+" ("+rec.Spec.Secret+")"] = true
+		}
+	}
+	for pn, prof := range snap.pol.Profiles {
+		for ln, l := range prof.Leases {
+			if under(l.Secret) {
+				set["lease "+ln+" of profile "+pn+" ("+l.Secret+")"] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func (snap *accessSnapshot) agentsOf(profile string) []AccessAgentRef {

@@ -31,14 +31,16 @@ func RotatableBy(pol contract.Policy, secretPath string) []string {
 }
 
 // OperatorLanding is the one check behind every place an operator-owned secret
-// can arrive at a path: create, import, encrypted folder transfer, move and
-// restore. It returns "" when no profile can rotate path, and otherwise a
-// plain-words reason naming the profiles. The caller refuses the write.
+// can arrive at a path: create, import, encrypted folder transfer and restore.
+// It returns "" when no profile can rotate path, and otherwise one plain-words
+// sentence naming the profiles. It only reports: each caller chooses whether
+// to show the sentence as a warning or to refuse the write. Create, import and
+// transfer warn; move has its own access check, which refuses.
 func OperatorLanding(pol contract.Policy, secretPath string) string {
 	return OperatorLandingDetail(secretPath, RotatableBy(pol, secretPath))
 }
 
-// OperatorLandingDetail words the refusal for an already computed profile list.
+// OperatorLandingDetail words the sentence for an already computed profile list.
 func OperatorLandingDetail(secretPath string, profiles []string) string {
 	if len(profiles) == 0 {
 		return ""

@@ -418,7 +418,9 @@ What the server enforces, whatever the console does:
   The guard runs when access is granted. A secret an operator creates, imports (including an encrypted folder transfer) or moves into
   such a folder later would be rotatable by the agent, so **create** and **import** still succeed and say so in a warning that names
   the profile, and **move** is refused, as it is for any move that changes who can rotate a secret. Keep operator secrets out of
-  folders an agent writes to unless you want the agent to replace them.
+  folders an agent writes to unless you want the agent to replace them. `tailvault import` prints the warning for each created secret.
+  The preview also names any service or lease (policy or stored) whose secret path is under the folder, whether or not the secret
+  exists yet: the agent could create or replace the value it sends. That is a note; it does not stop the grant.
 - **Audit.** `access.change` (action, profile, tier, counts, flags, digest prefix, never a value), then
   `policy.apply`. Both are written before the policy changes; if the audit write fails, nothing changes.
   For a write folder the event also carries the folder, the agent and the activation.

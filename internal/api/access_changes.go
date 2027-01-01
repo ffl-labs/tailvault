@@ -586,7 +586,7 @@ func (s *Server) resolveAccessChange(r *http.Request, in AccessIntent, st policy
 			return nil, err
 		}
 		autoActivate = in.Activate == contract.ActivateAuto
-		notes = append(notes, writeFolderNote(snap, profile, in.Folder))
+		notes = append(notes, writeFolderNotes(snap, profile, in.Folder)...)
 	case ActionOwnFolder:
 		ns, err := enrollment.Namespace(agentName)
 		if err != nil {
@@ -600,13 +600,17 @@ func (s *Server) resolveAccessChange(r *http.Request, in AccessIntent, st policy
 		}
 		autoActivate = in.Activate == contract.ActivateAuto
 		notes = append(notes, "The folder "+ns+"/ is writable and usable by every agent of profile "+profile+".")
+		if users := snap.secretUsersUnder(ns); len(users) > 0 {
+			notes = append(notes, "Secrets under "+ns+"/ are sent by "+strings.Join(users, "; ")+
+				". An agent that writes this folder can create or replace the value they send.")
+		}
 	default:
 		if fw := in.alsoWrite; fw != nil {
 			if err := editWriteFolder(st.pol, snap, profile, *fw, &nspec.Secrets); err != nil {
 				return nil, err
 			}
 			autoActivate = fw.activate == contract.ActivateAuto
-			notes = append(notes, writeFolderNote(snap, profile, fw.folder))
+			notes = append(notes, writeFolderNotes(snap, profile, fw.folder)...)
 		}
 		for i, t := range in.Targets {
 			if t.Kind != "secret" {
@@ -1046,6 +1050,17 @@ func editWriteFolder(pol contract.Policy, snap *accessSnapshot, profile string, 
 		return err
 	}
 	return folderConflict(pol, profile, fw.folder, "folder", "(it is in use there); edit the profile paths in the policy editor")
+}
+
+// writeFolderNotes is the note shown with a write folder: who gets it, and which services and
+// leases send a secret from under it.
+func writeFolderNotes(snap *accessSnapshot, profile, folder string) []string {
+	out := []string{writeFolderNote(snap, profile, folder)}
+	if users := snap.secretUsersUnder(folder); len(users) > 0 {
+		out = append(out, "Secrets under "+folder+"/ are sent by "+strings.Join(users, "; ")+
+			". An agent that writes this folder can create or replace the value they send.")
+	}
+	return out
 }
 
 // writeFolderNote says in plain words who gets the folder: rules belong to the profile, so

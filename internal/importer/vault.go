@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ffl-labs/tailvault/internal/cli"
@@ -28,6 +29,9 @@ type VaultClient struct {
 	base   string
 	cookie string
 	hc     *http.Client
+
+	mu   sync.Mutex
+	warn []string
 }
 
 // NewVaultClient builds a Sink for the vault at base (already normalized).
@@ -51,7 +55,29 @@ func (v *VaultClient) List(ctx context.Context, prefix string) ([]contract.Secre
 
 func (v *VaultClient) Create(ctx context.Context, r CreateRequest) error {
 	b, _ := json.Marshal(map[string]any{"path": r.Path, "kind": r.Kind, "value": r.Value, "metadata": r.Metadata})
-	return v.do(ctx, http.MethodPost, "/v1/secrets", b, nil)
+	var res struct {
+		Warnings []string `json:"warnings"`
+	}
+	v.mu.Lock()
+	v.warn = nil
+	v.mu.Unlock()
+	if err := v.do(ctx, http.MethodPost, "/v1/secrets", b, &res); err != nil {
+		return err
+	}
+	v.mu.Lock()
+	v.warn = res.Warnings
+	v.mu.Unlock()
+	return nil
+}
+
+// TakeWarnings returns the warnings the server sent with the last successful
+// Create and clears them.
+func (v *VaultClient) TakeWarnings() []string {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	w := v.warn
+	v.warn = nil
+	return w
 }
 
 func (v *VaultClient) Rotate(ctx context.Context, id, value string) error {

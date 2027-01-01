@@ -433,3 +433,93 @@ func TestAccessRequestWriteFolderNeedsAFolderOrPaths(t *testing.T) {
 	e := newAccessEnv(t)
 	wantCode(t, e.r.do("POST", "/v1/agent/access-requests", contract.AccessRequestCreate{Reason: reqReason}), contract.CodeInvalidRequest)
 }
+
+// A service or lease may name a path under the chosen folder before any secret is there. An agent
+// that writes the folder could then supply the value it sends, so the preview and the request
+// plan name each one as a note (it does not block).
+
+const folderUsersPolicyLease = "    services: {}\n    leases:\n      ws: { mode: dynamic, secret: team/builds/DBA, role: readonly, ttl: 10m }\n    secrets:\n      use: { operator_paths: [\"shared/prod/cf/KEY\", \"db/admin\"] }"
+
+func (e *accessEnv) withFolderUsers(t *testing.T, policyService, lease bool) {
+	t.Helper()
+	doc := accessPolicy
+	if lease {
+		old := "    services: {}\n    secrets:\n      use: { operator_paths: [\"shared/prod/cf/KEY\", \"db/admin\"] }"
+		if !strings.Contains(doc, old) {
+			t.Fatal("fixture changed")
+		}
+		doc = strings.Replace(doc, old, folderUsersPolicyLease, 1)
+	}
+	if policyService {
+		doc += "\nservices:\n  builds-api:\n    upstream: https://api.example.com\n    inject: { header: Authorization, format: \"Bearer {{secret}}\" }\n    secret: team/builds/SVC\n"
+	}
+	if rec := e.putPolicy(strings.NewReader(doc)); rec.Code != 200 {
+		t.Fatalf("policy: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func (e *accessEnv) withStoredService(t *testing.T, secret string) {
+	t.Helper()
+	svc := map[string]any{"upstream": "https://api.example.com", "inject": map[string]any{"header": "Authorization", "format": "Bearer {{secret}}"}, "secret": secret}
+	if rec := e.do("PUT", "/v1/services/stored-svc", jsonBody(svc), asOp("op-fresh")); rec.Code != 200 {
+		t.Fatalf("stored service: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestWriteFolderNamesServicesAndLeasesThatSendASecretFromIt(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*testing.T, *accessEnv)
+		want  string
+	}{
+		{"policy service", func(t *testing.T, e *accessEnv) { e.withFolderUsers(t, true, false) }, "policy service builds-api (team/builds/SVC)"},
+		{"lease", func(t *testing.T, e *accessEnv) { e.withFolderUsers(t, false, true) }, "lease ws of profile revealer (team/builds/DBA)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newAccessEnv(t)
+			c.setup(t, e)
+			// preview: a note, and the change is still applicable
+			in := api.AccessIntent{Action: "write_folder", AgentID: e.r.id, Folder: "team/builds"}
+			plan := e.plan(in)
+			if len(plan.Notes) != 2 || !strings.Contains(plan.Notes[1], c.want) || !strings.Contains(plan.Notes[1], "create or replace") {
+				t.Fatalf("notes: %q", plan.Notes)
+			}
+			// a folder with none of them carries no such note
+			if p := e.plan(api.AccessIntent{Action: "write_folder", AgentID: e.r.id, Folder: "team/other"}); len(p.Notes) != 1 {
+				t.Fatalf("unrelated folder: %q", p.Notes)
+			}
+			// request plan: named in the write block, which still approves
+			r := e.r.fileWrite("team/builds")
+			if r.code != 202 {
+				t.Fatalf("file: %d %s", r.code, r.body)
+			}
+			pl := e.reqPlan(r.id, "ask")
+			wf := pl.WriteFolder
+			if wf == nil || !slices.Equal(wf.SecretUsers, []string{c.want}) || len(wf.Flags) != 0 || !pl.Approvable {
+				t.Fatalf("write block: %+v approvable=%v", wf, pl.Approvable)
+			}
+			if rec := e.approveReq("op-fresh", r.id, pl); rec.Code != 200 {
+				t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+			}
+		})
+	}
+}
+
+// A stored service can only name a secret that exists, and an operator-written secret under the
+// folder already refuses the grant; the request plan still names the service beside that flag.
+func TestWriteFolderRequestNamesStoredServiceBesideTheOperatorSecretFlag(t *testing.T) {
+	e := newAccessEnv(t)
+	if c := e.mkOperatorSecret("team/builds/STORED"); c.code != 201 {
+		t.Fatalf("seed: %d", c.code)
+	}
+	e.withStoredService(t, "team/builds/STORED")
+	r := e.r.fileWrite("team/builds")
+	if r.code != 202 {
+		t.Fatalf("file: %d %s", r.code, r.body)
+	}
+	wf := e.reqPlan(r.id, "ask").WriteFolder
+	if wf == nil || !slices.Equal(wf.SecretUsers, []string{"stored service stored-svc (team/builds/STORED)"}) || !slices.Equal(wf.Flags, []string{"operator_secrets"}) {
+		t.Fatalf("write block: %+v", wf)
+	}
+}

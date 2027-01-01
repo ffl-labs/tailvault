@@ -110,6 +110,10 @@ type AccessRequestWriteFolder struct {
 	Detail          string `json:"detail,omitempty"`
 	// Agents are every agent that shares the profile: the rules belong to the profile.
 	Agents []AccessAgentRef `json:"agents"`
+	// SecretUsers names each policy service, stored service and lease whose secret path is
+	// under the folder, whether or not the secret exists yet. A note, not a block: an agent
+	// that writes the folder can create or replace the value they send.
+	SecretUsers []string `json:"secret_users"`
 }
 
 // AccessRequestPlan is what approval would do at one tier. Computed by the
@@ -670,7 +674,7 @@ func (s *Server) planAccessRequest(r *http.Request, rec contract.AccessRequestRe
 // active policy. It returns the block the operator sees and, when nothing flags the
 // folder, the rule change approval would make (nil otherwise).
 func (s *Server) planWriteFolder(pol contract.Policy, snap *accessSnapshot, profile, folder, activate string) (*AccessRequestWriteFolder, *folderWrite) {
-	wf := &AccessRequestWriteFolder{Folder: folder, Activate: activate, Flags: []string{}, Agents: snap.agentsOf(profile)}
+	wf := &AccessRequestWriteFolder{Folder: folder, Activate: activate, Flags: []string{}, Agents: snap.agentsOf(profile), SecretUsers: snap.secretUsersUnder(folder)}
 	if strings.Split(folder, "/")[0] == "restricted" {
 		wf.Flags = append(wf.Flags, reqFlagRestricted)
 		return wf, nil

@@ -438,6 +438,9 @@ func Run(ctx context.Context, src Source, sink Sink, o Options) (Report, error) 
 			meta["source"] = "import"
 			meta["import_origin"] = p.it.Origin
 			werr = sink.Create(ctx, CreateRequest{Path: p.target, Kind: p.kind, Value: p.it.Value, Metadata: meta})
+			if w, ok := sink.(interface{ TakeWarnings() []string }); ok && werr == nil {
+				rep.Warnings = append(rep.Warnings, w.TakeWarnings()...)
+			}
 		} else {
 			werr = sink.Rotate(ctx, p.id, p.it.Value)
 		}

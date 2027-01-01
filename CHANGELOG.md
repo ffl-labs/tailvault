@@ -39,8 +39,11 @@ surfaces, which may be breaking).
   `write_granted` on the operator's request view, `write_folder` in the request plan, `activate` on the plan and approve calls.
 - A secret an operator creates or imports (including an encrypted folder transfer) into a folder an agent may rotate in now comes with
   a warning that names the profile: the secret is still created, and the agent could replace it. `POST /v1/secrets` carries
-  `warnings` and the import dry run lists one. Moving a secret into such a folder was already refused because it changes who can
+  `warnings`, `tailvault import` prints each as a `warning:` line in its report, and the encrypted folder transfer dry run lists one. Moving a secret into such a folder was already refused because it changes who can
   rotate it.
+- The write-folder preview and the write block of an access request name each policy service, stored service and lease whose
+  secret path is under the folder, even when no secret exists there yet: an agent that writes the folder could supply the value
+  they send. It is a note and does not block the grant (`secret_users` in the request plan).
 - The access-change audit event for a write folder records the folder, the agent and the activation, and `access.request.approve`
   records `write_folder` and `activate` when a folder was given.
 

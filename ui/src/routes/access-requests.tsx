@@ -209,6 +209,7 @@ export function AccessRequestCard({ r, now, onDone }: { r: AccessRequestView; no
             <Mono className="break-all">{wfFolder}/</Mono>
             {wf && wf.flags.map((f) => <p key={f} role="note" className="text-bad" data-testid={`write-flag-${f}`}>{writeFlagText(f, wf)}</p>)}
             {wf && wfNames.length > 0 && <p className="text-xs text-muted" data-testid="access-request-write-agents">Gets this access: {wfNames.join(', ')}. The rules belong to the profile, so everyone who shares it gets the folder.</p>}
+            {wf && (wf.secret_users ?? []).length > 0 && <p role="note" className="text-xs text-muted" data-testid="access-request-secret-users">Sent from this folder: {(wf.secret_users ?? []).join('; ')}. An agent that writes the folder can create or replace the value they send.</p>}
             {r.write_granted && <p className="text-ok" data-testid="write-granted">Write access to {wfFolder}/ given.</p>}
           </dd>
         )}

@@ -683,6 +683,8 @@ export interface AccessRequestWriteFolder {
   operator_secrets: number
   detail?: string
   agents: AccessAgentRef[]
+  /** Services and leases whose secret path is under the folder (the secret may not exist yet): an agent that writes the folder could supply the value they send. A note, not a block. */
+  secret_users?: string[]
 }
 export interface AccessRequestPath { path?: string; folder?: string }
 export interface AccessRequestResolved { path: string; flags: AccessRequestFlag[]; protected: boolean }

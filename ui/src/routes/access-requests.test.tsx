@@ -227,6 +227,12 @@ describe('access request for a write folder', () => {
     expect(approveBtn().disabled).toBe(true)
   })
 
+  it('names services and leases that send a secret from the folder, without blocking approval', () => {
+    show(writeOnly({ write_folder: wf({ secret_users: ['lease ws of profile revealer (team/builds/DBA)'] }) }))
+    expect(screen.getByTestId('access-request-secret-users').textContent).toContain('lease ws of profile revealer (team/builds/DBA)')
+    expect(approveBtn().disabled).toBe(false)
+  })
+
   it('hides the activation choice when the folder is flagged, except to step back from an activation conflict', () => {
     show(writeOnly({ approvable: false, write_folder: wf({ flags: ['restricted'] }) }))
     expect(screen.queryByTestId('access-request-activate')).toBeNull()
