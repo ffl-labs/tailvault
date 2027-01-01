@@ -83,7 +83,7 @@ describe('delete preview warnings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete secret' }))
     const warnings = await screen.findByTestId('delete-warnings')
     expect(warnings.textContent).toContain('builder')
-    const go = screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement
+    const go = screen.getByRole('button', { name: 'Move to Trash with passkey' }) as HTMLButtonElement
     expect(go.disabled).toBe(true)
     fireEvent.click(screen.getByRole('checkbox'))
     expect(go.disabled).toBe(false)
@@ -101,7 +101,7 @@ describe('delete preview warnings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete secret' }))
     const err = await screen.findByTestId('delete-preview-error')
     expect(err.textContent).toContain('nope')
-    const go = screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement
+    const go = screen.getByRole('button', { name: 'Move to Trash with passkey' }) as HTMLButtonElement
     expect(go.disabled).toBe(true)
     fireEvent.click(screen.getByRole('checkbox'))
     expect(go.disabled).toBe(false)
@@ -112,7 +112,7 @@ describe('delete preview warnings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await screen.findByTestId('delete-warnings')
     expect(screen.queryByTestId('delete-preview-error')).toBeNull()
-    expect((screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Move to Trash with passkey' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('labels a reference that is only historical as earlier, not as current', () => {

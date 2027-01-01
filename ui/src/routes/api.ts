@@ -100,9 +100,43 @@ export interface SecretBulkDeleteResult {
   activate_cleared?: string[]
   drops_comments?: boolean
   notes?: string[]
+  /** true: the secrets move to the Trash; false: they are destroyed (asked for, or the server keeps no Trash). */
+  trash?: boolean
+  /** How long the Trash keeps a deleted secret. */
+  retention_hours?: number
 }
-/** What the operator chose on top of a preview; sent with the real run. */
-export interface DeleteChoices { keepCreate?: boolean; clearEmpty?: PolicyEntryRef[] }
+/** What the operator chose on top of a preview; sent with the real run. destroy skips the Trash (a different plan digest). */
+export interface DeleteChoices { keepCreate?: boolean; clearEmpty?: PolicyEntryRef[]; destroy?: boolean }
+
+// ---- Trash (/v1/secrets/trash*) ----
+export interface TrashRemovedEntry { list: string; entry: string; tier?: string; profile?: string; set?: string; policy_version?: number }
+export interface TrashItem {
+  id: string
+  path: string
+  kind: SecretKind
+  origin: string
+  created_at: string
+  deleted_at: string
+  deleted_by?: string
+  expires_at: string
+  versions: number
+  current_version: number
+  removed_entries: TrashRemovedEntry[]
+}
+export interface TrashList { enabled: boolean; retention_hours: number; items: TrashItem[] }
+export interface TrashSelect { ids?: string[]; paths?: string[]; prefixes?: string[] }
+export interface TrashProblem { id?: string; path?: string; code: string; detail: string }
+export interface TrashRestoreResult {
+  dry_run: boolean
+  ok: boolean
+  secrets: { id: string; path: string; kind: SecretKind; origin: string; deleted_at: string; versions: number; profiles: string[]; warnings: string[]; removed_entries: TrashRemovedEntry[] }[]
+  problems: TrashProblem[]
+  plan_digest?: string
+  notes: string[]
+  /** Apply only: the paths that are live again (a secret can be settled away on restore). */
+  restored?: string[]
+}
+export interface TrashDestroyResult { dry_run: boolean; ok: boolean; secrets: TrashItem[]; problems: TrashProblem[] }
 export type SecretUseVia = 'run' | 'reveal'
 export interface SecretUse {
   id: string
@@ -581,7 +615,7 @@ export const api = {
     ),
   /** Bulk delete dry run: what would go and what blocks it. No passkey, nothing deleted. */
   previewDeleteSecrets: (sel: { paths: string[]; prefixes: string[] }, c: DeleteChoices = {}) =>
-    req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete?dry_run=true', { ...sel, ...(c.keepCreate ? { keep_create: true } : {}), ...(c.clearEmpty?.length ? { clear_empty: c.clearEmpty } : {}) }),
+    req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete?dry_run=true', { ...sel, ...(c.destroy ? { destroy: true } : {}), ...(c.keepCreate ? { keep_create: true } : {}), ...(c.clearEmpty?.length ? { clear_empty: c.clearEmpty } : {}) }),
   /**
    * The real run: ONE passkey ceremony for the whole batch; all or nothing. Takes the previewed ids, never folders, so a
    * secret added since the preview is not deleted. The policy entries the preview listed go in the same transaction: the
@@ -592,11 +626,21 @@ export const api = {
       req<SecretBulkDeleteResult>(
         'POST',
         '/v1/secrets/delete',
-        { ids, ...(plan?.plan_digest ? { plan_digest: plan.plan_digest } : {}), ...(c.keepCreate ? { keep_create: true } : {}), ...(c.clearEmpty?.length ? { clear_empty: c.clearEmpty } : {}) },
+        { ids, ...(plan?.plan_digest ? { plan_digest: plan.plan_digest } : {}), ...(c.destroy ? { destroy: true } : {}), ...(c.keepCreate ? { keep_create: true } : {}), ...(c.clearEmpty?.length ? { clear_empty: c.clearEmpty } : {}) },
         'application/json',
         plan?.policy_sha256 ? { 'If-Match': `"${plan.policy_sha256}"` } : undefined,
       ),
     ),
+  /** The Trash: names and metadata only. */
+  trash: () => req<TrashList>('GET', '/v1/secrets/trash'),
+  /** Restore dry run: warnings, who can use it, removed policy entries, conflicts. No passkey. */
+  previewRestoreTrash: (sel: TrashSelect) => req<TrashRestoreResult>('POST', '/v1/secrets/trash/restore?dry_run=true', sel),
+  /** The real restore: one passkey; takes the previewed ids and digest, so a change since the preview is a 409. */
+  applyRestoreTrash: (ids: string[], plan: Pick<TrashRestoreResult, 'plan_digest'>) =>
+    withStepUp(() => req<TrashRestoreResult>('POST', '/v1/secrets/trash/restore', { ids, plan_digest: plan.plan_digest })),
+  previewDestroyTrash: (sel: TrashSelect) => req<TrashDestroyResult>('POST', '/v1/secrets/trash/destroy?dry_run=true', sel),
+  /** Removes the values for good; one passkey. */
+  applyDestroyTrash: (ids: string[]) => withStepUp(() => req<TrashDestroyResult>('POST', '/v1/secrets/trash/destroy', { ids })),
   secretAliases: () => req<SecretAlias[]>('GET', '/v1/secrets/aliases'),
   accessSecret: (path: string, scope: 'secret' | 'folder') => req<AccessSecretView>('GET', `/v1/access/secret?path=${encodeURIComponent(path)}&scope=${scope}`),
   accessAgent: (id: string) => req<AccessAgentView>('GET', `/v1/access/agent/${enc(id)}`),

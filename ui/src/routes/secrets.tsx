@@ -15,6 +15,7 @@ import { WhoCanUse } from './access-view'
 import { MoveSecrets } from './secret-move'
 import { DeleteSecrets } from './secret-delete'
 import { DeletePolicyPlan } from './secret-delete-policy'
+import { DeleteModeChoice } from './secret-delete-mode'
 
 export const REVEAL_SECONDS = 30
 const COPIED_MS = 2000
@@ -261,12 +262,13 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
   // The server says what to warn about (who can reach the secret, recent use) and which policy entries go with the
   // secret; the console only shows it. The delete is the same plan as the batch delete, for one secret.
   // The ticked folder entries are part of the preview: a tick asks for a new one, and Delete waits for it.
+  const [destroy, setDestroy] = useState(false)
   const clearedKey = JSON.stringify(cleared)
   const delPreview = useQuery({
-    queryKey: ['secrets', secret.id, 'delete-preview', keepCreate, clearedKey],
+    queryKey: ['secrets', secret.id, 'delete-preview', keepCreate, clearedKey, destroy],
     queryFn: () => {
       const sel = { paths: [secret.path], prefixes: [] as string[] }
-      const choices = { ...(keepCreate ? { keepCreate } : {}), ...(cleared.length ? { clearEmpty: cleared } : {}) }
+      const choices = { ...(destroy ? { destroy } : {}), ...(keepCreate ? { keepCreate } : {}), ...(cleared.length ? { clearEmpty: cleared } : {}) }
       return Object.keys(choices).length ? api.previewDeleteSecrets(sel, choices) : api.previewDeleteSecrets(sel)
     },
     enabled: confirmDelete,
@@ -275,7 +277,7 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
     placeholderData: keepPreviousData,
   })
   const del = useMutation({
-    mutationFn: () => api.applyDeleteSecrets([secret.id], delPreview.data, { keepCreate, clearEmpty: cleared }),
+    mutationFn: () => api.applyDeleteSecrets([secret.id], delPreview.data, { keepCreate, clearEmpty: cleared, ...(destroy ? { destroy } : {}) }),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['secrets'] }), qc.invalidateQueries({ queryKey: ['policy'] }), qc.invalidateQueries({ queryKey: ['access'] })]),
   })
   const delWarnings = delPreview.data?.secrets.find((s) => s.id === secret.id)?.warnings ?? []
@@ -337,14 +339,15 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
         <div className="mt-2"><ErrorNote error={rotate.error} /></div>
       </section>
       <div className="flex flex-wrap items-center gap-2">
-        {!confirmDelete && <Button size="sm" variant="ghost" className="text-bad" onClick={() => { del.reset(); setDeleteAnyway(false); setKeepCreate(false); setCleared([]); setConfirmDelete(true) }}>Delete secret</Button>}
+        {!confirmDelete && <Button size="sm" variant="ghost" className="text-bad" onClick={() => { del.reset(); setDeleteAnyway(false); setKeepCreate(false); setCleared([]); setDestroy(false); setConfirmDelete(true) }}>Delete secret</Button>}
         {onMove && secret.origin !== 'agent' && !secret.path.startsWith('restricted/') && <Button size="sm" variant="secondary" data-testid="rename-secret" onClick={onMove}>Move / rename…</Button>}
         <ErrorNote error={del.error} />
       </div>
       {confirmDelete && (
         <div role="alertdialog" aria-labelledby="del-h" data-testid="delete-confirm" className="flex flex-col gap-2 rounded-md border border-bad/40 bg-bad/10 p-3 text-sm">
           <p id="del-h" className="font-medium">Delete <Mono>{secret.path}</Mono>? It is gone for every agent.</p>
-          <p className="text-xs text-muted">All versions are removed and this cannot be undone. To keep the secret and only take access away from an agent, use Remove access under Who can use this.</p>
+          <p className="text-xs text-muted">All versions go together. To keep the secret and only take access away from an agent, use Remove access under Who can use this.</p>
+          <DeleteModeChoice plan={delPreview.data} destroy={destroy} onDestroy={setDestroy} disabled={del.isPending} name="delete-mode-single" />
           {delPreview.isError && (
             <div data-testid="delete-preview-error" className="flex flex-col gap-1 text-xs">
               <ErrorNote error={delPreview.error} />
@@ -371,7 +374,7 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
           )}
           {delPreview.data && <DeletePolicyPlan plan={delPreview.data} keepCreate={keepCreate} onKeepCreate={(v) => { setKeepCreate(v); setCleared([]) }} cleared={cleared} onCleared={setCleared} />}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="ghost" className="text-bad" onClick={() => del.mutate()} disabled={del.isPending || !delReady}>{del.isPending ? 'Waiting for passkey…' : 'Delete with passkey'}</Button>
+            <Button size="sm" variant="ghost" className="text-bad" onClick={() => del.mutate()} disabled={del.isPending || !delReady}>{del.isPending ? 'Waiting for passkey…' : destroy ? 'Destroy now with passkey' : delPreview.data?.trash === false ? 'Delete permanently with passkey' : 'Move to Trash with passkey'}</Button>
             <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmDelete(false)} disabled={del.isPending}>Cancel</Button>
           </div>
         </div>
@@ -476,6 +479,7 @@ export function SecretsScreen() {
   return (
     <>
       <PageHeader title="Secrets">
+        <Button size="sm" variant="secondary" asChild><Link to="/secrets/trash" data-testid="open-trash">Trash</Link></Button>
         <Button size="sm" variant="secondary" onClick={() => openMove('')}>Move secrets</Button>
         <Button size="sm" variant="secondary" onClick={() => setDeleting(true)}>Delete secrets</Button>
         <Button size="sm" onClick={() => openNew()}><Plus aria-hidden className="size-4" />New secret</Button>

@@ -70,7 +70,7 @@ export function createAdmin(h) {
   }
 
   function fresh() {
-    st = { agents: [], approvals: [], enrollments: [], accessRequests: [], services: [], secrets: [], values: new Map(), policy: null, policyVersion: 0, audit: [], reveals: 0, joinCredential: null, updates: freshUpdates() }
+    st = { agents: [], approvals: [], enrollments: [], accessRequests: [], services: [], secrets: [], trash: [], trashRetentionHours: 168, values: new Map(), policy: null, policyVersion: 0, audit: [], reveals: 0, joinCredential: null, updates: freshUpdates() }
   }
   fresh()
 
@@ -156,6 +156,8 @@ export function createAdmin(h) {
     return Object.values(doc.profiles ?? {}).some((p) => Object.values(p?.leases ?? {}).some((l) => l?.secret === path))
   }
   const notFound = (res) => problem(res, 404, 'not_found', 'No such object.')
+  // A delete moves the secret (every version, the sealed values stay in st.values) into the Trash, like the server.
+  const trashSecret = (s, removed) => st.trash.push({ secret: s, deleted_at: iso(), deleted_by: 'operator@example', removed_entries: removed.filter((e) => e.paths?.includes(s.path)).map((e) => ({ list: e.list, entry: e.entry, tier: e.tier, ...(e.profile ? { profile: e.profile } : {}), ...(e.set ? { set: e.set } : {}), policy_version: st.policyVersion + 1 })) })
 
   function profileMethods(text) {
     const out = new Map()
@@ -763,6 +765,12 @@ export function createAdmin(h) {
     const key = `${req.method} ${url.pathname}`
     const seg = url.pathname.split('/')
     if (key === 'POST /__seed') { resetAccess(); seed(); return send(res, 204) }
+    if (key === 'POST /__seed/trash') {
+      // github/pat-staging is already in the Trash (deleted at once), so a test can start from there.
+      const s = st.secrets.find((x) => x.path === 'github/pat-staging')
+      if (s) { st.secrets = st.secrets.filter((x) => x !== s); trashSecret(s, []) }
+      return send(res, 204)
+    }
     if (key === 'POST /__seed/c8') { seedC8(); return send(res, 204) }
     if (key === 'POST /__seed/delete-policy') {
       // Literal entries for github/pat-staging in use and rotate: deleting it takes them along.
@@ -1141,7 +1149,7 @@ export function createAdmin(h) {
       const warnings = under ? [`An agent can write new versions under ${under}/, so it could replace this secret. It was created.`] : []
       return send(res, 201, { ...summary(s), ...(warnings.length ? { warnings } : {}) })
     }
-    if (seg[2] === 'secrets' && seg[3] && seg[3] !== 'move' && seg[3] !== 'delete' && seg[3] !== 'aliases' && seg[3] !== 'use') {
+    if (seg[2] === 'secrets' && seg[3] && seg[3] !== 'move' && seg[3] !== 'delete' && seg[3] !== 'trash' && seg[3] !== 'aliases' && seg[3] !== 'use') {
       const s = st.secrets.find((x) => x.id === seg[3])
       if (!s) return notFound(res)
       if (req.method === 'GET' && seg[4] === 'versions') return send(res, 200, versionInfo(s))
@@ -1173,8 +1181,54 @@ export function createAdmin(h) {
       if (req.method === 'DELETE') {
         if (!needStepUp(req, res)) return
         st.secrets = st.secrets.filter((x) => x !== s)
+        if (url.searchParams.get('destroy') !== 'true' && st.trashRetentionHours > 0) trashSecret(s, [])
         return send(res, 204)
       }
+    }
+    if (key === 'GET /v1/secrets/trash') {
+      const day = st.trashRetentionHours * 3_600_000
+      return send(res, 200, { enabled: st.trashRetentionHours > 0, retention_hours: st.trashRetentionHours, items: st.trash.map((t) => ({ id: t.secret.id, path: t.secret.path, kind: t.secret.kind, origin: t.secret.origin ?? 'operator', created_at: t.secret.created_at, deleted_at: t.deleted_at, deleted_by: t.deleted_by, expires_at: new Date(Date.parse(t.deleted_at) + day).toISOString(), versions: t.secret.versions.length, current_version: t.secret.current_version, removed_entries: t.removed_entries })).reverse() })
+    }
+    if (key === 'POST /v1/secrets/trash/restore' || key === 'POST /v1/secrets/trash/destroy') {
+      const restore = seg[4] === 'restore'
+      const dry = url.searchParams.get('dry_run') === 'true' || url.searchParams.get('dry_run') === '1'
+      if (!dry && !needStepUp(req, res)) return
+      const b = await readJSON(req)
+      const problems = []
+      const picked = new Map()
+      for (const id of b.ids ?? []) {
+        const t = st.trash.find((x) => x.secret.id === id)
+        if (t) picked.set(id, t)
+        else problems.push({ id, code: 'not_found', detail: 'no such secret in the Trash' })
+      }
+      for (const p of b.paths ?? []) {
+        const t = st.trash.find((x) => x.secret.path === p)
+        if (t) picked.set(t.secret.id, t)
+        else problems.push({ path: p, code: 'not_found', detail: 'no such secret in the Trash' })
+      }
+      const view = (t) => ({ id: t.secret.id, path: t.secret.path, kind: t.secret.kind, origin: t.secret.origin ?? 'operator', created_at: t.secret.created_at, deleted_at: t.deleted_at, deleted_by: t.deleted_by, expires_at: new Date(Date.parse(t.deleted_at) + st.trashRetentionHours * 3_600_000).toISOString(), versions: t.secret.versions.length, current_version: t.secret.current_version, removed_entries: t.removed_entries })
+      const chosen = [...picked.values()]
+      if (!restore) {
+        const ok = problems.length === 0 && chosen.length > 0
+        if (!dry) {
+          if (!ok) return problem(res, 409, 'conflict', 'destroy refused; nothing was destroyed')
+          st.trash = st.trash.filter((t) => !picked.has(t.secret.id))
+          for (const t of chosen) st.values.delete(t.secret.id)
+          audit({ action: 'secret.destroy', target: `secrets x${chosen.length}` })
+        }
+        return send(res, 200, { dry_run: dry, ok, secrets: chosen.map(view), problems })
+      }
+      for (const t of chosen) if (st.secrets.some((x) => x.path === t.secret.path)) problems.push({ id: t.secret.id, path: t.secret.path, code: 'conflict', detail: 'a live secret already holds this path; restore never overwrites' })
+      const digest = `mock-${crypto.createHash('sha256').update(JSON.stringify([chosen.map((t) => t.secret.id), st.secrets.map((x) => x.path)])).digest('hex')}`
+      const secrets = chosen.map((t) => ({ id: t.secret.id, path: t.secret.path, kind: t.secret.kind, origin: t.secret.origin ?? 'operator', deleted_at: t.deleted_at, versions: t.secret.versions.length, profiles: t.removed_entries.length ? [] : ['claude-code-builder'], warnings: [], removed_entries: t.removed_entries }))
+      const ok = problems.length === 0 && chosen.length > 0
+      if (dry) return send(res, 200, { dry_run: true, ok, secrets, problems, plan_digest: digest, notes: [] })
+      if (!ok) return problem(res, 409, 'conflict', `restore refused: ${problems[0]?.detail ?? 'nothing to restore'}; nothing was restored`)
+      if (b.plan_digest !== digest) return problem(res, 409, 'conflict', 'the plan is stale: preview again')
+      st.trash = st.trash.filter((t) => !picked.has(t.secret.id))
+      for (const t of chosen) st.secrets.push(t.secret)
+      audit({ action: 'secret.restore', target: `secrets x${chosen.length}` })
+      return send(res, 200, { dry_run: false, ok: true, secrets, problems: [], plan_digest: digest, notes: [], restored: chosen.map((t) => t.secret.path) })
     }
     if (key === 'POST /v1/secrets/move') {
       const dry = url.searchParams.get('dry_run') === 'true' || url.searchParams.get('dry_run') === '1'
@@ -1247,11 +1301,12 @@ export function createAdmin(h) {
       const items = [...picked.values()].sort((a, b2) => a.path.localeCompare(b2.path)).map((s) => ({ id: s.id, path: s.path, ...(dry ? { ...used(s), profiles: used(s) ? ['claude-code-builder'] : [], warnings: used(s) ? ['profile claude-code-builder can use it', 'used in the last 30 days (by agent-a, run)'] : [] } : {}) }))
       const sha = st.policy ? docSha() : ''
       const paths = items.map((i) => i.path)
+      const toTrash = !b.destroy && st.trashRetentionHours > 0
       const pp = problems.length ? null : planDeletePolicy(paths, !!b.keep_create, b.clear_empty ?? [])
-      const digest = pp ? `mock-${crypto.createHash('sha256').update(JSON.stringify([items.map((i) => i.id), sha, pp.removed, pp.empty.map((e) => [e.list, e.entry, e.profile])])).digest('hex')}` : undefined
+      const digest = pp ? `mock-${crypto.createHash('sha256').update(JSON.stringify([items.map((i) => i.id), sha, pp.removed, pp.empty.map((e) => [e.list, e.entry, e.profile]), toTrash])).digest('hex')}` : undefined
       const edited = pp && (pp.removed.length > 0 || pp.empty.some((e) => e.selected))
       const result = (dry_run) => ({
-        dry_run, ok: problems.length === 0, secrets: items, problems,
+        dry_run, ok: problems.length === 0, secrets: items, problems, trash: toTrash, retention_hours: st.trashRetentionHours,
         ...(pp ? {
           policy_sha256: sha, ...(edited ? { policy_version: st.policyVersion + 1 } : {}), plan_digest: digest,
           policy_edits: pp.removed, empty_entries: pp.empty, kept_entries: [], activate_cleared: pp.cleared, changes: [], drops_comments: false,
@@ -1267,6 +1322,7 @@ export function createAdmin(h) {
       }
       if (b.plan_digest && b.plan_digest !== digest) return problem(res, 409, 'conflict', 'the plan is stale: preview again')
       st.secrets = st.secrets.filter((x) => !picked.has(x.id))
+      for (const s of picked.values()) if (toTrash) trashSecret(s, pp?.removed ?? [])
       if (edited) {
         st.policy = stringify(pp.doc)
         st.policyVersion += 1

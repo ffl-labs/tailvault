@@ -4,6 +4,7 @@ import { ApiError, whoami, type WhoAmI } from '@/lib/api'
 import { AppLayout } from '@/components/app-layout'
 import { LoginScreen, RecoverScreen, RegisterScreen } from '@/screens/auth'
 import { SCREENS } from '@/routes'
+import { TrashScreen } from '@/routes/secret-trash'
 import { NAV } from '@/nav'
 
 export interface RouterContext {
@@ -61,8 +62,10 @@ const app = createRoute({
 const screens = NAV.map((n) =>
   createRoute({ getParentRoute: () => app, path: n.to, component: SCREENS[n.to] }),
 )
+// The Trash is a sub-screen of Secrets (linked from there), not a sidebar entry.
+const trash = createRoute({ getParentRoute: () => app, path: '/secrets/trash', component: TrashScreen })
 
-const routeTree = root.addChildren([login, register, recover, app.addChildren(screens)])
+const routeTree = root.addChildren([login, register, recover, app.addChildren([...screens, trash])])
 
 export const router = createRouter({
   routeTree,

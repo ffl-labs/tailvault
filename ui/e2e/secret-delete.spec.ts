@@ -37,7 +37,7 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
 
     const before = await signCount(key)
     await page.getByTestId('delete-apply').click()
-    await expect(page.getByTestId('delete-done')).toContainText('Deleted 1 secret')
+    await expect(page.getByTestId('delete-done')).toContainText('Moved 1 secret to the Trash')
     expect(await signCount(key)).toBeGreaterThan(before)
     await page.getByRole('button', { name: 'Done' }).click()
 
@@ -81,9 +81,9 @@ test('the secret page shows last use, the idle filter lists unused secrets, and 
   await page.getByRole('button', { name: 'Delete secret', exact: true }).click()
   const confirm = page.getByTestId('delete-confirm')
   await expect(confirm).toContainText('claude-code-builder')
-  await expect(confirm.getByRole('button', { name: 'Delete with passkey' })).toBeDisabled()
+  await expect(confirm.getByRole('button', { name: 'Move to Trash with passkey' })).toBeDisabled()
   await confirm.getByRole('checkbox').check()
-  await expect(confirm.getByRole('button', { name: 'Delete with passkey' })).toBeEnabled()
+  await expect(confirm.getByRole('button', { name: 'Move to Trash with passkey' })).toBeEnabled()
 })
 
 test('delete secrets: the policy entries that name the secret go with it, in the same passkey touch', async ({ page, context }) => {
@@ -116,7 +116,7 @@ test('delete one secret: the same plan is shown before the passkey', async ({ pa
   await page.getByRole('button', { name: 'Delete secret', exact: true }).click()
   const dlg = page.getByTestId('delete-confirm')
   await expect(dlg.getByTestId('delete-policy-entry')).toHaveCount(2)
-  await dlg.getByRole('button', { name: 'Delete with passkey' }).click()
+  await dlg.getByRole('button', { name: 'Move to Trash with passkey' }).click()
   await expect(page.getByRole('treeitem', { name: /pat-staging/ })).toHaveCount(0)
   const text = await (await page.request.get('/v1/policy')).text()
   expect(text).not.toContain('github/pat-staging')

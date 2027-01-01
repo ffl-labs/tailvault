@@ -61,7 +61,7 @@ describe('DeleteSecrets', () => {
     expect(applyDeleteSecrets).toHaveBeenCalledTimes(1)
     // The previewed ids, not the folder: a secret added since the preview must survive.
     expect(applyDeleteSecrets).toHaveBeenCalledWith(['sec_1', 'sec_2'], expect.objectContaining({ ok: true }), { keepCreate: false, clearEmpty: [] })
-    expect(screen.getByTestId('delete-done').textContent).toContain('Deleted 2 secrets')
+    expect(screen.getByTestId('delete-done').textContent).toContain('Moved 2 secrets to the Trash')
   })
 
   it('offers no delete button while the plan has problems', async () => {

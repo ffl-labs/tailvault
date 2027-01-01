@@ -38,8 +38,8 @@ describe('single secret delete', () => {
     expect(dlg.textContent).toContain('shared/old/example-secret')
     expect(dlg.textContent).toContain('gone for every agent')
     // The delete waits for the server's preview (warnings) before it can be pressed.
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete with passkey' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Move to Trash with passkey' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Trash with passkey' }))
     await waitFor(() => expect(applyDeleteSecrets).toHaveBeenCalledWith(['sec_1'], expect.anything(), { keepCreate: false, clearEmpty: [] }))
   })
 
@@ -67,14 +67,14 @@ describe('single secret delete', () => {
     fireEvent.click(tick)
     await waitFor(() => expect(previewDeleteSecrets).toHaveBeenCalledTimes(2))
     expect(previewDeleteSecrets.mock.calls[1]).toEqual([{ paths: ['shared/old/example-secret'], prefixes: [] }, { clearEmpty: [{ list: 'use.operator_paths', entry: 'shared/old/*', profile: 'builder' }] }])
-    expect((screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Move to Trash with passkey' }) as HTMLButtonElement).disabled).toBe(true)
     release({ ...base, policy_version: 9, empty_entries: [{ ...entry, selected: true }], activate_cleared: ['profile builder create'], drops_comments: true, notes: ['The policy is re-written as a whole, so the comments in the stored YAML are dropped.'] })
     await screen.findByTestId('delete-policy-version')
     expect(screen.getByTestId('delete-policy-version').textContent).toContain('version 9')
     expect(screen.getByTestId('delete-policy-notes').textContent).toContain('comments')
     expect(screen.getByTestId('delete-activate-cleared').textContent).toContain('profile builder create')
-    await waitFor(() => expect((screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement).disabled).toBe(false))
-    fireEvent.click(screen.getByRole('button', { name: 'Delete with passkey' }))
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Move to Trash with passkey' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Trash with passkey' }))
     await waitFor(() => expect(applyDeleteSecrets).toHaveBeenCalledWith(['sec_1'], expect.objectContaining({ policy_version: 9 }), { keepCreate: false, clearEmpty: [{ list: 'use.operator_paths', entry: 'shared/old/*', profile: 'builder' }] }))
   })
 

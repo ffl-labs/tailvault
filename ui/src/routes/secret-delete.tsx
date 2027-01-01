@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { api, timeAgo, type PolicyEntryRef, type Secret, type SecretBulkDeleteResult } from './api'
 import { DeletePolicyPlan } from './secret-delete-policy'
+import { DeleteModeChoice, deleteOutcome } from './secret-delete-mode'
 import { SecretChecklist } from './secret-checklist'
 import { deletablePaths } from './secret-move-model'
 import { Badge, ErrorNote, Field, inputCls, Mono } from './kit'
@@ -60,16 +61,18 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
     else setTicked(pathsNamedBy(typed, listed))
     setMode(mode === 'pick' ? 'type' : 'pick')
   }
-  const key = JSON.stringify([sel, keepCreate])
+  // Destroy now skips the Trash; the server plans it differently, so it is part of what a preview belongs to.
+  const [destroy, setDestroy] = useState(false)
+  const key = JSON.stringify([sel, keepCreate, destroy])
   const count = sel.paths.length + sel.prefixes.length
   // The plan belongs to a selection (key) and to the ticked folder entries it was previewed with (clearKey): a tick
   // changes the policy side of the plan (version, comments note, activate settings), so it asks for a new preview.
   const [plan, setPlan] = useState<{ key: string; clearKey: string; result: SecretBulkDeleteResult } | null>(null)
-  const [done, setDone] = useState<SecretBulkDeleteResult | null>(null)
+  const [done, setDone] = useState<(SecretBulkDeleteResult & { outcome: 'trash' | 'destroy' }) | null>(null)
   const wantedClear = useRef('[]')
   const preview = useMutation({
     mutationFn: (clear: PolicyEntryRef[]) => {
-      const choices = { ...(keepCreate ? { keepCreate } : {}), ...(clear.length ? { clearEmpty: clear } : {}) }
+      const choices = { ...(destroy ? { destroy } : {}), ...(keepCreate ? { keepCreate } : {}), ...(clear.length ? { clearEmpty: clear } : {}) }
       return Object.keys(choices).length ? api.previewDeleteSecrets(sel, choices) : api.previewDeleteSecrets(sel)
     },
     onSuccess: (result, clear) => {
@@ -86,9 +89,9 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
     runPreview(next)
   }
   const apply = useMutation({
-    mutationFn: (p: SecretBulkDeleteResult) => api.applyDeleteSecrets(p.secrets.map((s) => s.id), p, { keepCreate, clearEmpty: cleared }),
-    onSuccess: async (result) => {
-      setDone(result)
+    mutationFn: (p: SecretBulkDeleteResult) => api.applyDeleteSecrets(p.secrets.map((s) => s.id), p, { keepCreate, clearEmpty: cleared, ...(destroy ? { destroy } : {}) }),
+    onSuccess: async (result, p) => {
+      setDone({ ...result, outcome: destroy ? 'destroy' : deleteOutcome(p) })
       setPlan(null)
       await Promise.all([qc.invalidateQueries({ queryKey: ['secrets'] }), qc.invalidateQueries({ queryKey: ['services'] }), qc.invalidateQueries({ queryKey: ['policy'] }), qc.invalidateQueries({ queryKey: ['access'] })])
     },
@@ -114,7 +117,7 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
     return (
       <Card className="mb-6 flex flex-col gap-3 p-4" aria-label="Delete secrets">
         <p role="status" data-testid="delete-done">
-          Deleted {plural(done.secrets.length, 'secret')}.
+          {done.outcome === 'trash' ? `Moved ${plural(done.secrets.length, 'secret')} to the Trash; restore ${done.secrets.length === 1 ? 'it' : 'them'} from there until ${done.secrets.length === 1 ? 'it is' : 'they are'} destroyed automatically.` : `Deleted ${plural(done.secrets.length, 'secret')}.`}
           {done.policy_version ? ` The policy is now version ${done.policy_version}; ${plural(done.policy_edits?.length ?? 0, 'policy entry', 'policy entries')} went with ${done.secrets.length === 1 ? 'it' : 'them'}.` : ''}
         </p>
         <div><Button size="sm" onClick={onDone}>Done</Button></div>
@@ -127,7 +130,7 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
         <h2 className="text-sm font-medium">Delete secrets</h2>
         <p className="mt-1 text-xs text-muted">
           {mode === 'pick' ? 'Tick the secrets (or a whole folder), then preview.' : <>One path per line; a path ending in <Mono>/</Mono> deletes every secret below that folder.</>} The batch is all or nothing: a secret that a service or lease still uses refuses it.
-          A deleted secret is gone for every agent. Deleting cannot be undone. No value is read or shown.
+          A deleted secret is gone for every agent{current && !destroy && current.trash !== false ? ' until it is restored' : ''}. No value is read or shown.
         </p>
       </div>
       {mode === 'pick' ? (
@@ -151,6 +154,7 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
           <Button type="button" size="sm" variant="ghost" data-testid="delete-mode" onClick={switchMode}>{mode === 'pick' ? 'Type or paste paths instead' : 'Pick with clicks instead'}</Button>
         </div>
       )}
+      <DeleteModeChoice plan={current} destroy={destroy} onDestroy={setDestroy} disabled={apply.isPending} name="delete-mode-bulk" />
       <p className="text-xs text-muted" data-testid="delete-count">{plural(sel.paths.length, 'path')}, {plural(sel.prefixes.length, 'folder')}</p>
       <ErrorNote error={preview.error} />
       {current && (
@@ -187,7 +191,7 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="secondary" disabled={!canPreview} onClick={() => { setCleared([]); runPreview([]) }}>Preview</Button>
         <Button type="button" className="text-bad" disabled={!canApply} onClick={() => current && apply.mutate(current)} data-testid="delete-apply">
-          {current ? `Delete ${plural(current.secrets.length, 'secret')} with one passkey` : 'Delete'}
+          {!current ? (destroy ? 'Destroy now' : 'Delete') : destroy ? `Destroy ${plural(current.secrets.length, 'secret')} now with one passkey` : current.trash === false ? `Delete ${plural(current.secrets.length, 'secret')} permanently with one passkey` : `Move ${plural(current.secrets.length, 'secret')} to Trash with one passkey`}
         </Button>
         <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
       </div>
