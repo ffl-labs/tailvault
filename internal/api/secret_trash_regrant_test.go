@@ -409,3 +409,39 @@ func TestDestroyIsBoundToItsPreview(t *testing.T) {
 		t.Fatalf("trash after destroying a: %+v", tl.Items)
 	}
 }
+
+// A profile whose secrets come only from a secret set: the entry goes back into
+// the set, and the reach is read from the compiled (expanded) policy.
+func TestRestoreTickedSetEntryReachesTheProfilesThatUseTheSet(t *testing.T) {
+	e := entryEnv(t, withTrash)
+	p := secretsPolicy(spo{})
+	p = strings.Replace(p, "\nprofiles:", "\nsecret_sets:\n  shared:\n    operator_paths: [\"team/app/one\"]\nprofiles:", 1)
+	p = strings.Replace(p, `use: { paths: ["agents/builder/**"] }`, `use: { paths: ["agents/builder/**"], sets: [shared] }`, 1)
+	if rec := e.putPolicy(strings.NewReader(p)); rec.Code != 200 {
+		t.Fatalf("policy: %d %s", rec.Code, rec.Body)
+	}
+	afterDelete := deleteOne(t, e, "team/app/one")
+	if strings.Contains(e.policyText(), "team/app/one") {
+		t.Fatal("the set entry stayed")
+	}
+	tk := map[string]any{"list": "operator_paths", "entry": "team/app/one", "set": "shared"}
+	body := map[string]any{"paths": []string{"team/app/one"}, "regrant": []any{tk}}
+	pre := e.restorePreview(body)
+	if !pre.OK || pre.Regrant == nil || pre.Regrant.Reach.TotalNewlyUsable != 1 || !slices.Contains(pre.Regrant.Profiles, "builder") {
+		t.Fatalf("a set entry must reach the profile that uses the set: %+v problems=%+v", pre.Regrant, pre.Problems)
+	}
+	if rec := e.restoreWith(body, pre); rec.Code != 200 {
+		t.Fatalf("restore: %d %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(e.policyText(), "team/app/one") || e.policyDoc().Version != afterDelete.Version+1 {
+		t.Fatalf("the set entry did not come back:\n%s", e.policyText())
+	}
+	// A set that is gone makes the entry unavailable.
+	e2 := entryEnv(t, withTrash)
+	e2.bulkSecret("set/x")
+	e2.trashCrafted("set/x", []map[string]any{{"list": "operator_paths", "entry": "set/x", "set": "vanished"}})
+	p2 := e2.restorePreview(map[string]any{"paths": []string{"set/x"}})
+	if en := p2.Secrets[0].RemovedEntries[0]; !strings.Contains(en.Unavailable, "no longer exists") {
+		t.Fatalf("entry of a missing set: %+v", en)
+	}
+}

@@ -93,6 +93,8 @@ var useReaders = map[string]disposition{
 	"internal/policy/diff.go:allOrigins":                        {kind: "as-written", reason: "provenance for Diff's via, read from the policy as written before Diff expands it"},
 	"internal/policy/sets.go:checkSecretSets":                   {kind: "as-written", reason: "validates the top-level sets of the document being compiled"},
 	"internal/api/access_changes.go:cloneSecretRules":           {kind: "clone", reason: "copies every field, Sets included"},
+	"internal/api/secret_trash_restore.go:refList":              {kind: "own-entries", reason: "names the list of the profile or set a removed entry came from, in the stored document, to tell whether the entry can be put back"},
+	"internal/api/secret_trash_restore.go:regrantPolicy":        {kind: "own-entries", reason: "a restore puts ticked entries back into the OWN list of the profile or set they were removed from (use.sets references stay); the effect, set entries included, is checked on the compiled old and new policy (ReachDiff for every profile) and gated by the acknowledgements"},
 	"internal/api/access_changes.go:Server.resolveAccessChange": {kind: "own-entries", reason: "an access change edits the profile's OWN lists in the stored document; the effect, set entries included, is checked on the compiled plan (reachAfter, ReachDiff)"},
 	"internal/api/policy_crud.go:Server.expandedPolicyYAML":     {kind: "expands", reason: "GET /v1/policy?expand=1"},
 	"internal/api/policy_sort.go:sortPolicyPaths":               {kind: "own-entries", reason: "sorts each stored list where it is written (a profile's own entries and each set's own entries); sets are not expanded or merged, and a decision never depends on list order"},
