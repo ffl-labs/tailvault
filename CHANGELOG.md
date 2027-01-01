@@ -30,6 +30,8 @@ surfaces, which may be breaking).
 - Dependency updates: tailscale.com 1.106.8, the Tailscale sidecar image 1.106.6 (digest-pinned in every compose file),
   busybox 1.38.0-musl in the release image, @tanstack/react-router 1.172.1, @vitejs/plugin-react 6.4.0, @types/react 19.3.4,
   @redocly/cli 2.99.0 and the semantic-pull-request action 6.1.4.
+- Dynamic database leases now need PostgreSQL 15 or later on the target server: pgx 5.14 dropped support for
+  PostgreSQL 14.
 
 ## [0.3.0] - 2027-01-01
 

@@ -1,6 +1,6 @@
 // Grant / revoke / own-folder dialogs (policy-ux C5) against the mock server. Passkeys are real virtual-authenticator
 // ceremonies: signCount proves one assertion per action. TV_SHOTS=<dir> saves a screenshot of each dialog.
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Route } from '@playwright/test'
 import { signCount, signInWithPasskeys } from './helpers'
 
 const shot = async (page: Page, name: string) => {
@@ -284,11 +284,26 @@ for (const vp of [{ name: 'desktop', width: 1280, height: 900 }, { name: 'phone'
       await many.getByRole('radio', { name: /Ask me each time/ }).check()
       await many.getByRole('checkbox', { name: 'Select all' }).check()
       await expect(many.getByRole('button', { name: /^Grant access/ })).toBeEnabled()
+      // Hold the first apply so the batch is still running when Escape is pressed. Without the hold the mock can
+      // finish the whole batch first, and Escape then closes the results view, as it should.
+      let release: () => void = () => {}
+      const gate = new Promise<void>((r) => { release = r })
+      let held = false
+      const hold = async (route: Route) => {
+        if (!held) { held = true; await gate }
+        await route.continue()
+      }
+      await page.route('**/v1/access/changes/apply', hold)
       const before = await signCount(key)
+      const first = page.waitForRequest((r) => r.method() === 'POST' && r.url().includes('/v1/access/changes/apply'))
       await many.getByRole('button', { name: /^Grant access/ }).click()
+      await first
       await page.keyboard.press('Escape')
       await expect(many).toBeVisible()
+      await expect(many.getByTestId('grant-results')).toHaveCount(0) // still running: the list, not the results
+      release()
       await expect(many.getByTestId('grant-results')).toBeVisible()
+      await page.unroute('**/v1/access/changes/apply', hold)
       const granted = await many.locator('[data-outcome="granted"]').count()
       expect(granted).toBeGreaterThanOrEqual(2)
       expect(sent).toHaveLength(granted)
