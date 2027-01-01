@@ -111,8 +111,11 @@ func TestDeleteTakesPolicyEntriesAlong(t *testing.T) {
 	if len(actions) != 3 || actions[0] != "secret.delete" || actions[1] != "secret.delete" || actions[2] != "policy.apply" {
 		t.Fatalf("audit order: %v", actions)
 	}
-	if n, _ := evs[0].Meta["entries_removed"].(float64); int(n) != len(pre.PolicyEdits) && evs[0].Meta["entries_removed"] != len(pre.PolicyEdits) {
-		t.Fatalf("entries_removed: %v", evs[0].Meta)
+	// Per secret: team/app/one has one entry, team/app/two has two.
+	for i, want := range map[int]int{0: 1, 1: 2} {
+		if got := metaInt(t, evs[i].Meta, "entries_removed"); got != want {
+			t.Fatalf("entries_removed of event %d = %d, want %d: %v", i, got, want, evs[i].Meta)
+		}
 	}
 	if ents, _ := evs[0].Meta["policy_entries"].([]string); len(ents) == 0 {
 		if anys, _ := evs[0].Meta["policy_entries"].([]any); len(anys) == 0 {

@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/ffl-labs/tailvault/internal/contract"
@@ -43,7 +44,7 @@ type cleanupResult struct {
 
 // selection is the entries to remove: the plan's default ticks, plus --include,
 // minus --exclude (matched by entry text).
-func (r cleanupResult) selection(include, exclude []string) []policyEntryRef {
+func (r cleanupResult) selection(include, exclude []string) ([]policyEntryRef, error) {
 	in := func(l []string, s string) bool {
 		for _, x := range l {
 			if x == s {
@@ -52,13 +53,25 @@ func (r cleanupResult) selection(include, exclude []string) []policyEntryRef {
 		}
 		return false
 	}
+	// A name that is not a listed entry is a typo or a stale plan: refuse it, so
+	// a misspelt --exclude never removes an entry the operator meant to keep.
+	for _, flagName := range []struct {
+		name  string
+		names []string
+	}{{"--include", include}, {"--exclude", exclude}} {
+		for _, n := range flagName.names {
+			if !slices.ContainsFunc(r.Entries, func(en policyEntry) bool { return en.Entry == n }) {
+				return nil, usagef("%s %s: the clean-up does not offer that entry (see the plan)", flagName.name, n)
+			}
+		}
+	}
 	out := []policyEntryRef{}
 	for _, en := range r.Entries {
 		if (en.Selected || in(include, en.Entry)) && !in(exclude, en.Entry) {
 			out = append(out, en.policyEntryRef)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // RunPolicyCleanup implements `tailvault policy cleanup`.
@@ -100,7 +113,16 @@ func RunPolicyCleanup(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	sel := plan.selection(include, exclude)
+	sel, err := plan.selection(include, exclude)
+	if err != nil {
+		return err
+	}
+	// The ticks change the plan (the policy version, the comments note, which
+	// activate settings are cleared): preview again with the actual selection
+	// and show and apply that plan.
+	if plan, err = post("/v1/policy/cleanup?dry_run=true", &cleanupRequest{Remove: sel}, nil); err != nil {
+		return err
+	}
 	if !*apply {
 		if err := printCleanupPlan(e, plan, sel); err != nil {
 			return err
@@ -145,6 +167,9 @@ func printCleanupPlan(e *Env, r cleanupResult, sel []policyEntryRef) error {
 		fmt.Fprintf(w, "  [%s] %s  %s  %s  (%s; %s)\n", mark, clean(en.where()), clean(en.List), clean(en.Entry), clean(en.Tier), hist)
 	}
 	printEntries(w, "entries kept because they still hold back a wildcard grant", r.KeptEntries)
+	if r.PolicyVersion > 0 {
+		fmt.Fprintf(w, "the policy is saved as version %d (from %d)\n", r.PolicyVersion, r.PolicyVersion-1)
+	}
 	if len(r.ActivateCleared) > 0 {
 		fmt.Fprintf(w, "no path is left, so the activate setting is cleared for: %s\n", clean(strings.Join(r.ActivateCleared, ", ")))
 	}

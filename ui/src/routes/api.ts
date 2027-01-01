@@ -577,7 +577,7 @@ export const api = {
     ),
   /** Bulk delete dry run: what would go and what blocks it. No passkey, nothing deleted. */
   previewDeleteSecrets: (sel: { paths: string[]; prefixes: string[] }, c: DeleteChoices = {}) =>
-    req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete?dry_run=true', { ...sel, ...(c.keepCreate ? { keep_create: true } : {}) }),
+    req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete?dry_run=true', { ...sel, ...(c.keepCreate ? { keep_create: true } : {}), ...(c.clearEmpty?.length ? { clear_empty: c.clearEmpty } : {}) }),
   /**
    * The real run: ONE passkey ceremony for the whole batch; all or nothing. Takes the previewed ids, never folders, so a
    * secret added since the preview is not deleted. The policy entries the preview listed go in the same transaction: the

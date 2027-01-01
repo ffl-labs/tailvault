@@ -54,6 +54,30 @@ describe('single secret delete', () => {
     expect(applyDeleteSecrets).not.toHaveBeenCalled()
   })
 
+  it('a tick on a folder entry previews again with it, and Delete waits for that plan', async () => {
+    const entry = { list: 'use.operator_paths', entry: 'shared/old/*', tier: 'immediate', profile: 'builder', paths: ['shared/old/example-secret'] }
+    const base = { dry_run: true, ok: true, secrets: [{ id: 'sec_1', path: 'shared/old/example-secret' }], problems: [], policy_sha256: 'a'.repeat(64), plan_digest: 'd'.repeat(64), policy_edits: [], kept_entries: [] }
+    previewDeleteSecrets.mockResolvedValueOnce({ ...base, empty_entries: [entry], activate_cleared: [], notes: [] })
+    applyDeleteSecrets.mockResolvedValue({ dry_run: false, ok: true, secrets: [{ id: 'sec_1', path: 'shared/old/example-secret' }], problems: [] })
+    mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete secret' }))
+    const tick = (await screen.findByTestId('delete-empty-entry')) as HTMLInputElement
+    let release: (v: unknown) => void = () => {}
+    previewDeleteSecrets.mockReturnValueOnce(new Promise((r) => (release = r)))
+    fireEvent.click(tick)
+    await waitFor(() => expect(previewDeleteSecrets).toHaveBeenCalledTimes(2))
+    expect(previewDeleteSecrets.mock.calls[1]).toEqual([{ paths: ['shared/old/example-secret'], prefixes: [] }, { clearEmpty: [{ list: 'use.operator_paths', entry: 'shared/old/*', profile: 'builder' }] }])
+    expect((screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement).disabled).toBe(true)
+    release({ ...base, policy_version: 9, empty_entries: [{ ...entry, selected: true }], activate_cleared: ['profile builder create'], drops_comments: true, notes: ['The policy is re-written as a whole, so the comments in the stored YAML are dropped.'] })
+    await screen.findByTestId('delete-policy-version')
+    expect(screen.getByTestId('delete-policy-version').textContent).toContain('version 9')
+    expect(screen.getByTestId('delete-policy-notes').textContent).toContain('comments')
+    expect(screen.getByTestId('delete-activate-cleared').textContent).toContain('profile builder create')
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete with passkey' }))
+    await waitFor(() => expect(applyDeleteSecrets).toHaveBeenCalledWith(['sec_1'], expect.objectContaining({ policy_version: 9 }), { keepCreate: false, clearEmpty: [{ list: 'use.operator_paths', entry: 'shared/old/*', profile: 'builder' }] }))
+  })
+
   it('no delete control says Remove', () => {
     mount()
     for (const b of screen.getAllByRole('button')) if (/delete/i.test(b.textContent ?? '')) expect(b.textContent).not.toMatch(/remove/i)

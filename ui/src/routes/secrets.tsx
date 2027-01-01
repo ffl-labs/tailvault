@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, KeyRound, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -260,12 +260,19 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
   const [cleared, setCleared] = useState<PolicyEntryRef[]>([])
   // The server says what to warn about (who can reach the secret, recent use) and which policy entries go with the
   // secret; the console only shows it. The delete is the same plan as the batch delete, for one secret.
+  // The ticked folder entries are part of the preview: a tick asks for a new one, and Delete waits for it.
+  const clearedKey = JSON.stringify(cleared)
   const delPreview = useQuery({
-    queryKey: ['secrets', secret.id, 'delete-preview', keepCreate],
-    queryFn: () => (keepCreate ? api.previewDeleteSecrets({ paths: [secret.path], prefixes: [] }, { keepCreate }) : api.previewDeleteSecrets({ paths: [secret.path], prefixes: [] })),
+    queryKey: ['secrets', secret.id, 'delete-preview', keepCreate, clearedKey],
+    queryFn: () => {
+      const sel = { paths: [secret.path], prefixes: [] as string[] }
+      const choices = { ...(keepCreate ? { keepCreate } : {}), ...(cleared.length ? { clearEmpty: cleared } : {}) }
+      return Object.keys(choices).length ? api.previewDeleteSecrets(sel, choices) : api.previewDeleteSecrets(sel)
+    },
     enabled: confirmDelete,
     retry: false,
     gcTime: 0,
+    placeholderData: keepPreviousData,
   })
   const del = useMutation({
     mutationFn: () => api.applyDeleteSecrets([secret.id], delPreview.data, { keepCreate, clearEmpty: cleared }),
@@ -274,7 +281,8 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
   const delWarnings = delPreview.data?.secrets.find((s) => s.id === secret.id)?.warnings ?? []
   const delProfiles = delPreview.data?.secrets.find((s) => s.id === secret.id)?.profiles ?? []
   // A preview that failed is not "no warnings": the delete stays off until it loads (Retry) or the operator ticks Delete anyway.
-  const delReady = !delPreview.isPending && (delPreview.isError ? deleteAnyway : delWarnings.length === 0 || deleteAnyway)
+  // A plan that is still the one for the previous ticks is not the plan on screen: Delete waits for the new one.
+  const delReady = !delPreview.isPending && !delPreview.isPlaceholderData && (delPreview.isError ? deleteAnyway : delWarnings.length === 0 || deleteAnyway)
   const onRotate = (e: FormEvent) => {
     e.preventDefault()
     rotate.mutate()

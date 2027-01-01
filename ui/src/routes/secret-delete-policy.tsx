@@ -43,7 +43,7 @@ export function DeletePolicyPlan({
   const toggle = (e: PolicyEntry, on: boolean) => onCleared(on ? [...cleared, refOf(e)] : cleared.filter((c) => entryKey(c) !== entryKey(e)))
   return (
     <section aria-label="Policy" data-testid="delete-policy" className="flex flex-col gap-3 rounded-md border border-border p-3 text-sm">
-      {edits.length > 0 && (
+      {edits.length > 0 ? (
         <div>
           <p className="font-medium" data-testid="delete-policy-edits">
             {plural(edits.length, 'policy entry', 'policy entries')} go with {plan.secrets.length === 1 ? 'it' : 'them'} (policy version {(plan.policy_version ?? 1) - 1} → {plan.policy_version}), so a secret created or moved to the same path later is not granted again.
@@ -52,6 +52,12 @@ export function DeletePolicyPlan({
             {edits.map((e) => <li key={entryKey(e)} data-testid="delete-policy-entry"><EntryRow e={e} /></li>)}
           </ul>
         </div>
+      ) : (
+        (plan.policy_version ?? 0) > 0 && (
+          <p className="font-medium" data-testid="delete-policy-version">
+            The policy is saved as version {plan.policy_version} (from {(plan.policy_version ?? 1) - 1}) with the ticked folder entries removed.
+          </p>
+        )
       )}
       {(plan.activate_cleared?.length ?? 0) > 0 && (
         <p className="text-xs" data-testid="delete-activate-cleared">

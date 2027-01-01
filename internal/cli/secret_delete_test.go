@@ -6,6 +6,7 @@ package cli
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -75,10 +76,23 @@ func TestCleanupSelection(t *testing.T) {
 		}
 		return out
 	}
-	if got := names(plan.selection(nil, nil)); !reflect.DeepEqual(got, []string{"a/seen"}) {
+	sel := func(in, ex []string) []string {
+		rs, err := plan.selection(in, ex)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names(rs)
+	}
+	if got := sel(nil, nil); !reflect.DeepEqual(got, []string{"a/seen"}) {
 		t.Fatalf("default: %v", got)
 	}
-	if got := names(plan.selection([]string{"b/never"}, []string{"a/seen"})); !reflect.DeepEqual(got, []string{"b/never"}) {
+	if got := sel([]string{"b/never"}, []string{"a/seen"}); !reflect.DeepEqual(got, []string{"b/never"}) {
 		t.Fatalf("include/exclude: %v", got)
+	}
+	// A typo is refused, in either flag, instead of being ignored.
+	for _, c := range [][2][]string{{{"b/nevr"}, nil}, {nil, {"a/sen"}}} {
+		if _, err := plan.selection(c[0], c[1]); err == nil || !strings.Contains(err.Error(), "does not offer") {
+			t.Fatalf("unknown entry %v: %v", c, err)
+		}
 	}
 }

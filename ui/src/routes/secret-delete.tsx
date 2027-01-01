@@ -2,7 +2,7 @@
 // preview (no passkey,
 // nothing deleted), read the plan, then ONE passkey for the whole batch. All or nothing: a referenced or unknown
 // secret refuses the batch. No value is read or shown.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -62,12 +62,29 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
   }
   const key = JSON.stringify([sel, keepCreate])
   const count = sel.paths.length + sel.prefixes.length
-  const [plan, setPlan] = useState<{ key: string; result: SecretBulkDeleteResult } | null>(null)
+  // The plan belongs to a selection (key) and to the ticked folder entries it was previewed with (clearKey): a tick
+  // changes the policy side of the plan (version, comments note, activate settings), so it asks for a new preview.
+  const [plan, setPlan] = useState<{ key: string; clearKey: string; result: SecretBulkDeleteResult } | null>(null)
   const [done, setDone] = useState<SecretBulkDeleteResult | null>(null)
+  const wantedClear = useRef('[]')
   const preview = useMutation({
-    mutationFn: () => (keepCreate ? api.previewDeleteSecrets(sel, { keepCreate }) : api.previewDeleteSecrets(sel)),
-    onSuccess: (result) => setPlan({ key, result }),
+    mutationFn: (clear: PolicyEntryRef[]) => {
+      const choices = { ...(keepCreate ? { keepCreate } : {}), ...(clear.length ? { clearEmpty: clear } : {}) }
+      return Object.keys(choices).length ? api.previewDeleteSecrets(sel, choices) : api.previewDeleteSecrets(sel)
+    },
+    onSuccess: (result, clear) => {
+      // An answer for ticks that have since changed is not the plan on screen.
+      if (JSON.stringify(clear) === wantedClear.current) setPlan({ key, clearKey: JSON.stringify(clear), result })
+    },
   })
+  const runPreview = (clear: PolicyEntryRef[]) => {
+    wantedClear.current = JSON.stringify(clear)
+    preview.mutate(clear)
+  }
+  const tick = (next: PolicyEntryRef[]) => {
+    setCleared(next)
+    runPreview(next)
+  }
   const apply = useMutation({
     mutationFn: (p: SecretBulkDeleteResult) => api.applyDeleteSecrets(p.secrets.map((s) => s.id), p, { keepCreate, clearEmpty: cleared }),
     onSuccess: async (result) => {
@@ -78,17 +95,20 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
   })
   // Editing the list invalidates the preview: what is deleted is what was shown.
   useEffect(() => {
-    if (plan && plan.key !== key) setPlan(null)
+    if (plan && plan.key !== key) {
+      setPlan(null)
+      setCleared([])
+    }
   }, [plan, key])
   const current = plan && plan.key === key ? plan.result : null
-  // The ticks belong to one preview: a new preview starts with nothing ticked.
-  useEffect(() => setCleared([]), [current])
+  // The plan on screen is the one for the ticks on screen; until the new preview arrives Delete stays off.
+  const fresh = !!plan && plan.clearKey === JSON.stringify(cleared) && !preview.isPending
   // Warnings come from the server and never block; the operator ticks one box to go on.
   const warned = current ? current.secrets.filter((s) => (s.warnings?.length ?? 0) > 0).length : 0
   const [anyway, setAnyway] = useState(false)
-  useEffect(() => setAnyway(false), [current])
+  useEffect(() => setAnyway(false), [plan?.result])
   const canPreview = count > 0 && !preview.isPending && !apply.isPending
-  const canApply = !!current && current.ok && current.secrets.length > 0 && !apply.isPending && (warned === 0 || anyway)
+  const canApply = !!current && fresh && current.ok && current.secrets.length > 0 && !apply.isPending && (warned === 0 || anyway)
 
   if (done) {
     return (
@@ -154,7 +174,7 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
               ))}
             </ul>
           )}
-          <DeletePolicyPlan plan={current} keepCreate={keepCreate} onKeepCreate={setKeepCreate} cleared={cleared} onCleared={setCleared} />
+          <DeletePolicyPlan plan={current} keepCreate={keepCreate} onKeepCreate={setKeepCreate} cleared={cleared} onCleared={tick} />
           {warned > 0 && (
             <label className="flex items-start gap-2 text-sm font-medium text-bad">
               <input type="checkbox" data-testid="delete-anyway" className="mt-1" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} />
@@ -165,7 +185,7 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
       )}
       <ErrorNote error={apply.error} />
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="secondary" disabled={!canPreview} onClick={() => preview.mutate()}>Preview</Button>
+        <Button type="button" variant="secondary" disabled={!canPreview} onClick={() => { setCleared([]); runPreview([]) }}>Preview</Button>
         <Button type="button" className="text-bad" disabled={!canApply} onClick={() => current && apply.mutate(current)} data-testid="delete-apply">
           {current ? `Delete ${plural(current.secrets.length, 'secret')} with one passkey` : 'Delete'}
         </Button>

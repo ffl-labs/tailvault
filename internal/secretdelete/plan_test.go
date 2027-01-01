@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/rand"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/ffl-labs/tailvault/internal/contract"
@@ -238,26 +239,29 @@ func TestRandomBatchesNeverWiden(t *testing.T) {
 		}
 		return out
 	}
-	yamlList := func(l []string) string {
-		s := "["
-		for i, e := range l {
-			if i > 0 {
-				s += ", "
-			}
-			s += e
-		}
-		return s + "]"
-	}
-	for i := 0; i < 200; i++ {
+	probe := append(slices.Clone(paths), "p/a/new")
+	yamlList := func(l []string) string { return "[" + strings.Join(l, ", ") + "]" }
+	var checked, ticked, refused int
+	for i := 0; i < 400; i++ {
 		c, r, op, ap := pick(), pick(), pick(), pick()
+		sop, sap := pick(), pick()
 		sec := "      use:\n        operator_paths: " + yamlList(op) + "\n        approve_operator_paths: " + yamlList(ap) + "\n"
+		doc := "version: 1\n"
+		useSet := rng.Intn(2) == 0
+		if useSet {
+			doc += "secret_sets:\n  shared:\n    operator_paths: " + yamlList(sop) + "\n    approve_operator_paths: " + yamlList(sap) + "\n"
+			sec += "        sets: [shared]\n"
+		}
 		if len(c) > 0 {
 			sec = "      create: {paths: " + yamlList(c) + ", activate: " + []string{"auto", "approve"}[rng.Intn(2)] + "}\n" + sec
 		}
 		if len(r) > 0 {
 			sec = "      rotate: {paths: " + yamlList(r) + ", activate: " + []string{"auto", "approve"}[rng.Intn(2)] + "}\n" + sec
 		}
-		doc := "version: 1\nprofiles:\n  alpha:\n    tailnet: {tags: [tag:a]}\n    secrets:\n" + sec
+		doc += "profiles:\n  alpha:\n    tailnet: {tags: [tag:a]}\n    secrets:\n" + sec
+		if useSet {
+			doc += "  beta:\n    tailnet: {tags: [tag:b]}\n    secrets:\n      use:\n        sets: [shared]\n"
+		}
 		cp, errs := policy.CompileDoc([]byte(doc))
 		if len(errs) > 0 {
 			continue // an invalid random overlap; not what this test is about
@@ -268,14 +272,74 @@ func TestRandomBatchesNeverWiden(t *testing.T) {
 				del = append(del, p)
 			}
 		}
-		pl := secretdelete.Build(secretdelete.Input{Policy: cp.Source(), Secrets: metas(paths...), Deleted: del, Options: secretdelete.Options{KeepCreate: rng.Intn(2) == 0}})
+		in := secretdelete.Input{Policy: cp.Source(), Secrets: metas(paths...), Deleted: del, Options: secretdelete.Options{KeepCreate: rng.Intn(2) == 0}}
+		// Tick a random subset of what the plain plan offers.
+		for _, e := range secretdelete.Build(in).Empty {
+			if rng.Intn(2) == 0 {
+				in.Options.ClearEmpty = append(in.Options.ClearEmpty, e.Ref())
+			}
+		}
+		ticked += len(in.Options.ClearEmpty)
+		pl := secretdelete.Build(in)
 		if !pl.OK() {
-			t.Fatalf("iteration %d refused a plain narrowing: %+v\n%s", i, pl.Problems, doc)
+			// Ticking a wildcard can widen (for example the approve wildcard that
+			// held back an immediate one). Build must then refuse, never apply.
+			if len(in.Options.ClearEmpty) == 0 {
+				t.Fatalf("iteration %d refused a plain narrowing: %+v\n%s", i, pl.Problems, doc)
+			}
+			for _, p := range pl.Problems {
+				if p.Code != secretdelete.CodeAccessChange {
+					t.Fatalf("iteration %d: unexpected refusal %+v\n%s", i, p, doc)
+				}
+			}
+			refused++
+			continue
 		}
 		for _, e := range pl.Removed {
-			if slices.ContainsFunc([]rune(e.Entry), func(r rune) bool { return r == '*' }) {
+			if strings.Contains(e.Entry, "*") {
 				t.Fatalf("wildcard removed: %+v", e)
 			}
 		}
+		if !pl.Changed {
+			continue
+		}
+		checked++
+		oldC, errs := policy.Compile(in.Policy)
+		if len(errs) > 0 {
+			t.Fatalf("old policy: %v", errs)
+		}
+		newC, errs := policy.Compile(pl.Policy)
+		if len(errs) > 0 {
+			t.Fatalf("iteration %d: edited policy invalid: %v\n%s", i, errs, doc)
+		}
+		all := metas(paths...)
+		for _, name := range []string{"alpha", "beta"} {
+			caller := contract.Caller{Kind: contract.CallerAgent, AgentID: "agt_x", Profile: name, EnrollmentOrigin: true}
+			d := policy.ReachDiff(oldC, newC, caller, all)
+			if len(d.NewlyUsable) > 0 {
+				t.Fatalf("iteration %d: %s gained use: %+v\n%s", i, name, d.NewlyUsable, doc)
+			}
+			for _, tc := range d.TierChanged {
+				if tc.Widened() {
+					t.Fatalf("iteration %d: %s tier widened: %+v\n%s", i, name, tc, doc)
+				}
+			}
+			for _, p := range probe {
+				for _, op := range []contract.SecretOp{contract.SecretOpCreate, contract.SecretOpRotate} {
+					for _, k := range []contract.SecretKind{"", contract.SecretAPIKey} {
+						a := contract.SecretAction{Op: op, Path: p, Kind: k}
+						od, nd := oldC.DecideSecret(caller, a), newC.DecideSecret(caller, a)
+						deniedToAllowed := od.Effect != contract.EffectAllow && nd.Effect == contract.EffectAllow
+						approveToAuto := od.Effect == contract.EffectAllow && od.Activate != contract.ActivateAuto && nd.Effect == contract.EffectAllow && nd.Activate == contract.ActivateAuto
+						if deniedToAllowed || approveToAuto {
+							t.Fatalf("iteration %d: %s %s %s widened %+v -> %+v\n%s", i, name, op, p, od, nd, doc)
+						}
+					}
+				}
+			}
+		}
+	}
+	if checked < 50 || ticked == 0 {
+		t.Fatalf("property test too weak: %d changed plans checked, %d ticks, %d refused", checked, ticked, refused)
 	}
 }

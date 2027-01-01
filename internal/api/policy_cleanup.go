@@ -68,9 +68,18 @@ func (s *Server) auditedSecretPaths(ctx context.Context) (map[string]bool, error
 			seen[p] = true
 		}
 	}
-	for _, action := range []string{"secret.create", "secret.rotate", "secret.reveal", "secret.delete", "secret.activate", "secret.written", "secret.use", "secret.move"} {
+	for _, action := range []string{"secret.create", "secret.rotate", "secret.reveal", "secret.delete", "secret.activate", "secret.written", "secret.use", "secret.move", "secret.transfer_import"} {
 		err := scanAudit(ctx, s.cfg.Store, action, time.Time{}, func(ev contract.Event) {
 			if ev.Decision == "deny" || ev.Decision == "error" {
+				return
+			}
+			if action == "secret.transfer_import" {
+				// Only the path it arrived at: "from" is a path in the other vault.
+				for _, m := range mapsOf(ev.Meta["secrets"]) {
+					if p, _ := m["to"].(string); p != "" {
+						add(p)
+					}
+				}
 				return
 			}
 			if action != "secret.move" {

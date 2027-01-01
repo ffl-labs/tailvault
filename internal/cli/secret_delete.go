@@ -222,6 +222,16 @@ func RunSecretDelete(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(clear) > 0 {
+		// A ticked entry changes the plan (the policy version, the comments note,
+		// which activate settings are cleared): preview again with the selection
+		// and show and apply that plan.
+		withClear := req
+		withClear.ClearEmpty = clear
+		if plan, err = post("/v1/secrets/delete?dry_run=true", withClear, nil); err != nil {
+			return err
+		}
+	}
 	if !*apply || !plan.OK {
 		if err := printDeletePlan(e, plan, clear); err != nil {
 			return err
@@ -265,6 +275,9 @@ func printDeletePlan(e *Env, r bulkDeleteResult, clear []policyEntryRef) error {
 		for _, p := range r.Problems {
 			fmt.Fprintf(w, "  [%s] %s\n", p.Code, clean(p.Detail))
 		}
+	}
+	if r.PolicyVersion > 0 && len(r.PolicyEdits) == 0 {
+		fmt.Fprintf(w, "the policy is saved as version %d (from %d) with the ticked entries removed\n", r.PolicyVersion, r.PolicyVersion-1)
 	}
 	printEntries(w, fmt.Sprintf("policy entries removed with them (policy version %d -> %d)", r.PolicyVersion-1, r.PolicyVersion), r.PolicyEdits)
 	if len(r.ActivateCleared) > 0 {

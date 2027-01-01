@@ -189,6 +189,18 @@ type deletePlan struct {
 	doc []byte             // the edited policy document; nil when the policy does not change
 }
 
+// removedFor is every entry this delete takes out of the policy: the literal
+// entries of the deleted secrets and the ticked wildcard entries.
+func (p deletePlan) removedFor() []secretdelete.Entry {
+	out := append([]secretdelete.Entry{}, p.res.PolicyEdits...)
+	for _, e := range p.res.EmptyEntries {
+		if e.Selected {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // effect reports whether the delete changes the policy.
 func (p deletePlan) effect() bool { return p.doc != nil }
 
@@ -402,9 +414,10 @@ func (s *Server) applyDelete(r *http.Request, op contract.Caller, st policyState
 		if !st.exists {
 			return m
 		}
-		m["entries_removed"] = len(pl.res.PolicyEdits)
+		labels := entryLabels(pl.removedFor(), it.Path)
+		m["entries_removed"] = len(labels)
 		if pl.effect() {
-			m["policy_entries"] = entryLabels(pl.res.PolicyEdits, it.Path)
+			m["policy_entries"] = labels
 			m["from_policy_version"], m["policy_version"] = st.doc.Version, pl.res.PolicyVersion
 		}
 		if pl.res.PlanDigest != "" {

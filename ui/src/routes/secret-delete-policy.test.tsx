@@ -73,6 +73,7 @@ describe('delete: the policy side of the plan', () => {
     const tick = screen.getByTestId('delete-empty-entry') as HTMLInputElement
     expect(tick.checked).toBe(false)
     fireEvent.click(tick)
+    await waitFor(() => expect((screen.getByTestId('delete-apply') as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByTestId('delete-apply'))
     await screen.findByTestId('delete-done')
     expect(applyDeleteSecrets).toHaveBeenCalledTimes(1)
@@ -105,6 +106,36 @@ describe('delete: the policy side of the plan', () => {
     expect(previewDeleteSecrets).toHaveBeenLastCalledWith({ paths: ['team/app/one'], prefixes: [] }, { keepCreate: true })
     expect(screen.getAllByTestId('delete-policy-entry')).toHaveLength(2)
     expect((screen.getByTestId('delete-keep-create') as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('a tick previews again with the ticked entry, shows that plan, and Delete waits for it', async () => {
+    // Nothing literal goes: only the ticked folder entry changes the policy, so only the second plan has a version and the note.
+    const bare = plan({ policy_edits: [], activate_cleared: [], policy_version: undefined, drops_comments: false, notes: [] })
+    const ticked = plan({ policy_edits: [], activate_cleared: ['profile builder create'], policy_version: 9, empty_entries: [{ ...plan().empty_entries![0], selected: true }] })
+    previewDeleteSecrets.mockResolvedValueOnce(bare)
+    mount()
+    await previewIt()
+    expect(screen.queryByTestId('delete-policy-version')).toBeNull()
+    expect(screen.queryByTestId('delete-policy-notes')).toBeNull()
+    let release: (p: SecretBulkDeleteResult) => void = () => {}
+    previewDeleteSecrets.mockReturnValueOnce(new Promise<SecretBulkDeleteResult>((r) => (release = r)))
+    fireEvent.click(screen.getByTestId('delete-empty-entry'))
+    await waitFor(() => expect(previewDeleteSecrets).toHaveBeenCalledTimes(2))
+    expect(previewDeleteSecrets.mock.calls[1]).toEqual([{ paths: ['team/app/one'], prefixes: [] }, { clearEmpty: [{ list: 'use.operator_paths', entry: 'team/app/*', profile: 'builder' }] }])
+    expect((screen.getByTestId('delete-apply') as HTMLButtonElement).disabled).toBe(true)
+    release(ticked)
+    await screen.findByTestId('delete-policy-version')
+    expect(screen.getByTestId('delete-policy-version').textContent).toContain('version 9')
+    expect(screen.getByTestId('delete-activate-cleared').textContent).toContain('profile builder create')
+    expect(screen.getByTestId('delete-policy-notes').textContent).toContain('comments')
+    expect((screen.getByTestId('delete-empty-entry') as HTMLInputElement).checked).toBe(true)
+    await waitFor(() => expect((screen.getByTestId('delete-apply') as HTMLButtonElement).disabled).toBe(false))
+    // Unticking previews again without the entry.
+    previewDeleteSecrets.mockResolvedValueOnce(bare)
+    fireEvent.click(screen.getByTestId('delete-empty-entry'))
+    await waitFor(() => expect(previewDeleteSecrets).toHaveBeenCalledTimes(3))
+    expect(previewDeleteSecrets.mock.calls[2]).toEqual([{ paths: ['team/app/one'], prefixes: [] }])
+    await waitFor(() => expect(screen.queryByTestId('delete-policy-version')).toBeNull())
   })
 
   it('shows nothing extra when the policy does not change', async () => {
