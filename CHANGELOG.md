@@ -15,12 +15,21 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+### Security
+
+- Database driver updated to pgx 5.14.1, which fixes simple-protocol SQL argument sanitising and `verify-ca` host-name
+  checking. The lease store uses the simple protocol.
+- CodeQL action updated to 4.39.7 (fixes exposure of registry tokens passed to `init`).
+
 ### Changed
 
 - The secret use report and the delete preview now name the stored policy
   version they could not read, and still fail rather than report partial use.
 - The folder-transfer import dry run now also names a stored service (one created with `PUT /v1/services`) that points
   at a path as "already referenced by", when no policy service or lease names that path.
+- Dependency updates: tailscale.com 1.106.8, the Tailscale sidecar image 1.106.6 (digest-pinned in every compose file),
+  busybox 1.38.0-musl in the release image, @tanstack/react-router 1.172.1, @vitejs/plugin-react 6.4.0, @types/react 19.3.4,
+  @redocly/cli 2.99.0 and the semantic-pull-request action 6.1.4.
 
 ## [0.3.0] - 2027-01-01
 
