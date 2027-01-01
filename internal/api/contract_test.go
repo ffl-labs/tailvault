@@ -304,6 +304,42 @@ func scenarios() map[string]scenario {
 				jsonCall("POST", "/v1/secrets/delete", "op", 409, map[string]any{"prefixes": []string{"contract/bulk/"}}),
 			}
 		}),
+		"listTrash": agentScen(func(t *testing.T, e *env, _ *agent) []call {
+			return []call{
+				{method: "GET", target: "/v1/secrets/trash", who: "opstale", expect: 200},
+				{method: "GET", target: "/v1/secrets/trash", who: "anon", expect: 401},
+				{method: "GET", target: "/v1/secrets/trash", who: "agent", expect: 0}, // the trash is operator-only
+			}
+		}),
+		"restoreTrash": agentScen(func(t *testing.T, e *env, _ *agent) []call {
+			a := secretFixture(t, e, "contract/trash/a")
+			if err := e.st.TrashSecret(context.Background(), a.ID, contract.TrashInfo{At: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			return []call{
+				jsonCall("POST", "/v1/secrets/trash/restore?dry_run=true", "opstale", 200, map[string]any{"paths": []string{"contract/trash/a"}}),
+				jsonCall("POST", "/v1/secrets/trash/restore?dry_run=true", "opstale", 200, map[string]any{"paths": []string{"contract/trash/missing"}}), // ok:false, 200
+				jsonCall("POST", "/v1/secrets/trash/restore", "opstale", 401, map[string]any{"paths": []string{"contract/trash/a"}}),
+				jsonCall("POST", "/v1/secrets/trash/restore", "op", 400, map[string]any{}),
+				jsonCall("POST", "/v1/secrets/trash/restore", "op", 400, map[string]any{"paths": []string{"contract/trash/a"}}), // no plan_digest
+				jsonCall("POST", "/v1/secrets/trash/restore", "op", 409, map[string]any{"paths": []string{"contract/trash/missing"}, "plan_digest": strings.Repeat("0", 64)}),
+			}
+		}),
+		"destroyTrash": agentScen(func(t *testing.T, e *env, _ *agent) []call {
+			a := secretFixture(t, e, "contract/trash/d")
+			if err := e.st.TrashSecret(context.Background(), a.ID, contract.TrashInfo{At: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			return []call{
+				jsonCall("POST", "/v1/secrets/trash/destroy?dry_run=true", "opstale", 200, map[string]any{"ids": []string{a.ID}}),
+				jsonCall("POST", "/v1/secrets/trash/destroy", "opstale", 401, map[string]any{"ids": []string{a.ID}}),
+				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 400, map[string]any{}),
+				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 400, map[string]any{"prefixes": []string{"contract/trash"}}),
+				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 409, map[string]any{"ids": []string{a.ID, "sec_missing"}}),
+				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 200, map[string]any{"ids": []string{a.ID}}),
+				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 409, map[string]any{"ids": []string{a.ID}}),
+			}
+		}),
 		"cleanupPolicy": agentScen(func(t *testing.T, e *env, _ *agent) []call {
 			secretFixture(t, e, "contract/clean/a")
 			body := map[string]any{"remove": []map[string]any{}}
