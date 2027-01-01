@@ -47,12 +47,15 @@ func (s *Server) trashOn() bool { return s.cfg.TrashRetention > 0 }
 // RemovedEntry is one policy entry that was removed together with a deleted
 // secret, as kept on the trash record.
 type RemovedEntry struct {
-	List          string `json:"list"`
-	Entry         string `json:"entry"`
-	Tier          string `json:"tier,omitempty"`
-	Profile       string `json:"profile,omitempty"`
-	Set           string `json:"set,omitempty"`
-	PolicyVersion int    `json:"policy_version,omitempty"`
+	List    string `json:"list"`
+	Entry   string `json:"entry"`
+	Tier    string `json:"tier,omitempty"`
+	Profile string `json:"profile,omitempty"`
+	Set     string `json:"set,omitempty"`
+	// Profiles are the profiles the entry applied to when it was removed: the
+	// profile itself, or every profile that used the set.
+	Profiles      []string `json:"profiles,omitempty"`
+	PolicyVersion int      `json:"policy_version,omitempty"`
 	// Selected and Unavailable are set on a restore preview only: the entry is
 	// ticked to be put back, or cannot be put back for the reason given.
 	Selected    bool   `json:"selected,omitempty"`
@@ -66,7 +69,11 @@ func removedEntriesJSON(es []secretdelete.Entry, path string, policyVersion int)
 		if !slices.Contains(e.Paths, path) {
 			continue
 		}
-		out = append(out, RemovedEntry{List: e.List, Entry: e.Entry, Tier: e.Tier, Profile: e.Profile, Set: e.Set, PolicyVersion: policyVersion})
+		ps := slices.Clone(e.Profiles)
+		if len(ps) == 0 && e.Profile != "" {
+			ps = []string{e.Profile}
+		}
+		out = append(out, RemovedEntry{List: e.List, Entry: e.Entry, Tier: e.Tier, Profile: e.Profile, Set: e.Set, Profiles: ps, PolicyVersion: policyVersion})
 	}
 	b, err := json.Marshal(out)
 	if err != nil {

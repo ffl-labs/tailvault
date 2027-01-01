@@ -56,7 +56,8 @@ surfaces, which may be breaking).
   policy entries removed with the secret are listed in the preview and come back only if ticked (`--regrant ENTRY`), in
   the same transaction and policy version, with the policy `If-Match`, the reach check and the `protected_immediate`
   and `wide_reach` acknowledgements; one whose profile or set is gone, or under `restricted/`, cannot be ticked. A ticked
-  entry that would allow immediate use is refused unless the approval entry that covered the same path is ticked too, and
+  entry that would allow immediate use is refused unless the approval entry that covered the same path is ticked too
+  (judged from what applied at delete time, so an approval from a set that is gone or no longer used still counts), and
   a ticked rotate entry on an operator's secret shows the same agent-write warning as a create. **Destroy
   now** (`tailvault secret trash destroy`, and `--destroy` or `destroy: true` on the delete) removes a secret for good and
   truncates the write-ahead log; its real run needs the `plan_digest` of the preview, so a copy trashed after the preview

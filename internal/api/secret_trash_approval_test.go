@@ -289,3 +289,68 @@ func TestRestoreReplansInsideTheTransaction(t *testing.T) {
 		})
 	}
 }
+
+// wantRefusedWithoutTickFix checks that the preview refuses an immediate-only
+// tick and tells the operator to untick it rather than to tick an approval
+// entry that cannot bring the approval back.
+func wantRefusedWithoutTickFix(t *testing.T, e *senv, path string, ticks ...map[string]any) {
+	t.Helper()
+	body := restoreBody(path, ticks...)
+	pre := e.restorePreview(body)
+	if pre.OK || pre.PlanDigest != "" || len(pre.Problems) == 0 {
+		t.Fatalf("the tick was accepted: %+v", pre)
+	}
+	d := pre.Problems[0].Detail
+	if !strings.Contains(d, "no approval") || !strings.Contains(d, "untick the entry that allows immediate use") ||
+		!strings.Contains(d, "access page") || strings.Contains(d, "tick the approval entry too") {
+		t.Fatalf("wording: %s", d)
+	}
+	if rec := e.restoreWith(body, pre); rec.Code != 400 && rec.Code != 409 {
+		t.Fatalf("applying a refused plan: %d %s", rec.Code, rec.Body)
+	}
+	if e.secretExists(path) {
+		t.Fatal("a refused restore restored")
+	}
+}
+
+const approvalUseSet = `use: { paths: ["agents/builder/**"], operator_paths: ["team/app/one"], sets: [shared] }`
+const approvalUseNoSet = `use: { paths: ["agents/builder/**"], operator_paths: ["team/app/one"] }`
+
+// The approval came from a set that the policy no longer has, or that the
+// profile no longer uses: what applied when the secret was deleted decides.
+func TestRestoreRefusesAnImmediateTickWhenTheApprovalCameFromASetThatIsGone(t *testing.T) {
+	newEnv := func(t *testing.T) *senv {
+		e := approvalEnv(t, approvalUseSet, `    approve_operator_paths: ["team/app/one"]`, "team/app/one")
+		deleteOne(t, e, "team/app/one")
+		return e
+	}
+	imm := tick("use.operator_paths", "team/app/one", "builder")
+	t.Run("set removed from the policy", func(t *testing.T) {
+		e := newEnv(t)
+		e.applyApprovalPolicy(approvalBase, "")
+		wantRefusedWithoutTickFix(t, e, "team/app/one", imm)
+	})
+	t.Run("set kept but the profile no longer uses it", func(t *testing.T) {
+		e := newEnv(t)
+		e.applyApprovalPolicy(approvalBase, `    operator_paths: ["team/app/other"]`)
+		wantRefusedWithoutTickFix(t, e, "team/app/one", imm)
+	})
+	t.Run("a profile that never used the set is not refused", func(t *testing.T) {
+		e := approvalEnv(t, approvalUseNoSet, `    approve_operator_paths: ["team/app/one"]`, "team/app/one")
+		// Only the other profile uses the set, so only it needed the approval.
+		p := strings.Replace(e.policyText(), "    allow_reveal: true\n", "    allow_reveal: true\n    secrets:\n      use: { sets: [shared] }\n", 1)
+		if rec := e.putPolicy(strings.NewReader(p)); rec.Code != 200 {
+			t.Fatalf("policy: %d %s", rec.Code, rec.Body)
+		}
+		deleteOne(t, e, "team/app/one")
+		pre := e.restorePreview(restoreBody("team/app/one", imm))
+		for _, pr := range pre.Problems {
+			if strings.Contains(pr.Detail, "no approval") && strings.Contains(pr.Detail, "profile builder") {
+				t.Fatalf("builder was refused for a set it never used: %+v", pr)
+			}
+		}
+		if !pre.OK {
+			t.Fatalf("preview: %+v", pre)
+		}
+	})
+}

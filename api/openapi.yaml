@@ -3939,6 +3939,7 @@ components:
         tier: { type: string }
         profile: { type: string }
         set: { type: string }
+        profiles: { type: array, items: { type: string }, description: 'The profiles the entry applied to when it was removed (the profile, or every profile that used the set).' }
         policy_version: { type: integer, description: The policy version the entry was removed in. }
         selected: { type: boolean, description: 'On a restore preview: the entry is ticked to be put back.' }
         unavailable: { type: string, description: 'On a restore preview: why the entry cannot be put back (its profile or set is gone, it is under `restricted/`, or the policy already has it). It cannot be ticked.' }

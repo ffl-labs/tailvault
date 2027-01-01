@@ -692,8 +692,11 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
     the typed count (CLI: `--acknowledge FLAG`, `--confirm-count N`). Nothing is put back without a tick. A ticked entry that
     would allow immediate use is refused while the entry that used to put the same path behind an approval (on the
     profile or in a set it uses) is not ticked too, so a partial tick cannot bring access back with less approval than it
-    had; the console ticks the approval entry along with the immediate one, and the CLI prints the refusal. Ticking only
-    the approval entry is allowed. When a ticked rotate entry would let agents write new versions over a restored
+    had; the console ticks the approval entry along with the immediate one, and the CLI prints the refusal. What counts
+    is what applied when the secret was deleted, which each stored entry records (the profiles it applied to): an
+    approval that came from a secret set that has since been removed, or that the profile no longer uses, still blocks
+    the immediate tick. The refusal then says to untick the immediate entry and grant access from the access page,
+    because ticking the approval entry would not bring the approval back. Ticking only the approval entry is allowed. When a ticked rotate entry would let agents write new versions over a restored
     operator secret, the preview says so. Wildcard and
     folder entries that still cover the path apply as they would to a new secret there.
   - **Destroy now** (console and `tailvault secret trash destroy PATH|FOLDER/ ... [--apply]`; API

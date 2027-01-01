@@ -505,29 +505,34 @@ func approvalGaps(st policyState, ticked []secretdelete.Ref, after *policy.Compi
 		for i, m := range restored {
 			ra := policy.Reach(after, caller, []secretwrite.SecretMeta{m})
 			rf := policy.Reach(full, caller, []secretwrite.SecretMeta{m})
-			if len(ra) == 0 || len(rf) == 0 || ra[0].Tier != secretwrite.TierImmediate || rf[0].Tier != secretwrite.TierAsk {
+			if len(ra) == 0 || ra[0].Tier != secretwrite.TierImmediate {
 				continue
 			}
+			// What applied at delete time comes from the record, not from the
+			// current policy: the set may be gone or no longer used.
 			var names []string
-			offered := false
+			unticked := false
 			for _, e := range items[i].RemovedEntries {
 				if e.List != secretdelete.ListUseApproveOperator && e.List != secretdelete.SetApproveOperator {
 					continue
 				}
-				if slices.Contains(ticked, e.ref()) {
+				if !slices.Contains(e.Profiles, name) && !(len(e.Profiles) == 0 && e.Profile == name) {
 					continue
 				}
 				names = append(names, e.List+" "+e.Entry)
-				offered = offered || e.Unavailable == ""
+				unticked = unticked || (e.Unavailable == "" && !slices.Contains(ticked, e.ref()))
 			}
-			detail := "profile " + name + " would use " + m.Path + " with no approval, but it needed one before the delete"
-			if len(names) > 0 {
-				detail += " (removed entry " + strings.Join(names, ", ") + ")"
+			if len(names) == 0 {
+				continue
 			}
+			// Tick-to-fix is offered only when putting every entry back
+			// really restores the approval for this profile.
+			offered := unticked && len(rf) > 0 && rf[0].Tier == secretwrite.TierAsk
+			detail := "profile " + name + " would use " + m.Path + " with no approval, but it needed one before the delete (removed entry " + strings.Join(names, ", ") + ")"
 			if offered {
 				detail += "; tick the approval entry too"
 			} else {
-				detail += "; that approval entry cannot be put back, so untick the entry that allows immediate use"
+				detail += "; ticking the approval entry would not bring the approval back for this profile, so untick the entry that allows immediate use and grant access from the access page"
 			}
 			probs = append(probs, BulkDeleteProblem{Path: m.Path, Code: string(contract.CodeConflict), Detail: detail})
 		}
