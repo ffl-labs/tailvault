@@ -1017,18 +1017,37 @@ func (s *Server) putService(w http.ResponseWriter, r *http.Request) {
 	}
 	id := ""
 	var created time.Time
-	if old, err := s.cfg.Store.GetServiceByName(r.Context(), name); err == nil {
+	old, oldErr := s.cfg.Store.GetServiceByName(r.Context(), name)
+	if oldErr == nil {
 		id, created = old.ID, old.CreatedAt
+	} else if !errors.Is(oldErr, contract.ErrNotFound) {
+		fail(w, storeErr(oldErr, "service"))
+		return
 	}
 	if id == "" {
 		id, created = newID("svc"), s.clock.Now().UTC()
 	}
 	sec, _ := s.cfg.Store.GetSecretByPath(r.Context(), in.Secret)
+	meta := map[string]any{"upstream": in.Upstream, "secret": in.Secret, "secret_id": sec.ID, "secret_path": in.Secret}
+	changesSecret := oldErr != nil || old.SecretID != sec.ID || old.Spec.Secret != in.Secret
+	if oldErr == nil && changesSecret {
+		meta["previous_secret_id"], meta["previous_secret_path"] = old.SecretID, old.Spec.Secret
+	}
+	// Which secret a service names is what keeps that secret out of the idle
+	// list, so a change of secret is audited first and refused if that fails.
+	if changesSecret {
+		if err := s.auditOpStrict(r, op, "service.upsert", "service "+name, meta); err != nil {
+			fail(w, contract.NewProblem(contract.CodeInternal, "audit log unavailable; service not changed"))
+			return
+		}
+	}
 	if err := s.cfg.Store.UpsertService(r.Context(), contract.ServiceRecord{ID: id, Name: name, Spec: spec, SecretID: sec.ID, CreatedAt: created}); err != nil {
 		fail(w, storeErr(err, "service"))
 		return
 	}
-	s.auditOp(r, op, "service.upsert", "service "+name, map[string]any{"upstream": in.Upstream, "secret": in.Secret, "secret_id": sec.ID, "secret_path": in.Secret})
+	if !changesSecret {
+		s.auditOp(r, op, "service.upsert", "service "+name, meta)
+	}
 	writeJSON(w, http.StatusOK, spec)
 }
 
@@ -1039,15 +1058,22 @@ func (s *Server) deleteService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
-	var meta map[string]any
-	if old, err := s.cfg.Store.GetServiceByName(r.Context(), name); err == nil {
-		meta = map[string]any{"secret_id": old.SecretID, "secret_path": old.Spec.Secret}
+	old, err := s.cfg.Store.GetServiceByName(r.Context(), name)
+	if err != nil {
+		fail(w, storeErr(err, "service"))
+		return
+	}
+	// The removal names the secret the service read, which keeps that secret
+	// out of the idle list: audit first, and refuse the delete if that fails.
+	meta := map[string]any{"secret_id": old.SecretID, "secret_path": old.Spec.Secret}
+	if err := s.auditOpStrict(r, op, "service.delete", "service "+name, meta); err != nil {
+		fail(w, contract.NewProblem(contract.CodeInternal, "audit log unavailable; service not deleted"))
+		return
 	}
 	if err := s.cfg.Store.DeleteService(r.Context(), name); err != nil {
 		fail(w, storeErr(err, "service"))
 		return
 	}
-	s.auditOp(r, op, "service.delete", "service "+name, meta)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1055,12 +1081,19 @@ func (s *Server) deleteService(w http.ResponseWriter, r *http.Request) {
 // mutations whose effect is already committed; reveal, policy apply and
 // export audit first and fail closed instead.
 func (s *Server) auditOp(r *http.Request, op contract.Caller, action, target string, meta map[string]any) {
-	if _, err := s.cfg.Audit.Append(r.Context(), contract.Event{
-		TS: s.clock.Now().UTC(), ActorType: contract.ActorOperator, ActorID: op.OperatorID, NodeID: op.NodeID,
-		Action: action, Target: target, Decision: "allow", Meta: meta,
-	}); err != nil {
+	if err := s.auditOpStrict(r, op, action, target, meta); err != nil {
 		s.log.Error("api: audit append failed", "action", action, "err", err)
 	}
+}
+
+// auditOpStrict records an operator action and returns the append error, for
+// callers that must not go ahead without the record.
+func (s *Server) auditOpStrict(r *http.Request, op contract.Caller, action, target string, meta map[string]any) error {
+	_, err := s.cfg.Audit.Append(r.Context(), contract.Event{
+		TS: s.clock.Now().UTC(), ActorType: contract.ActorOperator, ActorID: op.OperatorID, NodeID: op.NodeID,
+		Action: action, Target: target, Decision: "allow", Meta: meta,
+	})
+	return err
 }
 
 func zeroBytes(b []byte) {

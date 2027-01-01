@@ -1118,7 +1118,7 @@ export function createAdmin(h) {
       // github/pat-acme was used 3 days ago; every other secret has no recorded use.
       const secrets = st.secrets.map((s) => {
         const u = s.id === 'sec_gh' ? { last_used_at: iso(-259_200_000), last_used_by: 'agent-a', last_used_via: 'run', uses_90d: 12 } : { uses_90d: 0 }
-        return { id: s.id, path: s.path, ...u, referenced_by: [], idle: !u.last_used_at }
+        return { id: s.id, path: s.path, ...u, referenced_by: [], earlier_references: [], idle: !u.last_used_at }
       })
       return send(res, 200, { audit_since: iso(-200 * 86_400_000), idle_days: 90, covers_idle_window: true, secrets })
     }

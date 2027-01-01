@@ -301,6 +301,7 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
         <p className="text-sm" data-testid="secret-last-used">{lastUsedText(use, useReport)}</p>
         {use && use.uses_90d > 0 && <p className="mt-1 text-xs text-muted">{use.uses_90d} {use.uses_90d === 1 ? 'use' : 'uses'} in the last 90 days{use.last_used_via === 'reveal' ? ' (a reveal by an operator counts as use)' : ''}.</p>}
         {use && use.referenced_by.length > 0 && <p className="mt-1 text-xs text-muted" data-testid="secret-used-by-service">Used by a service: a service or lease reads it through the broker, and that use is not recorded per secret, so it is never listed as unused.</p>}
+        {use && use.earlier_references.length > 0 && <p className="mt-1 text-xs text-muted" data-testid="secret-earlier-reference">Referenced earlier in this period by {use.earlier_references.join(', ')}, which no longer does, so it is not listed as unused.</p>}
       </section>
       <section>
         <h3 className="mb-2 text-sm font-medium">Services that reference this secret</h3>

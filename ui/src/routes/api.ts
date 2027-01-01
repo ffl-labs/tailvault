@@ -84,6 +84,8 @@ export interface SecretUse {
   uses_90d: number
   /** Services and leases that name the secret; their use is not attributed to it, so it is never idle. */
   referenced_by: string[]
+  /** Services and leases that named it earlier in the window but no longer do; they also keep it out of the idle list. */
+  earlier_references: string[]
   idle: boolean
 }
 export interface SecretUseReport { audit_since?: string; idle_days: number; covers_idle_window: boolean; secrets: SecretUse[] }

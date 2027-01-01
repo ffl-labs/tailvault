@@ -62,6 +62,10 @@ type SecretUse struct {
 	// ReferencedBy names the services and leases that reference the secret. Their
 	// use is not attributed to the secret, so such a secret is never idle.
 	ReferencedBy []string `json:"referenced_by"`
+	// EarlierReferences names services and leases that referenced the secret at
+	// some time in the window but no longer do. They also keep it out of the
+	// idle list.
+	EarlierReferences []string `json:"earlier_references"`
 	// Idle: no counted use within IdleDays, not referenced, and older than IdleDays.
 	Idle bool `json:"idle"`
 }
@@ -112,7 +116,7 @@ func (s *Server) listSecretUse(w http.ResponseWriter, r *http.Request) {
 		if u == nil {
 			continue
 		}
-		u.Idle = len(u.ReferencedBy) == 0 && !sec.CreatedAt.After(now.AddDate(0, 0, -idleDays)) &&
+		u.Idle = len(u.ReferencedBy) == 0 && len(u.EarlierReferences) == 0 && !sec.CreatedAt.After(now.AddDate(0, 0, -idleDays)) &&
 			!usedSince(idx.times[sec.ID], now.AddDate(0, 0, -idleDays))
 		if onlyIdle && !u.Idle {
 			continue
@@ -152,15 +156,11 @@ func (s *Server) buildUseIndex(r *http.Request, now time.Time, keepDays int) (*u
 		look = useWindowDays
 	}
 	since := now.AddDate(0, 0, -look)
-	refs, err := s.secretReferences(r, secs, since)
-	if err != nil {
-		return nil, nil, err
-	}
 	idx := &useIndex{byID: make(map[string]*SecretUse, len(secs)), times: map[string][]time.Time{}}
 	byID := make(map[string]contract.Secret, len(secs))
 	for _, sec := range secs {
 		byID[sec.ID] = sec
-		idx.byID[sec.ID] = &SecretUse{ID: sec.ID, Path: sec.Path, ReferencedBy: nonNil(refs[sec.Path])}
+		idx.byID[sec.ID] = &SecretUse{ID: sec.ID, Path: sec.Path, ReferencedBy: []string{}, EarlierReferences: []string{}}
 	}
 	if first, err := s.cfg.Store.ListAuditEvents(ctx, contract.AuditFilter{Limit: 1}); err != nil {
 		return nil, nil, storeErr(err, "audit")
@@ -242,6 +242,24 @@ func (s *Server) buildUseIndex(r *http.Request, now time.Time, keepDays int) (*u
 			}
 		}
 		return ""
+	}
+
+	// ownersIn lists the secrets that held path at any time in [from, to).
+	ownersIn := func(path string, from, to time.Time) []string {
+		var ids []string
+		for _, sp := range spans[path] {
+			if sp.from.Before(to) && (sp.to.IsZero() || sp.to.After(from)) && !slices.Contains(ids, sp.id) {
+				ids = append(ids, sp.id)
+			}
+		}
+		return ids
+	}
+	cur, earlier, err := s.secretReferences(ctx, secs, refScope{since: since, now: now, owner: owner, ownersIn: ownersIn})
+	if err != nil {
+		return nil, nil, err
+	}
+	for id, u := range idx.byID {
+		u.ReferencedBy, u.EarlierReferences = nonNil(cur[id]), nonNil(earlier[id])
 	}
 
 	win := now.AddDate(0, 0, -useWindowDays)
@@ -364,83 +382,189 @@ func mapsOf(v any) []map[string]any {
 	return nil
 }
 
-// secretReferences maps a secret path to every service and lease that names it
-// now, or named it at any time since `since`: the active policy, stored
-// services, earlier policy versions applied in the window (and the one in
-// effect when it began), and stored services changed or removed in the window
-// (recorded in the service.upsert and service.delete audit events). A stored
+// refScope is what secretReferences needs from the path history.
+type refScope struct {
+	since, now time.Time
+	// owner is the secret that held path at ts ("" when none).
+	owner func(path string, ts time.Time) string
+	// ownersIn lists the secrets that held path at any time in [from, to).
+	ownersIn func(path string, from, to time.Time) []string
+}
+
+const maxPolicyDocsScan = 100000
+
+// policyDocsSince returns the stored policy versions, newest first, down to and
+// including the version in effect at since. The store lists by count, so the
+// request grows until a version from before since is seen or the versions run
+// out. A vault whose versions all fall inside the window is complete; only a
+// list cut off by the cap is an error, because a missing version could hide a
+// reference.
+func (s *Server) policyDocsSince(ctx context.Context, since time.Time) ([]contract.PolicyDoc, error) {
+	for limit := 256; ; limit *= 4 {
+		docs, err := s.cfg.Store.ListPolicyDocs(ctx, limit)
+		if err != nil {
+			return nil, storeErr(err, "policy")
+		}
+		if len(docs) < limit {
+			return docs, nil // every version
+		}
+		for _, d := range docs {
+			if d.AppliedAt.Before(since) {
+				return docs, nil
+			}
+		}
+		if limit >= maxPolicyDocsScan {
+			return nil, contract.NewProblem(contract.CodeInternal, "the policy history is too long to read; use is not reported")
+		}
+	}
+}
+
+// secretReferences returns, per secret id, the services and leases that name it
+// now (cur) and those that named it at some time since sc.since but no longer do
+// (earlier). Current: the active policy and stored services. Earlier: stored
+// policy versions applied in the window (and the one in effect when it began),
+// and stored services as recorded by service.upsert / service.delete audit
+// events (the last one before the window, and every one inside it, including
+// the secret a service was switched away from). Paths named by an earlier
+// version or event are resolved to the secret that held them then. A stored
 // service removed before those events carried the secret cannot be known. An
 // error is returned rather than a partial answer, because a missing reference
 // would make a secret look idle.
-func (s *Server) secretReferences(r *http.Request, secs []contract.Secret, since time.Time) (map[string][]string, error) {
-	ctx := r.Context()
-	out := map[string][]string{}
-	add := func(path, what string) {
-		if path != "" && !slices.Contains(out[path], what) {
-			out[path] = append(out[path], what)
+func (s *Server) secretReferences(ctx context.Context, secs []contract.Secret, sc refScope) (cur, earlier map[string][]string, err error) {
+	byID := make(map[string]bool, len(secs))
+	idByPath := make(map[string]string, len(secs))
+	for _, sec := range secs {
+		byID[sec.ID] = true
+		idByPath[sec.Path] = sec.ID
+	}
+	add := func(m map[string][]string, id, what string) {
+		if id != "" && byID[id] && !slices.Contains(m[id], what) {
+			m[id] = append(m[id], what)
 		}
 	}
-	addPolicy := func(pol contract.Policy, suffix string) {
-		addOnce := func(path, what string) {
-			if suffix == "" || !slices.Contains(out[path], what) {
-				add(path, what+suffix) // an earlier version adds nothing the current one already names
-			}
-		}
+	cur, past := map[string][]string{}, map[string][]string{}
+
+	addPolicy := func(pol contract.Policy, fn func(path, what string)) {
 		for name, svc := range pol.Services {
-			addOnce(svc.Secret, "service "+name)
+			fn(svc.Secret, "service "+name)
 		}
 		for pn, prof := range pol.Profiles {
 			for ln, l := range prof.Leases {
-				addOnce(l.Secret, "lease "+ln+" of profile "+pn)
+				fn(l.Secret, "lease "+ln+" of profile "+pn)
 			}
 		}
 	}
-	addPolicy(s.cfg.Policy.Current(), "")
+	addPolicy(s.cfg.Policy.Current(), func(path, what string) { add(cur, idByPath[path], what) })
 	recs, err := s.cfg.Store.ListServices(ctx)
 	if err != nil {
-		return nil, storeErr(err, "service")
+		return nil, nil, storeErr(err, "service")
 	}
 	for _, rec := range recs {
-		add(rec.Spec.Secret, "service "+rec.Name)
+		id := rec.SecretID
+		if !byID[id] {
+			id = idByPath[rec.Spec.Secret]
+		}
+		add(cur, id, "service "+rec.Name)
 	}
-	docs, err := s.cfg.Store.ListPolicyDocs(ctx, 1000) // newest first
+
+	// Earlier policy versions: each named path is resolved to the secrets that
+	// held it while that version was in effect (within the window).
+	docs, err := s.policyDocsSince(ctx, sc.since)
 	if err != nil {
-		return nil, storeErr(err, "policy")
+		return nil, nil, err
 	}
-	for _, d := range docs {
+	for i, d := range docs {
+		to := sc.now
+		if i > 0 {
+			to = docs[i-1].AppliedAt
+		}
+		if !to.After(sc.since) {
+			break // in effect before the window and replaced before it began
+		}
 		pol, _, errs := policy.ParseStored(d.YAML)
 		if len(errs) > 0 {
-			return nil, contract.NewProblem(contract.CodeInternal, "a stored policy version could not be read")
+			return nil, nil, contract.NewProblem(contract.CodeInternal, "a stored policy version could not be read")
 		}
-		addPolicy(pol, " (earlier policy)")
-		if d.AppliedAt.Before(since) {
-			break // this one was in effect when the window began; older ones were not
+		from := d.AppliedAt
+		if from.Before(sc.since) {
+			from = sc.since
 		}
+		addPolicy(pol, func(path, what string) {
+			for _, id := range sc.ownersIn(path, from, to) {
+				add(past, id, what)
+			}
+		})
 	}
-	pathOf := make(map[string]string, len(secs))
-	for _, sec := range secs {
-		pathOf[sec.ID] = sec.Path
+
+	// Stored services: the audit events name the secret on every save and removal.
+	type svcEv struct {
+		seq    int64
+		ts     time.Time
+		name   string
+		upsert bool
+		ids    []string
 	}
+	var evs []svcEv
 	for _, action := range []string{"service.upsert", "service.delete"} {
-		err := scanAudit(ctx, s.cfg.Store, action, since, func(ev contract.Event) {
-			name := strings.TrimPrefix(ev.Target, "service ")
-			path, _ := ev.Meta["secret_path"].(string)
-			if id, _ := ev.Meta["secret_id"].(string); pathOf[id] != "" {
-				path = pathOf[id] // follows a move
+		err := scanAudit(ctx, s.cfg.Store, action, time.Time{}, func(ev contract.Event) {
+			e := svcEv{seq: ev.Seq, ts: ev.TS, name: strings.TrimPrefix(ev.Target, "service "), upsert: action == "service.upsert"}
+			resolve := func(idKey, pathKey, legacyKey string) {
+				if id, _ := ev.Meta[idKey].(string); id != "" && byID[id] {
+					e.ids = append(e.ids, id)
+					return
+				}
+				path, _ := ev.Meta[pathKey].(string)
+				if path == "" && legacyKey != "" {
+					path, _ = ev.Meta[legacyKey].(string) // older upsert events
+				}
+				if id := sc.owner(path, ev.TS); id != "" {
+					e.ids = append(e.ids, id)
+				}
 			}
-			if path == "" {
-				path, _ = ev.Meta["secret"].(string) // older upsert events
+			resolve("secret_id", "secret_path", "secret")
+			if _, ok := ev.Meta["previous_secret_id"]; ok || ev.Meta["previous_secret_path"] != nil {
+				resolve("previous_secret_id", "previous_secret_path", "")
 			}
-			add(path, "service "+name+" (changed or removed in the window)")
+			evs = append(evs, e)
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	for p := range out {
-		slices.Sort(out[p])
+	sort.Slice(evs, func(i, j int) bool { return evs[i].seq < evs[j].seq })
+	atStart := map[string]svcEv{} // last event per service before the window
+	for _, e := range evs {
+		if e.ts.Before(sc.since) {
+			atStart[e.name] = e
+			continue
+		}
+		for _, id := range e.ids {
+			add(past, id, "service "+e.name)
+		}
 	}
-	return out, nil
+	for name, e := range atStart {
+		if e.upsert { // a delete before the window leaves nothing in effect
+			for _, id := range e.ids {
+				add(past, id, "service "+name)
+			}
+		}
+	}
+
+	earlier = map[string][]string{}
+	for id, whats := range past {
+		for _, w := range whats {
+			if !slices.Contains(cur[id], w) {
+				add(earlier, id, w)
+			}
+		}
+	}
+	for id := range cur {
+		slices.Sort(cur[id])
+	}
+	for id := range earlier {
+		slices.Sort(earlier[id])
+	}
+	return cur, earlier, nil
 }
 
 // annotateDeleteUse adds last use, the profiles that can reach each secret and

@@ -3,7 +3,7 @@ import type { SecretUse, SecretUseReport } from './api'
 import { idlePaths, lastUsedText, noUseText } from './secret-use-model'
 
 const report = (over: Partial<SecretUseReport> = {}): SecretUseReport => ({ audit_since: '2026-01-05T10:00:00Z', idle_days: 90, covers_idle_window: true, secrets: [], ...over })
-const use = (over: Partial<SecretUse> = {}): SecretUse => ({ id: 'sec_1', path: 'a/b', uses_90d: 0, referenced_by: [], idle: false, ...over })
+const use = (over: Partial<SecretUse> = {}): SecretUse => ({ id: 'sec_1', path: 'a/b', uses_90d: 0, referenced_by: [], earlier_references: [], idle: false, ...over })
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
 
 describe('lastUsedText', () => {
@@ -23,6 +23,10 @@ describe('lastUsedText', () => {
 describe('idlePaths', () => {
   it('never keeps a secret that a service or lease references', () => {
     const r = report({ secrets: [use({ path: 'idle/a', idle: true }), use({ id: 'sec_2', path: 'svc/b', idle: true, referenced_by: ['service x'] }), use({ id: 'sec_3', path: 'busy/c' })] })
+    expect([...idlePaths(r)]).toEqual(['idle/a'])
+  })
+  it('never keeps a secret that a service or lease referenced earlier in the period', () => {
+    const r = report({ secrets: [use({ path: 'idle/a', idle: true }), use({ id: 'sec_2', path: 'old/b', idle: true, earlier_references: ['service x'] })] })
     expect([...idlePaths(r)]).toEqual(['idle/a'])
   })
 })

@@ -114,4 +114,17 @@ describe('delete preview warnings', () => {
     expect(screen.queryByTestId('delete-preview-error')).toBeNull()
     expect((screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement).disabled).toBe(false)
   })
+
+  it('labels a reference that is only historical as earlier, not as current', () => {
+    const secret = { id: 'sec_1', path: 'old/a', kind: 'api_key' as const, current_version: 0, created_at: new Date().toISOString(), rotated_at: new Date().toISOString() }
+    const use = { id: 'sec_1', path: 'old/a', uses_90d: 0, referenced_by: [], earlier_references: ['service gone'], idle: false }
+    render(
+      <QueryClientProvider client={client()}>
+        <Detail secret={secret} usedBy={[]} use={use} />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByTestId('secret-earlier-reference').textContent).toContain('service gone')
+    expect(screen.queryByTestId('secret-used-by-service')).toBeNull()
+    expect(screen.getByText('No service references this secret.')).toBeTruthy()
+  })
 })

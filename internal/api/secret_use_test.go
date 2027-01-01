@@ -344,7 +344,7 @@ func TestSecretUseKeepsASecretWhoseLeaseWasRemovedInTheWindow(t *testing.T) {
 	if rec := e.putPolicy(strings.NewReader(p)); rec.Code != 200 {
 		t.Fatalf("apply: %d %s", rec.Code, rec.Body)
 	}
-	if u := findUse(e.useReport(""), "smtp/pass"); u == nil || u.Idle || len(u.ReferencedBy) == 0 {
+	if u := findUse(e.useReport(""), "smtp/pass"); u == nil || u.Idle || len(u.EarlierReferences) == 0 {
 		t.Fatalf("a lease removed today still counts: %+v", u)
 	}
 	e.advance(100 * 24 * time.Hour)
@@ -378,5 +378,179 @@ func TestSecretUseNamesARevokedAgent(t *testing.T) {
 	u := findUse(e.useReport(""), "smtp/pass")
 	if u == nil || u.LastUsedBy != "t" {
 		t.Fatalf("a revoked agent must still be named: %+v", u)
+	}
+}
+
+func (e *senv) withoutLease() {
+	e.t.Helper()
+	p := strings.Replace(secretsPolicy(spo{}), "      legacy-smtp:  { mode: static, secret: smtp/pass, ttl: 15m, approve: true }\n", "", 1)
+	if rec := e.putPolicy(strings.NewReader(p)); rec.Code != 200 {
+		e.t.Fatalf("apply: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSecretUseKeepsASecretWhoseServiceSwitchedAway(t *testing.T) {
+	e := moveEnv(t)
+	e.bulkSecret("svc/a")
+	e.bulkSecret("svc/b")
+	e.advance(100 * 24 * time.Hour)
+	e.putStoredService("s", "svc/a")
+	e.advance(99 * 24 * time.Hour) // the first save is now outside the window
+	e.putStoredService("s", "svc/b")
+	evs := e.auditEvents("service.upsert")
+	last := evs[len(evs)-1]
+	if last.Meta["previous_secret_path"] != "svc/a" || last.Meta["previous_secret_id"] != e.mustSecret("svc/a").ID {
+		t.Fatalf("the switch must record the previous secret: %+v", last.Meta)
+	}
+	rep := e.useReport("?idle_days=90")
+	if findUse(rep, "svc/a") != nil {
+		t.Fatal("a secret a service read until today must not be idle")
+	}
+	if u := findUse(e.useReport(""), "svc/a"); u == nil || len(u.ReferencedBy) != 0 || len(u.EarlierReferences) != 1 {
+		t.Fatalf("the old secret must carry an earlier reference: %+v", u)
+	}
+	if u := findUse(e.useReport(""), "svc/b"); u == nil || len(u.ReferencedBy) != 1 || len(u.EarlierReferences) != 0 {
+		t.Fatalf("a current service is listed once: %+v", u)
+	}
+}
+
+// Events written before the secret was recorded name the secret only by path.
+func TestSecretUseReadsServiceEventsFromBeforeTheWindow(t *testing.T) {
+	e := moveEnv(t)
+	e.bulkSecret("old/stored")
+	e.bulkSecret("old/other")
+	e.advance(100 * 24 * time.Hour)
+	svc := func(path string) map[string]any { return map[string]any{"secret": path} }
+	ev := func(action string, ts time.Time, meta map[string]any) {
+		e.t.Helper()
+		if _, err := e.audit.Append(context.Background(), contract.Event{TS: ts, ActorType: contract.ActorOperator, ActorID: "op", Action: action, Target: "service legacy", Decision: "allow", Meta: meta}); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	ev("service.upsert", e.clk.Now().Add(-95*24*time.Hour), svc("old/stored")) // last save before the window
+	ev("service.upsert", e.clk.Now().Add(-5*24*time.Hour), svc("old/other"))   // switched inside it
+	rep := e.useReport("?idle_days=90")
+	if findUse(rep, "old/stored") != nil || findUse(rep, "old/other") != nil {
+		t.Fatalf("both secrets were read through the service in the window: %+v", rep.Secrets)
+	}
+	// A removal before the window leaves nothing in effect.
+	ev("service.delete", e.clk.Now().Add(-93*24*time.Hour), nil)
+	if findUse(e.useReport("?idle_days=90"), "old/stored") == nil {
+		t.Fatal("a service deleted before the window no longer holds the secret")
+	}
+}
+
+func TestSecretUseFollowsAMoveForARemovedLease(t *testing.T) {
+	e := moveEnv(t)
+	e.advance(200 * 24 * time.Hour)
+	e.withoutLease()
+	zero := 0
+	moves := []moveSpec{mvSpec("smtp/pass", "mail/smtp/PASS")}
+	pre := e.preview(moves, &zero)
+	if rec := e.applyMove(moves, &zero, pre); rec.Code != 200 {
+		t.Fatalf("move: %d %s", rec.Code, rec.Body)
+	}
+	e.advance(time.Hour)
+	u := findUse(e.useReport(""), "mail/smtp/PASS")
+	if u == nil || u.Idle || len(u.EarlierReferences) == 0 {
+		t.Fatalf("a lease removed before the move still counts for the moved secret: %+v", u)
+	}
+	if findUse(e.useReport("?idle_days=90"), "mail/smtp/PASS") != nil {
+		t.Fatal("the moved secret must not be in the idle list")
+	}
+}
+
+func TestStoredServiceChangesAreAuditedFirst(t *testing.T) {
+	var fa *failAudit
+	e := moveEnv(t, func(c *api.Config) { fa = &failAudit{inner: c.Audit}; c.Audit = fa })
+	e.bulkSecret("svc/a")
+	e.bulkSecret("svc/b")
+	e.putStoredService("s", "svc/a")
+	fa.fail.Store(true)
+	if rec := e.do("DELETE", "/v1/services/s", nil, asOp("op-fresh")); rec.Code < 500 {
+		t.Fatalf("a delete must be refused when it cannot be audited: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := e.st.GetServiceByName(context.Background(), "s"); err != nil {
+		t.Fatal("the service must still exist after the refused delete")
+	}
+	svc := map[string]any{"upstream": "https://api.example.com", "inject": map[string]any{"header": "Authorization", "format": "Bearer {{secret}}"}, "secret": "svc/b"}
+	if rec := e.do("PUT", "/v1/services/s", jsonBody(svc), asOp("op-fresh")); rec.Code < 500 {
+		t.Fatalf("a change of secret must be refused when it cannot be audited: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _ := e.st.GetServiceByName(context.Background(), "s"); rec.Spec.Secret != "svc/a" {
+		t.Fatalf("the service changed without its audit record: %+v", rec.Spec)
+	}
+	if rec := e.do("PUT", "/v1/services/new", jsonBody(svc), asOp("op-fresh")); rec.Code < 500 {
+		t.Fatalf("a new service must be refused when it cannot be audited: %d", rec.Code)
+	}
+	fa.fail.Store(false)
+	if rec := e.do("DELETE", "/v1/services/s", nil, asOp("op-fresh")); rec.Code != 204 {
+		t.Fatalf("delete once audit works: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSecretUseWorksWhenAllPolicyVersionsAreInTheWindow(t *testing.T) {
+	e := moveEnv(t)
+	e.bulkSecret("fresh/one")
+	e.advance(24 * time.Hour)
+	if u := findUse(e.useReport(""), "fresh/one"); u == nil || u.Idle {
+		t.Fatalf("report on a young vault: %+v", u)
+	}
+	rec := e.do("POST", "/v1/secrets/delete?dry_run=true", jsonBody(map[string]any{"paths": []string{"fresh/one"}}), asOp("op-stale"))
+	if rec.Code != 200 {
+		t.Fatalf("delete preview on a young vault: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// docsStore serves the policy history through a cap on what one call returns.
+type docsStore struct {
+	contract.Store
+	pad bool // always return exactly limit entries, as if the history had no end
+}
+
+func (s docsStore) ListPolicyDocs(ctx context.Context, limit int) ([]contract.PolicyDoc, error) {
+	docs, err := s.Store.ListPolicyDocs(ctx, limit)
+	if err == nil && s.pad && len(docs) > 0 {
+		docs = []contract.PolicyDoc{docs[0]} // only the newest version, repeated below
+	}
+	if err != nil || !s.pad {
+		return docs, err
+	}
+	for len(docs) < limit {
+		docs = append(docs, docs[0])
+	}
+	return docs, nil
+}
+
+func TestSecretUseReadsPastTheFirstPageOfPolicyVersions(t *testing.T) {
+	e := moveEnv(t)
+	e.advance(100 * 24 * time.Hour)
+	e.withoutLease() // the lease was in effect when the window began
+	latest, err := e.st.LatestPolicyDoc(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 300; i++ { // more versions than the first page holds, all inside the window
+		d := latest
+		d.Version = latest.Version + i
+		d.AppliedAt = e.clk.Now()
+		if err := e.st.InsertPolicyDoc(context.Background(), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.advance(time.Hour)
+	u := findUse(e.useReport(""), "smtp/pass")
+	if u == nil || u.Idle || len(u.EarlierReferences) == 0 {
+		t.Fatalf("the version in effect at the window start was not reached: %+v", u)
+	}
+}
+
+func TestSecretUseFailsWhenPolicyHistoryIsCutOff(t *testing.T) {
+	e := moveEnv(t, func(c *api.Config) { c.Store = docsStore{Store: c.Store, pad: true} })
+	e.bulkSecret("old/plain")
+	e.advance(200 * 24 * time.Hour)
+	e.withoutLease() // the newest version is inside the window
+	if rec := e.do("GET", "/v1/secrets/use?idle_days=90", nil, asOp("op-fresh")); rec.Code < 500 {
+		t.Fatalf("a cut-off history must not give an answer: %d %s", rec.Code, rec.Body)
 	}
 }

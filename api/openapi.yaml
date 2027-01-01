@@ -808,7 +808,8 @@ paths:
         marker (always followed by a `secret.use` under the current path) are not use. A secret's path history comes from
         `secret.move` events and events older than its `created_at` are ignored.
         A secret that a service or lease references is used through the broker, which is audited by service name, so it
-        is never `idle`; `referenced_by` names the references. With `idle_days`, only idle secrets are returned.
+        is never `idle`; `referenced_by` names the references. So does a service or lease that named it earlier in the
+        period (an earlier policy version, or a stored service changed or removed): `earlier_references`. With `idle_days`, only idle secrets are returned.
         `covers_idle_window` is false when the audit log is younger than the window: the result then means "no use
         recorded since `audit_since`". Agents cannot call this.
       security:
@@ -3597,7 +3598,7 @@ components:
           type: array
           items:
             type: object
-            required: [id, path, uses_90d, referenced_by, idle]
+            required: [id, path, uses_90d, referenced_by, earlier_references, idle]
             properties:
               id: { type: string }
               path: { type: string }
@@ -3606,6 +3607,7 @@ components:
               last_used_via: { type: string, enum: [run, reveal] }
               uses_90d: { type: integer }
               referenced_by: { type: array, items: { type: string }, description: 'Services and leases that name this secret.' }
+              earlier_references: { type: array, items: { type: string }, description: 'Services and leases that named this secret at some time in the period but no longer do. They also keep it out of the idle list.' }
               idle: { type: boolean }
     SecretBulkDeleteRequest:
       type: object

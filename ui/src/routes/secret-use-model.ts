@@ -24,4 +24,4 @@ export function noUseText(report: Pick<SecretUseReport, 'audit_since' | 'covers_
 
 /** Paths of the secrets the "Not used" filter keeps; secrets a service or lease references are never in it. */
 export const idlePaths = (report: SecretUseReport | undefined): Set<string> =>
-  new Set((report?.secrets ?? []).filter((s) => s.idle && s.referenced_by.length === 0).map((s) => s.path))
+  new Set((report?.secrets ?? []).filter((s) => s.idle && s.referenced_by.length === 0 && s.earlier_references.length === 0).map((s) => s.path))
