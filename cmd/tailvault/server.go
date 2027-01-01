@@ -56,7 +56,7 @@ func runServer(e *env, args []string) error {
 	fs.BoolVar(&o.AllowNonTailnet, "allow-non-tailnet", false, "TESTS ONLY: serve requests from any source address and bind every interface (default: tailnet sources and the node's tailnet IPs only)")
 	fs.BoolVar(&o.Init, "init", false, "first-boot setup: create the master key, print the recovery kit once, exit")
 	fs.DurationVar(&o.SecretMoveGrace, "secret-move-grace", 0, "how long the old path of a moved secret keeps working, e.g. 168h (default 7 days; a move request may override it)")
-	fs.DurationVar(&o.TrashRetention, "trash-retention", api.DefaultTrashRetention, "how long a deleted secret stays restorable in the trash, e.g. 168h; 0 turns the trash off, so a delete destroys at once")
+	fs.DurationVar(&o.TrashRetention, "trash-retention", api.DefaultTrashRetention, "how long a deleted secret stays restorable in the trash, e.g. 168h; 0 turns the trash off, so a delete destroys at once, and the first purge pass after start-up also destroys everything already in the trash; negative is refused")
 	applyNames := contract.RegisterNetNameFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -66,6 +66,9 @@ func runServer(e *env, args []string) error {
 	}
 	if _, err := applyNames(); err != nil {
 		return contract.NewProblem(contract.CodeInvalidRequest, err.Error())
+	}
+	if o.TrashRetention < 0 {
+		return contract.NewProblem(contract.CodeInvalidRequest, "--trash-retention must not be negative (use 0 to turn the trash off)")
 	}
 	for _, l := range strings.Split(operators, ",") {
 		if l = strings.TrimSpace(l); l != "" {

@@ -51,10 +51,15 @@ surfaces, which may be breaking).
   --trash-retention`, default `168h`; `0` turns the trash off and a delete destroys at once, as before). Secrets ▸ **Trash**
   and `tailvault secret trash ls` list it; **Restore** and `tailvault secret restore PATH` put a secret back at its original
   path with its id, created time and every version, after a preview and with one passkey. A restore never overwrites a
-  live secret, does not change the policy (the entries removed with the secret are listed, not put back), warns when an
-  operator's secret lands where an agent may write new versions, and settles a pending version from its approval. **Destroy
+  live secret or lands on the live grace alias of a moved secret, warns when an
+  operator's secret lands where an agent may write new versions, and settles a pending version from its approval. The
+  policy entries removed with the secret are listed in the preview and come back only if ticked (`--regrant ENTRY`), in
+  the same transaction and policy version, with the policy `If-Match`, the reach check and the `protected_immediate`
+  and `wide_reach` acknowledgements; one whose profile or set is gone, or under `restricted/`, cannot be ticked. **Destroy
   now** (`tailvault secret trash destroy`, and `--destroy` or `destroy: true` on the delete) removes a secret for good and
-  truncates the write-ahead log. An hourly reaper destroys expired entries. New audit events `secret.restore`,
+  truncates the write-ahead log; its real run needs the `plan_digest` of the preview, so a copy trashed after the preview
+  is not destroyed unseen. `--trash-retention` refuses a negative value, and `0` also destroys what is already in the
+  trash at the first reaper pass after start-up. An hourly reaper destroys expired entries. New audit events `secret.restore`,
   `secret.destroy` and `secret.trash.purge`; `secret.delete` records `trashed`. New routes `GET /v1/secrets/trash`,
   `POST /v1/secrets/trash/restore` and `POST /v1/secrets/trash/destroy`.
 - `tailvault backup verify` opens the secrets in the trash too, and reports how many there are.

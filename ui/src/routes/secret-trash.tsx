@@ -3,13 +3,14 @@
 // No value is read or shown anywhere on this screen.
 import { useMemo, useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { api, type TrashItem, type TrashRemovedEntry } from './api'
+import { api, type PolicyEntryRef, type TrashItem, type TrashRemovedEntry } from './api'
 import { Badge, Empty, ErrorNote, Mono, PageHeader } from './kit'
+import { entryKey } from './secret-delete-policy'
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
 const unit = (n: number, u: string) => `${n} ${u}${n === 1 ? '' : 's'}`
@@ -114,19 +115,45 @@ function useInvalidateAfter() {
   return () => Promise.all([qc.invalidateQueries({ queryKey: ['secrets'] }), qc.invalidateQueries({ queryKey: ['policy'] }), qc.invalidateQueries({ queryKey: ['access'] }), qc.invalidateQueries({ queryKey: ['services'] })])
 }
 
+const refOf = (e: TrashRemovedEntry): PolicyEntryRef => ({ list: e.list, entry: e.entry, ...(e.profile ? { profile: e.profile } : {}), ...(e.set ? { set: e.set } : {}) })
+const whoOf = (e: TrashRemovedEntry) => (e.set ? `set ${e.set}` : `profile ${e.profile ?? ''}`)
+
 function RestoreBody({ ids, onClose, onBusy }: { ids: string[]; onClose: () => void; onBusy: (b: boolean) => void }) {
   const refresh = useInvalidateAfter()
-  const preview = useQuery({ queryKey: ['secrets', 'trash', 'restore-preview', ids], queryFn: () => api.previewRestoreTrash({ ids }), retry: false, gcTime: 0 })
+  // Entries ticked to be put back. Each change previews again: the plan, its digest and the flags depend on the ticks.
+  const [ticks, setTicks] = useState<PolicyEntryRef[]>([])
+  const [acks, setAcks] = useState<string[]>([])
+  const [typed, setTyped] = useState('')
+  const tickKeys = ticks.map(entryKey).sort()
+  const preview = useQuery({
+    queryKey: ['secrets', 'trash', 'restore-preview', ids, tickKeys],
+    queryFn: () => api.previewRestoreTrash({ ids }, ticks),
+    retry: false,
+    gcTime: 0,
+    placeholderData: keepPreviousData,
+  })
+  const plan = preview.data
+  const fresh = !!plan && !preview.isPlaceholderData && !preview.isFetching
+  const flags = plan?.regrant?.flags ?? []
+  const wide = flags.includes('wide_reach')
+  const total = plan?.regrant?.reach.total_newly_usable ?? 0
+  const acked = flags.every((f) => acks.includes(f)) && (!wide || typed.trim() === String(total))
   const apply = useMutation({
-    mutationFn: () => api.applyRestoreTrash(ids, preview.data!),
+    mutationFn: () => api.applyRestoreTrash(ids, plan!, { regrant: ticks, acknowledge: acks, ...(wide ? { confirmCount: Number(typed.trim()) } : {}) }),
     onMutate: () => onBusy(true),
     onSettled: () => onBusy(false),
     onSuccess: () => refresh(),
   })
-  const plan = preview.data
   const done = apply.data
   const warned = plan?.secrets.some((s) => s.warnings.length > 0)
-  const canApply = !!plan && plan.ok && !!plan.plan_digest && plan.secrets.length > 0 && !apply.isPending && !done
+  const canApply = fresh && plan.ok && !!plan.plan_digest && plan.secrets.length > 0 && acked && !apply.isPending && !done
+  const toggleTick = (e: TrashRemovedEntry, on: boolean) => {
+    const k = entryKey(e)
+    setTicks(on ? [...ticks.filter((t) => entryKey(t) !== k), refOf(e)] : ticks.filter((t) => entryKey(t) !== k))
+    setAcks([])
+    setTyped('')
+  }
+  const ticked = new Set(tickKeys)
   return (
     <>
       <Dialog.Title className="text-lg font-semibold">Restore {plural(ids.length, 'secret')}</Dialog.Title>
@@ -156,15 +183,54 @@ function RestoreBody({ ids, onClose, onBusy }: { ids: string[]; onClose: () => v
               )}
               {s.removed_entries.length > 0 && (
                 <div className="mt-1 text-xs" data-testid="restore-removed">
-                  <p>{plural(s.removed_entries.length, 'policy entry', 'policy entries')} went when it was deleted. They are not put back automatically; grant access again from the access page if needed.</p>
-                  <ul className="list-disc pl-5 text-muted">
-                    {s.removed_entries.map((e, i) => <li key={i}>{entryText(e)}</li>)}
+                  <p>{plural(s.removed_entries.length, 'policy entry', 'policy entries')} went when it was deleted. None is put back unless you tick it; a ticked entry is saved in the same policy version as the restore.</p>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {s.removed_entries.map((e, i) => (
+                      <li key={i}>
+                        {e.unavailable ? (
+                          <span data-testid="restore-entry-unavailable" className="text-muted">{entryText(e)}: cannot be put back ({e.unavailable})</span>
+                        ) : (
+                          <label className="flex items-start gap-2">
+                            <input type="checkbox" data-testid="restore-entry" className="mt-0.5" checked={ticked.has(entryKey(e))} onChange={(ev) => toggleTick(e, ev.target.checked)} aria-label={`Put back ${e.entry} in ${whoOf(e)}`} />
+                            <span>{entryText(e)}</span>
+                          </label>
+                        )}
+                      </li>
+                    ))}
                   </ul>
                 </div>
               )}
             </li>
           ))}
         </ul>
+      )}
+      {plan?.regrant && !done && (
+        <section aria-label="Policy" data-testid="restore-regrant" className="flex flex-col gap-2 rounded-md border border-border p-3 text-sm">
+          <p className="font-medium">
+            The policy is saved as version {plan.regrant.policy_version} with {plural(plan.regrant.selected, 'entry', 'entries')} put back
+            {plan.regrant.profiles.length > 0 && <> for {plan.regrant.profiles.join(', ')}</>}. {plural(total, 'secret')} become usable through {plan.regrant.selected === 1 ? 'it' : 'them'}.
+          </p>
+          {plan.regrant.diff_text?.trim() && <pre data-testid="restore-diff" className="overflow-x-auto whitespace-pre-wrap break-words rounded-md border border-border bg-bg p-2 font-mono text-xs">{plan.regrant.diff_text.trim()}</pre>}
+          {plan.regrant.drops_comments && <p className="text-xs text-muted">The policy is re-written as a whole, so the comments in the stored YAML are dropped.</p>}
+          {flags.includes('protected_immediate') && (
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" data-testid="restore-ack-protected" className="mt-1" checked={acks.includes('protected_immediate')} onChange={(e) => setAcks(e.target.checked ? [...acks, 'protected_immediate'] : acks.filter((a) => a !== 'protected_immediate'))} />
+              <span>A protected path becomes usable with no approval. Release it with no approval.</span>
+            </label>
+          )}
+          {wide && (
+            <>
+              <label className="flex items-start gap-2 text-sm">
+                <input type="checkbox" data-testid="restore-ack-wide" className="mt-1" checked={acks.includes('wide_reach')} onChange={(e) => setAcks(e.target.checked ? [...acks, 'wide_reach'] : acks.filter((a) => a !== 'wide_reach'))} />
+                <span>I know this is a wide change: {plural(total, 'secret')} become usable.</span>
+              </label>
+              <label className="flex flex-col gap-1 text-sm">
+                Type {total} to confirm
+                <input className="rounded-md border border-border bg-bg px-2 py-1" inputMode="numeric" autoComplete="off" data-testid="restore-confirm-count" value={typed} onChange={(e) => setTyped(e.target.value)} aria-label={`Type ${total} to confirm`} />
+              </label>
+            </>
+          )}
+        </section>
       )}
       {plan && plan.notes.length > 0 && !done && (
         <ul className="list-disc pl-5 text-xs text-muted" data-testid="restore-notes">{plan.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>
@@ -175,6 +241,7 @@ function RestoreBody({ ids, onClose, onBusy }: { ids: string[]; onClose: () => v
           <p>{(done.restored?.length ?? done.secrets.length) === 0 ? 'Nothing is live again.' : `Restored ${plural(done.restored?.length ?? done.secrets.length, 'secret')}; live at:`}</p>
           <ul className="mt-1 list-disc pl-5">{(done.restored ?? done.secrets.map((s) => s.path)).map((p) => <li key={p}><Mono>{p}</Mono></li>)}</ul>
           {done.restored && done.restored.length < done.secrets.length && <p className="mt-1 text-xs text-muted">{plural(done.secrets.length - done.restored.length, 'secret')} did not go live: a pending version was settled when it came back.</p>}
+          {done.regrant && <p className="mt-1 text-xs" data-testid="restore-done-policy">The policy is now version {done.regrant.policy_version}.</p>}
         </div>
       )}
       <div className="flex flex-wrap gap-2">
@@ -194,14 +261,14 @@ function DestroyBody({ ids, onClose, onBusy }: { ids: string[]; onClose: () => v
   const refresh = useInvalidateAfter()
   const preview = useQuery({ queryKey: ['secrets', 'trash', 'destroy-preview', ids], queryFn: () => api.previewDestroyTrash({ ids }), retry: false, gcTime: 0 })
   const apply = useMutation({
-    mutationFn: () => api.applyDestroyTrash(ids),
+    mutationFn: () => api.applyDestroyTrash(ids, preview.data!),
     onMutate: () => onBusy(true),
     onSettled: () => onBusy(false),
     onSuccess: () => refresh(),
   })
   const plan = preview.data
   const done = apply.data
-  const canApply = !!plan && plan.ok && plan.secrets.length > 0 && !apply.isPending && !done
+  const canApply = !!plan && plan.ok && !!plan.plan_digest && plan.secrets.length > 0 && !apply.isPending && !done
   return (
     <>
       <Dialog.Title className="text-lg font-semibold">Destroy {plural(ids.length, 'secret')} now</Dialog.Title>

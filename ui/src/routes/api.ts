@@ -109,7 +109,7 @@ export interface SecretBulkDeleteResult {
 export interface DeleteChoices { keepCreate?: boolean; clearEmpty?: PolicyEntryRef[]; destroy?: boolean }
 
 // ---- Trash (/v1/secrets/trash*) ----
-export interface TrashRemovedEntry { list: string; entry: string; tier?: string; profile?: string; set?: string; policy_version?: number }
+export interface TrashRemovedEntry { list: string; entry: string; tier?: string; profile?: string; set?: string; policy_version?: number; selected?: boolean; unavailable?: string }
 export interface TrashItem {
   id: string
   path: string
@@ -126,17 +126,35 @@ export interface TrashItem {
 export interface TrashList { enabled: boolean; retention_hours: number; items: TrashItem[] }
 export interface TrashSelect { ids?: string[]; paths?: string[]; prefixes?: string[] }
 export interface TrashProblem { id?: string; path?: string; code: string; detail: string }
+/** The policy side of a restore that puts removed entries back (present when at least one is ticked). */
+export interface TrashRestoreRegrant {
+  selected: number
+  /** The policy version the apply writes. */
+  policy_version: number
+  new_policy_sha256?: string
+  diff_text?: string
+  drops_comments: boolean
+  reach: { newly_usable: { path: string; class?: string; tier?: string }[]; total_newly_usable: number; truncated: boolean; warn: boolean }
+  flags: string[]
+  confirm_required: boolean
+  profiles: string[]
+}
+/** What the operator chose on a restore preview: the entries to put back and the answers to the flags it raised. */
+export interface RestoreChoices { regrant?: PolicyEntryRef[]; acknowledge?: string[]; confirmCount?: number }
 export interface TrashRestoreResult {
   dry_run: boolean
   ok: boolean
   secrets: { id: string; path: string; kind: SecretKind; origin: string; deleted_at: string; versions: number; profiles: string[]; warnings: string[]; removed_entries: TrashRemovedEntry[] }[]
   problems: TrashProblem[]
   plan_digest?: string
+  /** The ETag of the policy the plan was made against: the If-Match of a restore that puts entries back. */
+  policy_sha256?: string
+  regrant?: TrashRestoreRegrant
   notes: string[]
   /** Apply only: the paths that are live again (a secret can be settled away on restore). */
   restored?: string[]
 }
-export interface TrashDestroyResult { dry_run: boolean; ok: boolean; secrets: TrashItem[]; problems: TrashProblem[] }
+export interface TrashDestroyResult { dry_run: boolean; ok: boolean; plan_digest?: string; secrets: TrashItem[]; problems: TrashProblem[] }
 export type SecretUseVia = 'run' | 'reveal'
 export interface SecretUse {
   id: string
@@ -633,14 +651,33 @@ export const api = {
     ),
   /** The Trash: names and metadata only. */
   trash: () => req<TrashList>('GET', '/v1/secrets/trash'),
-  /** Restore dry run: warnings, who can use it, removed policy entries, conflicts. No passkey. */
-  previewRestoreTrash: (sel: TrashSelect) => req<TrashRestoreResult>('POST', '/v1/secrets/trash/restore?dry_run=true', sel),
-  /** The real restore: one passkey; takes the previewed ids and digest, so a change since the preview is a 409. */
-  applyRestoreTrash: (ids: string[], plan: Pick<TrashRestoreResult, 'plan_digest'>) =>
-    withStepUp(() => req<TrashRestoreResult>('POST', '/v1/secrets/trash/restore', { ids, plan_digest: plan.plan_digest })),
+  /** Restore dry run: warnings, who can use it, removed policy entries (each offered for a tick), conflicts. No passkey. */
+  previewRestoreTrash: (sel: TrashSelect, regrant: PolicyEntryRef[] = []) =>
+    req<TrashRestoreResult>('POST', '/v1/secrets/trash/restore?dry_run=true', { ...sel, ...(regrant.length ? { regrant } : {}) }),
+  /**
+   * The real restore: one passkey; takes the previewed ids and digest, so a change since the preview is a 409. Ticked
+   * entries are put back in the same policy version: the run carries the ticks, the acknowledgements and the policy ETag.
+   */
+  applyRestoreTrash: (ids: string[], plan: Pick<TrashRestoreResult, 'plan_digest' | 'policy_sha256' | 'regrant'>, c: RestoreChoices = {}) =>
+    withStepUp(() =>
+      req<TrashRestoreResult>(
+        'POST',
+        '/v1/secrets/trash/restore',
+        {
+          ids,
+          plan_digest: plan.plan_digest,
+          ...(c.regrant?.length ? { regrant: c.regrant } : {}),
+          ...(c.acknowledge?.length ? { acknowledge: c.acknowledge } : {}),
+          ...(c.confirmCount !== undefined ? { confirm_count: c.confirmCount } : {}),
+        },
+        'application/json',
+        plan.regrant && plan.policy_sha256 ? { 'If-Match': `"${plan.policy_sha256}"` } : undefined,
+      ),
+    ),
   previewDestroyTrash: (sel: TrashSelect) => req<TrashDestroyResult>('POST', '/v1/secrets/trash/destroy?dry_run=true', sel),
-  /** Removes the values for good; one passkey. */
-  applyDestroyTrash: (ids: string[]) => withStepUp(() => req<TrashDestroyResult>('POST', '/v1/secrets/trash/destroy', { ids })),
+  /** Removes the values for good; one passkey. Takes the previewed ids and digest. */
+  applyDestroyTrash: (ids: string[], plan: Pick<TrashDestroyResult, 'plan_digest'>) =>
+    withStepUp(() => req<TrashDestroyResult>('POST', '/v1/secrets/trash/destroy', { ids, plan_digest: plan.plan_digest })),
   secretAliases: () => req<SecretAlias[]>('GET', '/v1/secrets/aliases'),
   accessSecret: (path: string, scope: 'secret' | 'folder') => req<AccessSecretView>('GET', `/v1/access/secret?path=${encodeURIComponent(path)}&scope=${scope}`),
   accessAgent: (id: string) => req<AccessAgentView>('GET', `/v1/access/agent/${enc(id)}`),

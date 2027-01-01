@@ -771,6 +771,17 @@ export function createAdmin(h) {
       if (s) { st.secrets = st.secrets.filter((x) => x !== s); trashSecret(s, []) }
       return send(res, 204)
     }
+    if (key === 'POST /__seed/trash-entry') {
+      // github/pat-staging is in the Trash with a use entry that went with it (profile claude-code-builder) and one whose profile is gone.
+      const s = st.secrets.find((x) => x.path === 'github/pat-staging')
+      if (s) { st.secrets = st.secrets.filter((x) => x !== s); trashSecret(s, []) }
+      const t = st.trash.find((x) => x.secret.path === 'github/pat-staging')
+      if (t) t.removed_entries = [
+        { list: 'use.operator_paths', entry: 'github/pat-staging', tier: 'immediate', profile: 'claude-code-builder', policy_version: st.policyVersion + 1 },
+        { list: 'use.operator_paths', entry: 'github/pat-staging', tier: 'immediate', profile: 'retired-profile', policy_version: st.policyVersion + 1 },
+      ]
+      return send(res, 204)
+    }
     if (key === 'POST /__seed/c8') { seedC8(); return send(res, 204) }
     if (key === 'POST /__seed/delete-policy') {
       // Literal entries for github/pat-staging in use and rotate: deleting it takes them along.
@@ -1210,25 +1221,54 @@ export function createAdmin(h) {
       const chosen = [...picked.values()]
       if (!restore) {
         const ok = problems.length === 0 && chosen.length > 0
+        const dDigest = `mock-destroy-${crypto.createHash('sha256').update(JSON.stringify(chosen.map((t) => t.secret.id).sort())).digest('hex')}`
         if (!dry) {
           if (!ok) return problem(res, 409, 'conflict', 'destroy refused; nothing was destroyed')
+          if (!b.plan_digest) return problem(res, 400, 'invalid_request', 'plan_digest is required: preview the destroy first')
+          if (b.plan_digest !== dDigest) return problem(res, 409, 'conflict', 'the plan is stale: the trash changed since the preview; preview again')
           st.trash = st.trash.filter((t) => !picked.has(t.secret.id))
           for (const t of chosen) st.values.delete(t.secret.id)
           audit({ action: 'secret.destroy', target: `secrets x${chosen.length}` })
         }
-        return send(res, 200, { dry_run: dry, ok, secrets: chosen.map(view), problems })
+        return send(res, 200, { dry_run: dry, ok, secrets: chosen.map(view), problems, ...(ok ? { plan_digest: dDigest } : {}) })
       }
       for (const t of chosen) if (st.secrets.some((x) => x.path === t.secret.path)) problems.push({ id: t.secret.id, path: t.secret.path, code: 'conflict', detail: 'a live secret already holds this path; restore never overwrites' })
-      const digest = `mock-${crypto.createHash('sha256').update(JSON.stringify([chosen.map((t) => t.secret.id), st.secrets.map((x) => x.path)])).digest('hex')}`
-      const secrets = chosen.map((t) => ({ id: t.secret.id, path: t.secret.path, kind: t.secret.kind, origin: t.secret.origin ?? 'operator', deleted_at: t.deleted_at, versions: t.secret.versions.length, profiles: t.removed_entries.length ? [] : ['claude-code-builder'], warnings: [], removed_entries: t.removed_entries }))
+      // An entry is ticked when the request names it; one whose profile is gone cannot be put back.
+      const refKey = (e) => [e.list, e.entry, e.profile ?? '', e.set ?? ''].join('|')
+      const ticks = new Set((b.regrant ?? []).map(refKey))
+      const docNow = st.policy ? parse(st.policy) : { profiles: {} }
+      const entryView = (e) => {
+        const gone = e.profile && !docNow.profiles?.[e.profile]
+        return { ...e, ...(gone ? { unavailable: `profile ${e.profile} no longer exists` } : ticks.has(refKey(e)) ? { selected: true } : {}) }
+      }
+      const offered = new Set(chosen.flatMap((t) => t.removed_entries.filter((e) => !(e.profile && !docNow.profiles?.[e.profile])).map(refKey)))
+      for (const k of ticks) if (!offered.has(k)) problems.push({ code: 'unknown_entry', detail: 'the entry is not offered for this restore, or cannot be put back; preview again' })
+      const picks = chosen.flatMap((t) => t.removed_entries).filter((e) => ticks.has(refKey(e)))
+      const regrant = picks.length && problems.length === 0
+        ? { selected: new Set(picks.map(refKey)).size, policy_version: st.policyVersion + 1, diff_text: picks.map((e) => `+ profile ${e.profile} ${e.list}: ${e.entry}`).join('\n'), drops_comments: false, reach: { newly_usable: [], no_longer_usable: [], tier_changed: [], total_newly_usable: picks.length, truncated: false, warn: false }, flags: [], confirm_required: false, profiles: [...new Set(picks.map((e) => e.profile))] }
+        : undefined
+      const digest = `mock-${crypto.createHash('sha256').update(JSON.stringify([chosen.map((t) => t.secret.id), st.secrets.map((x) => x.path), [...ticks].sort(), docSha()])).digest('hex')}`
+      const secrets = chosen.map((t) => ({ id: t.secret.id, path: t.secret.path, kind: t.secret.kind, origin: t.secret.origin ?? 'operator', deleted_at: t.deleted_at, versions: t.secret.versions.length, profiles: t.removed_entries.length ? [] : ['claude-code-builder'], warnings: [], removed_entries: t.removed_entries.map(entryView) }))
       const ok = problems.length === 0 && chosen.length > 0
-      if (dry) return send(res, 200, { dry_run: true, ok, secrets, problems, plan_digest: digest, notes: [] })
+      if (dry) return send(res, 200, { dry_run: true, ok, secrets, problems, ...(ok ? { plan_digest: digest } : {}), policy_sha256: docSha(), ...(regrant ? { regrant } : {}), notes: [] })
       if (!ok) return problem(res, 409, 'conflict', `restore refused: ${problems[0]?.detail ?? 'nothing to restore'}; nothing was restored`)
       if (b.plan_digest !== digest) return problem(res, 409, 'conflict', 'the plan is stale: preview again')
+      if (regrant) {
+        if (!req.headers['if-match']) return problem(res, 428, 'precondition_required', 'this restore edits the policy: send If-Match')
+        for (const e of picks) {
+          const spec = docNow.profiles[e.profile]
+          spec.secrets = spec.secrets ?? {}
+          spec.secrets.use = spec.secrets.use ?? {}
+          spec.secrets.use.operator_paths = [...new Set([...(spec.secrets.use.operator_paths ?? []), e.entry])].sort()
+        }
+        st.policy = stringify(docNow)
+        st.policyVersion += 1
+        audit({ action: 'policy.apply', target: `policy v${st.policyVersion}` })
+      }
       st.trash = st.trash.filter((t) => !picked.has(t.secret.id))
       for (const t of chosen) st.secrets.push(t.secret)
       audit({ action: 'secret.restore', target: `secrets x${chosen.length}` })
-      return send(res, 200, { dry_run: false, ok: true, secrets, problems: [], plan_digest: digest, notes: [], restored: chosen.map((t) => t.secret.path) })
+      return send(res, 200, { dry_run: false, ok: true, secrets, problems: [], plan_digest: digest, notes: [], restored: chosen.map((t) => t.secret.path), ...(regrant ? { regrant: { ...regrant, policy_version: st.policyVersion } } : {}) })
     }
     if (key === 'POST /v1/secrets/move') {
       const dry = url.searchParams.get('dry_run') === 'true' || url.searchParams.get('dry_run') === '1'

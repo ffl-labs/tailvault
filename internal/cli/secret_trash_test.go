@@ -218,7 +218,7 @@ func TestSecretRestoreNeedsATarget(t *testing.T) {
 	}
 }
 
-const destroyPlanJSON = `{"dry_run":true,"ok":true,"secrets":[` +
+const destroyPlanJSON = `{"dry_run":true,"ok":true,"plan_digest":"ddig","secrets":[` +
 	`{"id":"sec_1","path":"team/old/one","kind":"api_key","deleted_at":"2026-01-02T03:04:05Z","versions":1},` +
 	`{"id":"sec_2","path":"team/old/one","kind":"api_key","deleted_at":"2026-01-01T03:04:05Z","versions":2}]}`
 
@@ -259,6 +259,9 @@ func TestSecretTrashDestroyApplyNamesThePlannedCopies(t *testing.T) {
 	}
 	if ids, _ := ps.posts[1].body["ids"].([]any); len(ids) != 2 {
 		t.Errorf("apply body: %v", ps.posts[1].body)
+	}
+	if ps.posts[1].body["plan_digest"] != "ddig" {
+		t.Errorf("the apply must carry the preview's plan_digest: %v", ps.posts[1].body)
 	}
 	if !strings.Contains(r.stdout.String(), "destroyed 2 trashed secret(s) for good") {
 		t.Errorf("output: %s", r.stdout.String())

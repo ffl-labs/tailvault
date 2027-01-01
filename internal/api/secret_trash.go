@@ -6,18 +6,16 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/ffl-labs/tailvault/internal/contract"
-	"github.com/ffl-labs/tailvault/internal/policy"
 	"github.com/ffl-labs/tailvault/internal/secretdelete"
-	"github.com/ffl-labs/tailvault/internal/secretwrite"
 )
 
 // Trash. A delete moves the secret, with all its versions, into the trash
@@ -27,11 +25,12 @@ import (
 //
 //	GET  /v1/secrets/trash           operator session: names and metadata only
 //	POST /v1/secrets/trash/restore   passkey; dry_run=true previews; the apply needs the preview's plan_digest
-//	POST /v1/secrets/trash/destroy   passkey; removes entries for good and truncates the write-ahead log
+//	POST /v1/secrets/trash/destroy   passkey; the apply needs the preview's plan_digest; removes entries for good and truncates the write-ahead log
 //
 // Restore returns a secret to its original id and path only, with every
 // version, and never overwrites: a live secret at the path refuses it. Policy
-// entries removed with the secret are listed, never re-added. Agents cannot see
+// entries removed with the secret are listed, and put back only when the operator
+// ticks them, in the same transaction and policy version as the restore. Agents cannot see
 // the trash: a trashed path answers not_found like an absent one.
 
 // DefaultTrashRetention is how long a deleted secret waits in the trash.
@@ -54,6 +53,10 @@ type RemovedEntry struct {
 	Profile       string `json:"profile,omitempty"`
 	Set           string `json:"set,omitempty"`
 	PolicyVersion int    `json:"policy_version,omitempty"`
+	// Selected and Unavailable are set on a restore preview only: the entry is
+	// ticked to be put back, or cannot be put back for the reason given.
+	Selected    bool   `json:"selected,omitempty"`
+	Unavailable string `json:"unavailable,omitempty"`
 }
 
 // removedEntriesJSON lists the entries of es that named path, for the trash record.
@@ -227,264 +230,6 @@ func resolveTrash(ctx context.Context, store contract.Store, q TrashSelect, allC
 	return picked, probs, nil
 }
 
-// ---- restore ----
-
-// TrashRestoreRequest is the POST /v1/secrets/trash/restore body.
-type TrashRestoreRequest struct {
-	TrashSelect
-	// PlanDigest is the digest of the preview; the apply needs it.
-	PlanDigest string `json:"plan_digest,omitempty"`
-}
-
-// TrashRestoreItem is one secret a restore brings back.
-type TrashRestoreItem struct {
-	ID        string    `json:"id"`
-	Path      string    `json:"path"`
-	Kind      string    `json:"kind"`
-	Origin    string    `json:"origin"`
-	DeletedAt time.Time `json:"deleted_at"`
-	Versions  int       `json:"versions"`
-	// Profiles can use the secret as soon as it is back (policy entries that
-	// still cover its path). Warnings are plain-words sentences; none blocks.
-	Profiles       []string       `json:"profiles"`
-	Warnings       []string       `json:"warnings"`
-	RemovedEntries []RemovedEntry `json:"removed_entries"`
-}
-
-// TrashRestoreResult is the restore plan (dry run) or outcome.
-type TrashRestoreResult struct {
-	DryRun     bool                `json:"dry_run"`
-	OK         bool                `json:"ok"`
-	Secrets    []TrashRestoreItem  `json:"secrets"`
-	Problems   []BulkDeleteProblem `json:"problems"`
-	PlanDigest string              `json:"plan_digest,omitempty"`
-	Notes      []string            `json:"notes"`
-	// Restored lists, after an apply, the secrets that are live again (a
-	// secret whose activation had lapsed can be settled away on restore).
-	Restored []string `json:"restored,omitempty"`
-}
-
-// planRestore resolves the selection and checks it against store and the
-// current policy. It reads the policy outside store; pass the transaction as
-// store when planning again at apply time.
-func (s *Server) planRestore(ctx context.Context, store contract.Store, q TrashSelect) (TrashRestoreResult, error) {
-	res := TrashRestoreResult{Secrets: []TrashRestoreItem{}, Problems: []BulkDeleteProblem{}, Notes: []string{}}
-	picked, probs, err := resolveTrash(ctx, store, q, false)
-	if err != nil {
-		return res, err
-	}
-	res.Problems = append(res.Problems, probs...)
-	if len(picked) == 0 && len(res.Problems) == 0 {
-		return res, badField("ids", "select at least one trashed secret")
-	}
-	snap, err := s.accessSnapshot(ctx, false)
-	if err != nil {
-		return res, err
-	}
-	paths := map[string]string{}
-	for _, t := range picked {
-		if other, dup := paths[t.Path]; dup && other != t.ID {
-			res.Problems = append(res.Problems, BulkDeleteProblem{ID: t.ID, Path: t.Path, Code: string(contract.CodeConflict),
-				Detail: "two trashed copies of this path are selected; restore one of them"})
-			continue
-		}
-		paths[t.Path] = t.ID
-		if live, err := store.GetSecretByPath(ctx, t.Path); err == nil {
-			_ = live
-			res.Problems = append(res.Problems, BulkDeleteProblem{ID: t.ID, Path: t.Path, Code: string(contract.CodeConflict),
-				Detail: "a secret already exists at this path; a restore never overwrites. Move or delete the live secret first"})
-			continue
-		} else if !isNotFound(err) {
-			return res, storeErr(err, "secret")
-		}
-		vs, err := store.ListTrashedSecretVersions(ctx, t.ID)
-		if err != nil {
-			return res, storeErr(err, "trash")
-		}
-		var cur contract.SecretVersion
-		pending := false
-		for _, v := range vs {
-			if v.Version == t.CurrentVersion && t.Usable() {
-				cur = v
-			}
-			if v.Status == contract.VersionPending {
-				pending = true
-			}
-		}
-		origin := string(t.Origin)
-		if origin == "" {
-			origin = string(contract.OriginOperator)
-		}
-		it := TrashRestoreItem{ID: t.ID, Path: t.Path, Kind: string(t.Kind), Origin: origin, DeletedAt: t.DeletedAt, Versions: len(vs),
-			Profiles: []string{}, Warnings: []string{}, RemovedEntries: parseRemoved(t.RemovedEntries)}
-		for _, name := range slices.Sorted(mapKeysOf(snap.pol.Profiles)) {
-			if len(policy.Reach(snap.sp, profileCaller(name, ""), []secretwrite.SecretMeta{secretwrite.MetaOf(t.Secret, cur)})) > 0 {
-				it.Profiles = append(it.Profiles, name)
-			}
-		}
-		for _, p := range it.Profiles {
-			it.Warnings = append(it.Warnings, "profile "+p+" can use it as soon as it is back")
-		}
-		// An operator-owned secret put back into a folder an agent can write to
-		// could be replaced by that agent: the same check as create and import.
-		if t.Origin != contract.OriginAgent {
-			if detail := policy.OperatorLanding(snap.pol, t.Path); detail != "" {
-				it.Warnings = append(it.Warnings, detail)
-			}
-		}
-		if pending {
-			it.Warnings = append(it.Warnings, "it has a version waiting for approval; the approval is checked again on restore, and a version whose approval lapsed is rejected")
-		}
-		if t.CurrentVersion == 0 {
-			it.Warnings = append(it.Warnings, "it never had an active version; if its approval has lapsed, restoring removes it again")
-		}
-		if n := len(it.RemovedEntries); n > 0 {
-			it.Warnings = append(it.Warnings, itoa(n)+" policy entries were removed with it and are not put back; grant access again from the access page if it is needed")
-		}
-		res.Secrets = append(res.Secrets, it)
-	}
-	if len(res.Secrets) > maxTrashBatch {
-		return res, badField("ids", "at most 1000 secrets per batch")
-	}
-	res.OK = len(res.Problems) == 0
-	res.Notes = append(res.Notes, "Policy entries that still cover a path apply to the restored secret as they would to a new one there.")
-	if res.OK {
-		res.PlanDigest = restoreDigest(res, snap.src)
-	}
-	return res, nil
-}
-
-func isNotFound(err error) bool {
-	return errors.Is(err, contract.ErrNotFound) || contract.CodeOf(err) == contract.CodeNotFound
-}
-
-// restoreDigest binds the apply to what the operator saw: the secrets, who can
-// use them and the warnings, under the policy it was computed against.
-func restoreDigest(res TrashRestoreResult, pol contract.Policy) string {
-	h := sha256.New()
-	b, _ := json.Marshal(struct {
-		S []TrashRestoreItem
-		P contract.Policy
-	}{res.Secrets, pol})
-	h.Write(b)
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-func (s *Server) restoreTrash(w http.ResponseWriter, r *http.Request) {
-	dryRun, err := parseDryRun(r)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	var op contract.Caller
-	if dryRun {
-		op, err = s.operator(r)
-	} else {
-		op, err = s.stepUp(r)
-	}
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	var req TrashRestoreRequest
-	if err := decodeJSON(w, r, &req); err != nil {
-		fail(w, err)
-		return
-	}
-	if err := req.check(); err != nil {
-		fail(w, err)
-		return
-	}
-	if !dryRun {
-		if len(req.PlanDigest) != 64 {
-			fail(w, badField("plan_digest", "plan_digest is required: preview the restore first (dry_run=true) and send its plan_digest"))
-			return
-		}
-		// A policy apply must not slip in between the plan and the write.
-		s.policyMu.Lock()
-		defer s.policyMu.Unlock()
-	}
-	res, err := s.planRestore(r.Context(), s.cfg.Store, req.TrashSelect)
-	if err != nil {
-		fail(w, err)
-		return
-	}
-	res.DryRun = dryRun
-	if dryRun {
-		writeJSON(w, http.StatusOK, res)
-		return
-	}
-	if !res.OK {
-		fail(w, contract.NewProblem(contract.CodeConflict, "restore refused: "+res.Problems[0].Detail+"; nothing was restored"))
-		return
-	}
-	if res.PlanDigest != req.PlanDigest {
-		fail(w, contract.NewProblem(contract.CodeConflict, "the plan is stale: the trash, the secrets or the policy changed since the preview; preview again"))
-		return
-	}
-	// Audit first, fail closed: no log, no restore.
-	evs := make([]contract.Event, 0, len(res.Secrets))
-	for _, it := range res.Secrets {
-		ev := contract.Event{TS: s.clock.Now().UTC(), ActorType: contract.ActorOperator, ActorID: op.OperatorID, NodeID: op.NodeID,
-			Action: "secret.restore", Target: "secret " + it.Path, Decision: "allow",
-			Meta: map[string]any{"secret_id": it.ID, "versions": it.Versions, "profiles": it.Profiles, "warnings": len(it.Warnings)}}
-		if len(res.Secrets) > 1 {
-			ev.Meta["bulk"], ev.Meta["batch_size"] = true, len(res.Secrets)
-		}
-		if _, err := s.cfg.Audit.Append(r.Context(), ev); err != nil {
-			s.auditFailed(r, evs, "secret.restore.failed", err)
-			fail(w, contract.NewProblem(contract.CodeInternal, "audit log unavailable; nothing was restored"))
-			return
-		}
-		evs = append(evs, ev)
-	}
-	err = s.cfg.Store.Tx(r.Context(), func(tx contract.Store) error {
-		// Plan AGAIN from reads made inside this transaction: a secret created
-		// at a path, or a change to the trash, since the preview must not slip by.
-		p2, err := s.planRestore(r.Context(), tx, req.TrashSelect)
-		if err != nil {
-			return err
-		}
-		if !p2.OK {
-			return contract.NewProblem(contract.CodeConflict, "the restore can no longer be applied ("+p2.Problems[0].Detail+"); nothing was restored")
-		}
-		if p2.PlanDigest != res.PlanDigest {
-			return contract.NewProblem(contract.CodeConflict, "the trash, the secrets or the policy changed since the preview; preview again")
-		}
-		for _, it := range p2.Secrets {
-			if err := tx.RestoreTrashedSecret(r.Context(), it.ID); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		s.auditFailed(r, evs, "secret.restore.failed", err)
-		fail(w, storeErr(err, "secret"))
-		return
-	}
-	// The secret is live again. Settle a pending version from its approval now
-	// (an expired or missing approval is rejected) instead of leaving it to the
-	// next list or sweep. Activation only ever follows an operator's approval.
-	res.Restored = []string{}
-	for _, it := range res.Secrets {
-		sec, err := s.cfg.Store.GetSecret(r.Context(), it.ID)
-		if err != nil {
-			continue
-		}
-		if s.secrets != nil {
-			s.secrets.ReconcileSecret(r.Context(), sec)
-			if _, err := s.cfg.Store.GetSecret(r.Context(), it.ID); err != nil {
-				continue // settled away: it never had an active version
-			}
-		}
-		res.Restored = append(res.Restored, it.Path)
-	}
-	writeJSON(w, http.StatusOK, res)
-}
-
-func (q TrashRestoreRequest) check() error { return q.TrashSelect.check() }
-
 // auditFailed records that the operations announced by evs did not happen
 // (best effort: the operation already failed).
 func (s *Server) auditFailed(r *http.Request, evs []contract.Event, action string, cause error) {
@@ -505,14 +250,31 @@ func (s *Server) auditFailed(r *http.Request, evs []contract.Event, action strin
 // TrashDestroyRequest is the POST /v1/secrets/trash/destroy body.
 type TrashDestroyRequest struct {
 	TrashSelect
+	// PlanDigest is the digest of the preview; the apply needs it. It covers
+	// the trash entries the selection resolved to, so a copy trashed after the
+	// preview is never destroyed unseen.
+	PlanDigest string `json:"plan_digest,omitempty"`
 }
 
 // TrashDestroyResult lists the trash entries destroyed (dry run: to be destroyed).
 type TrashDestroyResult struct {
-	DryRun   bool                `json:"dry_run"`
-	OK       bool                `json:"ok"`
-	Secrets  []TrashItem         `json:"secrets"`
-	Problems []BulkDeleteProblem `json:"problems"`
+	DryRun     bool                `json:"dry_run"`
+	OK         bool                `json:"ok"`
+	Secrets    []TrashItem         `json:"secrets"`
+	Problems   []BulkDeleteProblem `json:"problems"`
+	PlanDigest string              `json:"plan_digest,omitempty"`
+}
+
+// destroyDigest binds a destroy to the trash entries the preview showed: their
+// ids, in order. The domain tag keeps it from matching any other digest.
+func destroyDigest(items []TrashItem) string {
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = it.ID
+	}
+	slices.Sort(ids)
+	sum := sha256.Sum256([]byte("tailvault.trash.destroy.v1\x00" + strings.Join(ids, "\x00")))
+	return hex.EncodeToString(sum[:])
 }
 
 func (s *Server) destroyTrash(w http.ResponseWriter, r *http.Request) {
@@ -555,6 +317,9 @@ func (s *Server) destroyTrash(w http.ResponseWriter, r *http.Request) {
 		res.Secrets = append(res.Secrets, it)
 	}
 	res.OK = len(res.Problems) == 0 && len(res.Secrets) > 0
+	if res.OK {
+		res.PlanDigest = destroyDigest(res.Secrets)
+	}
 	if dryRun {
 		writeJSON(w, http.StatusOK, res)
 		return
@@ -565,6 +330,14 @@ func (s *Server) destroyTrash(w http.ResponseWriter, r *http.Request) {
 			detail = res.Problems[0].Detail
 		}
 		fail(w, contract.NewProblem(contract.CodeConflict, "destroy refused: "+detail+"; nothing was destroyed"))
+		return
+	}
+	if len(req.PlanDigest) != 64 {
+		fail(w, badField("plan_digest", "plan_digest is required: preview the destroy first (dry_run=true) and send its plan_digest"))
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(req.PlanDigest), []byte(res.PlanDigest)) != 1 {
+		fail(w, contract.NewProblem(contract.CodeConflict, "the plan is stale: the trash changed since the preview; preview again"))
 		return
 	}
 	evs := make([]contract.Event, 0, len(res.Secrets))

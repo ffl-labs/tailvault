@@ -175,7 +175,7 @@ func TestRestoreNeedsAPasskeyAndAFreshPreview(t *testing.T) {
 		t.Fatalf("restore with another digest: %d", rec.Code)
 	}
 	// The trash changes after the preview: the apply is refused and nothing is restored.
-	if rec := e.do("POST", "/v1/secrets/trash/destroy", jsonBody(map[string]any{"paths": []string{"bulk/b"}}), asOp("op-fresh")); rec.Code != 200 {
+	if rec := e.destroyApply(map[string]any{"paths": []string{"bulk/b"}}, asOp("op-fresh")); rec.Code != 200 {
 		t.Fatalf("destroy: %d %s", rec.Code, rec.Body)
 	}
 	if rec := e.restoreApply(body, pre); rec.Code != 409 {
@@ -317,7 +317,7 @@ func TestTrashIsAuditedFirstAndFailsClosed(t *testing.T) {
 	if e.secretExists("bulk/a") {
 		t.Fatal("a restore without an audit trail went through")
 	}
-	if rec := e.do("POST", "/v1/secrets/trash/destroy", jsonBody(body), asOp("op-fresh")); rec.Code != 500 {
+	if rec := e.destroyApply(body, asOp("op-fresh")); rec.Code != 500 {
 		t.Fatalf("destroy with no audit log: %d %s", rec.Code, rec.Body)
 	}
 	if len(e.trashList().Items) != 1 {
@@ -342,13 +342,13 @@ func TestDestroyRemovesTheEntryForGood(t *testing.T) {
 	if got := decode[api.TrashDestroyResult](t, rec); !got.OK || len(got.Secrets) != 2 {
 		t.Fatalf("preview: %+v", got)
 	}
-	if rec := e.do("POST", "/v1/secrets/trash/destroy", jsonBody(map[string]any{"prefixes": []string{"bulk/"}}), asOp("op-stale")); rec.Code != 401 {
+	if rec := e.destroyApply(map[string]any{"prefixes": []string{"bulk/"}}, asOp("op-stale")); rec.Code != 401 {
 		t.Fatalf("destroy without a fresh passkey: %d", rec.Code)
 	}
 	if len(e.trashList().Items) != 3 {
 		t.Fatal("a preview or a refused destroy changed the trash")
 	}
-	if rec := e.do("POST", "/v1/secrets/trash/destroy", jsonBody(map[string]any{"prefixes": []string{"bulk/"}}), asOp("op-fresh")); rec.Code != 200 {
+	if rec := e.destroyApply(map[string]any{"prefixes": []string{"bulk/"}}, asOp("op-fresh")); rec.Code != 200 {
 		t.Fatalf("destroy: %d %s", rec.Code, rec.Body)
 	}
 	tl := e.trashList()
@@ -508,7 +508,7 @@ func TestRestoreShowsRemovedPolicyEntriesAndNeverPutsThemBack(t *testing.T) {
 	}
 	body := map[string]any{"paths": []string{"team/app/one"}}
 	rp := e.restorePreview(body)
-	if len(rp.Secrets[0].RemovedEntries) == 0 || !slices.ContainsFunc(rp.Secrets[0].Warnings, func(s string) bool { return strings.Contains(s, "not put back") }) {
+	if len(rp.Secrets[0].RemovedEntries) == 0 || !slices.ContainsFunc(rp.Secrets[0].Warnings, func(s string) bool { return strings.Contains(s, "unless ticked") }) {
 		t.Fatalf("restore preview does not list the removed entries: %+v", rp.Secrets[0])
 	}
 	if rec := e.restoreApply(body, rp); rec.Code != 200 {

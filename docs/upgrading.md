@@ -31,7 +31,8 @@ This release has one database migration (schema 8: the trash tables). Check the 
 - Deleting a secret now moves it to the trash for 7 days instead of destroying it. If you delete to remove a leaked
   credential, use **Destroy now** (`tailvault secret delete --destroy`), and add the retention to the snapshot ageing
   in [Key rotation and crypto-shredding](guide/operator.md#key-rotation-and-crypto-shredding). `--trash-retention 0`
-  keeps the old behaviour: a delete destroys at once.
+  keeps the old behaviour: a delete destroys at once. It also destroys everything already in the trash, at the first
+  reaper pass after the server starts, so restore what you need first. A negative value is refused at start-up.
 - Newer agents and older vaults:
   - `tailvault access request --write-folder` sends a new request field. A vault without it decodes requests strictly and answers
     `400` (unknown field), and the command says the vault is too old; requests for paths are unaffected. Upgrade the vault first.

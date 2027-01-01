@@ -844,8 +844,12 @@ paths:
       description: |
         Select trashed secrets by `ids`, exact `paths` (the newest trashed copy of each) and folder `prefixes` (each ends
         with `/`). A secret returns to its original id and path with every version; a restore never overwrites, so a
-        live secret at the path refuses it (`409`, nothing restored) and a restore never changes the policy: the
-        entries removed with the secret are listed, not put back. Grace aliases are not restored.
+        live secret at the path, or the grace alias of a moved secret, refuses it (`409`, nothing restored). A restore
+        puts no policy entry back unless it is ticked: the entries removed with the secret are listed in
+        `removed_entries`, each offered for a tick in `regrant` (or shown as `unavailable`), and ticked ones are written
+        in the same transaction and policy version as the restore, with the same guardrails as an access change (the
+        policy ETag as `If-Match`, the reach check, and the `protected_immediate` and `wide_reach` acknowledgements
+        named in `regrant.flags`). `restricted/` is never granted. Grace aliases are not restored.
         `dry_run=true` needs only an operator session and returns the plan with warnings (profiles that can use the
         secret as soon as it is back, an agent write folder it lands in, a version waiting for approval) and a
         `plan_digest`. A real run needs one fresh passkey assertion and that `plan_digest` (`400` when missing, `409`
@@ -857,6 +861,7 @@ paths:
         - name: dry_run
           in: query
           schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/PolicyIfMatch'
       requestBody:
         required: true
         content:
@@ -865,6 +870,8 @@ paths:
       responses:
         '200':
           description: The plan (dry run; `ok` false lists the problems) or the outcome.
+          headers:
+            ETag: { schema: { type: string }, description: The policy ETag (the new one after a real run that put entries back). }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TrashRestoreResult' }
@@ -878,7 +885,9 @@ paths:
       description: |
         Removes the selected trash entries, every copy of a selected path, and truncates the write-ahead log once after
         the commit. The value cannot be restored afterwards; copies in earlier backups stay until those age out.
-        `dry_run=true` lists what would go. Audit: `secret.destroy` for each entry, written first.
+        `dry_run=true` lists what would go and returns a `plan_digest` over the entries listed. A real run needs one
+        fresh passkey assertion and that `plan_digest` (`400` when missing, `409` when the selection now resolves to
+        other entries, for instance a copy trashed after the preview). Audit: `secret.destroy` for each entry, written first.
       security:
         - operatorSession: []
       parameters:
@@ -889,7 +898,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/TrashSelect' }
+            schema: { $ref: '#/components/schemas/TrashDestroyRequest' }
       responses:
         '200':
           description: The entries to destroy (dry run) or destroyed.
@@ -3910,6 +3919,23 @@ components:
         ids: { type: array, maxItems: 1000, items: { type: string } }
         paths: { type: array, maxItems: 1000, items: { type: string }, description: Exact paths; the newest trashed copy of each. }
         prefixes: { type: array, maxItems: 1000, items: { type: string }, description: 'Folders; each ends with `/`; the newest trashed copy of each path below.' }
+        plan_digest: { type: string, description: 'The `plan_digest` of the preview. Required on a real run; it covers the ticked entries, so ticking or unticking one means previewing again.' }
+        regrant:
+          type: array
+          description: 'Removed policy entries (from the preview) to put back with the restore, each named by list, entry and profile or set. Off unless listed. An entry the preview does not offer is refused.'
+          items: { $ref: '#/components/schemas/PolicyEntryRef' }
+        acknowledge:
+          type: array
+          description: 'The flags the preview raised (`protected_immediate`, `wide_reach`) that the operator acknowledges.'
+          items: { type: string, enum: [protected_immediate, wide_reach] }
+        confirm_count: { type: integer, description: 'Required with `wide_reach`: the number in `regrant.reach.total_newly_usable`.' }
+    TrashDestroyRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        ids: { type: array, maxItems: 1000, items: { type: string }, description: Trash ids (the id of the secret when it was deleted). }
+        paths: { type: array, maxItems: 1000, items: { type: string }, description: Exact secret paths; every trashed copy. }
+        prefixes: { type: array, maxItems: 1000, items: { type: string }, description: 'Folders; each ends with `/`.' }
         plan_digest: { type: string, description: 'The `plan_digest` of the preview. Required on a real run.' }
     RemovedEntry:
       type: object
@@ -3921,6 +3947,8 @@ components:
         profile: { type: string }
         set: { type: string }
         policy_version: { type: integer, description: The policy version the entry was removed in. }
+        selected: { type: boolean, description: 'On a restore preview: the entry is ticked to be put back.' }
+        unavailable: { type: string, description: 'On a restore preview: why the entry cannot be put back (its profile or set is gone, it is under `restricted/`, or the policy already has it). It cannot be ticked.' }
     TrashItem:
       type: object
       required: [id, path, kind, origin, created_at, deleted_at, expires_at, versions, current_version, removed_entries]
@@ -3935,7 +3963,7 @@ components:
         expires_at: { type: string, format: date-time, description: When the reaper destroys the entry. }
         versions: { type: integer }
         current_version: { type: integer }
-        removed_entries: { type: array, items: { $ref: '#/components/schemas/RemovedEntry' }, description: The policy entries removed with the secret. They are not put back by a restore. }
+        removed_entries: { type: array, items: { $ref: '#/components/schemas/RemovedEntry' }, description: The policy entries removed with the secret. A restore puts one back only when it is ticked. }
     TrashList:
       type: object
       required: [enabled, retention_hours, items]
@@ -3950,6 +3978,39 @@ components:
         dry_run: { type: boolean }
         ok: { type: boolean, description: 'False when the selection has problems; a real run then answers 409 and restores nothing.' }
         plan_digest: { type: string, description: Absent when there are problems. }
+        policy_sha256: { type: string, description: 'The ETag of the policy the plan was made against: the `If-Match` of a real run that ticks entries.' }
+        regrant:
+          type: object
+          description: Present when entries are ticked.
+          required: [selected, policy_version, changes, drops_comments, reach, flags, confirm_required, profiles]
+          properties:
+            selected: { type: integer }
+            policy_version: { type: integer, description: The version the apply writes (or wrote). }
+            new_policy_sha256: { type: string }
+            changes: { type: array, items: { $ref: '#/components/schemas/PolicyChange' } }
+            diff_text: { type: string }
+            drops_comments: { type: boolean }
+            reach:
+              type: object
+              required: [newly_usable, no_longer_usable, tier_changed, total_newly_usable, truncated, warn]
+              properties:
+                newly_usable: { type: array, items: { $ref: '#/components/schemas/AccessReachItem' } }
+                no_longer_usable: { type: array, items: { $ref: '#/components/schemas/AccessReachItem' } }
+                tier_changed:
+                  type: array
+                  items:
+                    type: object
+                    required: [path]
+                    properties:
+                      path: { type: string }
+                      from: { type: string }
+                      to: { type: string }
+                total_newly_usable: { type: integer }
+                truncated: { type: boolean }
+                warn: { type: boolean }
+            flags: { type: array, items: { type: string, enum: [protected_immediate, wide_reach] } }
+            confirm_required: { type: boolean }
+            profiles: { type: array, items: { type: string }, description: The profiles whose reach the ticked entries change. }
         notes: { type: array, items: { type: string } }
         restored: { type: array, items: { type: string }, description: 'After a real run: the paths that are live. A never-activated secret whose approval lapsed is settled away on restore and is not listed.' }
         secrets:
@@ -3983,6 +4044,7 @@ components:
       properties:
         dry_run: { type: boolean }
         ok: { type: boolean }
+        plan_digest: { type: string, description: 'Absent when there are problems. Required, with the same selection, on a real run.' }
         secrets: { type: array, items: { $ref: '#/components/schemas/TrashItem' } }
         problems:
           type: array

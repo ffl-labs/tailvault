@@ -662,7 +662,9 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   to the trash, not destroyed: see **Trash** below. API: `POST /v1/secrets/delete` (`?dry_run=true` to preview).
 
   **Trash: deleted secrets wait for 7 days.** A delete moves the secret, with all its versions, into the trash
-  (`--trash-retention`, default `168h`; `0` turns the trash off, so a delete destroys at once, as before). It
+  (`--trash-retention`, default `168h`; `0` turns the trash off, so a delete destroys at once, as before; a negative
+  value is refused at start-up). **Retention 0 also destroys what is already in the trash:** the reaper runs once at boot,
+  and with the trash off it empties it, so restore what you need before you restart with `0`. It
   disappears from every list, from agents and from the policy's reach; its value stays sealed in the database and in
   every new backup until it is restored or destroyed. Secrets ▸ **Trash** (API `GET /v1/secrets/trash`; CLI
   `tailvault secret trash ls` or `tailvault secret trash list`) shows each entry with when it was deleted, by whom, when it will be
@@ -676,14 +678,24 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
     approval, and when it never had an active version. The real run needs one fresh passkey and the preview's
     `plan_digest`, and it plans again inside the transaction. A restore never overwrites: if a live secret now holds the
     path (for instance one created after the delete), it is refused and nothing changes; move or delete the live one
-    first. The grace aliases of a move are not restored. The approval of a pending version is checked again once the
-    secret is live, so a version whose approval lapsed in the meantime is rejected, never activated. A restore does not
-    change the policy: the entries that went with the secret are shown in the preview and stay removed; grant access again
-    from the access page if the secret needs it. Wildcard and folder entries that still cover the path apply as they would
-    to a new secret there.
+    first. A path that is the grace alias of a moved secret is refused too, in the preview and again inside the
+    transaction: callers of the moved secret still resolve that path, so restore it after the alias expires. The grace
+    aliases of a move are not restored. The approval of a pending version is checked again once the
+    secret is live, so a version whose approval lapsed in the meantime is rejected, never activated.
+    **The policy entries that went with the secret come back only if you tick them.** The preview lists each one with a
+    tick that is off by default (CLI: `--regrant ENTRY`, repeatable). An entry whose profile or secret set no longer
+    exists, that is under `restricted/`, or that the policy already has is shown as unavailable and cannot be ticked. Ticked
+    entries are written in the same transaction and the same policy version as the restore, under the same single
+    passkey, with the guardrails of any access change: the policy ETag as `If-Match` (`428` when missing, `409` when
+    stale), a `plan_digest` that covers the ticks (ticking or unticking means previewing again), the reach check over
+    every secret that would exist after the restore, and the `protected_immediate` and `wide_reach` acknowledgements with
+    the typed count (CLI: `--acknowledge FLAG`, `--confirm-count N`). Nothing is put back without a tick. Wildcard and
+    folder entries that still cover the path apply as they would to a new secret there.
   - **Destroy now** (console and `tailvault secret trash destroy PATH|FOLDER/ ... [--apply]`; API
     `POST /v1/secrets/trash/destroy`) removes entries for good and truncates the write-ahead log, with one fresh passkey
-    and `secret.destroy` audited first. The delete dialogs offer **Destroy now** beside **Move to Trash**
+    and `secret.destroy` audited first. The preview returns a `plan_digest` over the entries it listed and the real run
+    needs it: a copy trashed after the preview changes the selection, so the run is refused (`409`) instead of
+    destroying something nobody saw. The delete dialogs offer **Destroy now** beside **Move to Trash**
     (`tailvault secret delete --destroy`, API `destroy: true`): **use it when a value leaked**, because the trash keeps the
     value in the database and in new backups until it is destroyed. Backups taken earlier keep their copy until they age out.
   - **Retention.** The hourly reaper destroys entries older than the retention and audits `secret.trash.purge` with a count only;

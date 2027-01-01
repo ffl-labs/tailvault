@@ -393,9 +393,12 @@ secret move
   --map (default "")
   --url (default "")
 secret restore
+  --acknowledge (default "")
   --apply (default "false")
+  --confirm-count (default "-1")
   --cookie-file (default "")
   --id (default "")
+  --regrant (default "")
   --url (default "")
 secret rotate
   --charset (default "")

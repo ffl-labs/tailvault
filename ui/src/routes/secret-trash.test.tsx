@@ -85,16 +85,16 @@ describe('TrashScreen', () => {
     await screen.findAllByTestId('trash-row')
     fireEvent.click(screen.getByRole('button', { name: 'Restore shared/example-secret' }))
     const row = await screen.findByTestId('restore-row')
-    expect(h.previewRestoreTrash).toHaveBeenCalledWith({ ids: ['sec_1'] })
+    expect(h.previewRestoreTrash).toHaveBeenCalledWith({ ids: ['sec_1'] }, [])
     expect(within(row).getByTestId('restore-profiles').textContent).toContain('builder')
     expect(within(row).getByTestId('restore-warnings').textContent).toContain('older than the last rotation window')
-    expect(within(row).getByTestId('restore-removed').textContent).toContain('not put back automatically; grant access again from the access page if needed')
+    expect(within(row).getByTestId('restore-removed').textContent).toContain('None is put back unless you tick it')
     expect(within(row).getByTestId('restore-removed').textContent).toContain('profile builder use.operator_paths: shared/example-secret (immediate)')
     expect(screen.queryByRole('checkbox', { name: /grant/i })).toBeNull()
     expect(h.applyRestoreTrash).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('restore-apply'))
     await screen.findByTestId('restore-done')
-    expect(h.applyRestoreTrash).toHaveBeenCalledWith(['sec_1'], expect.objectContaining({ plan_digest: 'd'.repeat(64) }))
+    expect(h.applyRestoreTrash).toHaveBeenCalledWith(['sec_1'], expect.objectContaining({ plan_digest: 'd'.repeat(64) }), { regrant: [], acknowledge: [] })
     expect(screen.getByTestId('restore-done').textContent).toContain('shared/example-secret')
   })
 
@@ -119,11 +119,11 @@ describe('TrashScreen', () => {
     expect(screen.getByTestId('trash-selected').textContent).toContain('2 secrets selected')
     fireEvent.click(screen.getByTestId('trash-restore-selected'))
     await screen.findByTestId('restore-row')
-    expect(h.previewRestoreTrash).toHaveBeenCalledWith({ ids: ['sec_1', 'sec_2'] })
+    expect(h.previewRestoreTrash).toHaveBeenCalledWith({ ids: ['sec_1', 'sec_2'] }, [])
   })
 
   it('Destroy now: the confirm says the value goes for good, lists what goes, then one apply', async () => {
-    h.previewDestroyTrash.mockResolvedValue({ dry_run: true, ok: true, secrets: [item('sec_2', 'shared/other-secret')], problems: [] })
+    h.previewDestroyTrash.mockResolvedValue({ dry_run: true, ok: true, plan_digest: 'x'.repeat(64), secrets: [item('sec_2', 'shared/other-secret')], problems: [] })
     h.applyDestroyTrash.mockResolvedValue({ dry_run: false, ok: true, secrets: [item('sec_2', 'shared/other-secret')], problems: [] })
     mount()
     await screen.findAllByTestId('trash-row')
@@ -136,11 +136,11 @@ describe('TrashScreen', () => {
     expect(h.applyDestroyTrash).not.toHaveBeenCalled()
     fireEvent.click(within(dlg).getByTestId('destroy-apply'))
     await within(dlg).findByTestId('destroy-done')
-    expect(h.applyDestroyTrash).toHaveBeenCalledWith(['sec_2'])
+    expect(h.applyDestroyTrash).toHaveBeenCalledWith(['sec_2'], expect.objectContaining({ plan_digest: 'x'.repeat(64) }))
   })
 
   it('Cancel leaves the Trash alone', async () => {
-    h.previewDestroyTrash.mockResolvedValue({ dry_run: true, ok: true, secrets: [item('sec_1', 'shared/example-secret')], problems: [] })
+    h.previewDestroyTrash.mockResolvedValue({ dry_run: true, ok: true, plan_digest: 'x'.repeat(64), secrets: [item('sec_1', 'shared/example-secret')], problems: [] })
     mount()
     await screen.findAllByTestId('trash-row')
     fireEvent.click(screen.getByRole('button', { name: 'Destroy shared/example-secret now' }))
@@ -149,5 +149,81 @@ describe('TrashScreen', () => {
     fireEvent.click(within(dlg).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByTestId('trash-dialog')).toBeNull())
     expect(h.applyDestroyTrash).not.toHaveBeenCalled()
+  })
+})
+
+describe('restore with ticked policy entries', () => {
+  const entry = { list: 'use.operator_paths', entry: 'shared/example-secret', tier: 'immediate', profile: 'builder' }
+  const ref = { list: 'use.operator_paths', entry: 'shared/example-secret', profile: 'builder' }
+  const withEntries = (over: Partial<TrashRestoreResult> = {}, entries: TrashRestoreResult['secrets'][0]['removed_entries'] = [entry]): TrashRestoreResult => {
+    const p = restorePlan({ policy_sha256: 'e'.repeat(64), ...over })
+    p.secrets[0].removed_entries = entries
+    return p
+  }
+  const regrant = (over: Partial<NonNullable<TrashRestoreResult['regrant']>> = {}): NonNullable<TrashRestoreResult['regrant']> => ({
+    selected: 1, policy_version: 8, diff_text: '+ profile builder use shared/example-secret', drops_comments: false, flags: [], confirm_required: false, profiles: ['builder'],
+    reach: { newly_usable: [], total_newly_usable: 1, truncated: false, warn: false }, ...over,
+  })
+  const open = async () => {
+    mount()
+    await screen.findAllByTestId('trash-row')
+    fireEvent.click(screen.getByRole('button', { name: 'Restore shared/example-secret' }))
+    return screen.findByTestId('restore-row')
+  }
+
+  it('offers each removed entry unticked; ticking previews again and the apply carries the tick', async () => {
+    h.previewRestoreTrash.mockImplementation(async (_sel: unknown, ticks: unknown[]) =>
+      ticks.length ? withEntries({ plan_digest: 't'.repeat(64), regrant: regrant() }, [{ ...entry, selected: true }]) : withEntries())
+    h.applyRestoreTrash.mockResolvedValue({ ...withEntries(), dry_run: false, restored: ['shared/example-secret'], regrant: regrant() })
+    const row = await open()
+    const box = within(row).getByRole('checkbox', { name: 'Put back shared/example-secret in profile builder' }) as HTMLInputElement
+    expect(box.checked).toBe(false)
+    expect(screen.queryByTestId('restore-regrant')).toBeNull()
+    fireEvent.click(box)
+    const section = await screen.findByTestId('restore-regrant')
+    expect(section.textContent).toContain('The policy is saved as version 8 with 1 entry put back for builder')
+    expect(h.previewRestoreTrash).toHaveBeenLastCalledWith({ ids: ['sec_1'] }, [ref])
+    await waitFor(() => expect((screen.getByTestId('restore-apply') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByTestId('restore-apply'))
+    await screen.findByTestId('restore-done')
+    expect(h.applyRestoreTrash).toHaveBeenCalledWith(['sec_1'], expect.objectContaining({ plan_digest: 't'.repeat(64), policy_sha256: 'e'.repeat(64) }), { regrant: [ref], acknowledge: [] })
+    expect(screen.getByTestId('restore-done-policy').textContent).toContain('version 8')
+  })
+
+  it('shows an entry whose profile is gone as unavailable, with no tick', async () => {
+    h.previewRestoreTrash.mockResolvedValue(withEntries({}, [{ ...entry, profile: 'gone', unavailable: 'profile gone no longer exists' }]))
+    const row = await open()
+    expect(within(row).queryByRole('checkbox')).toBeNull()
+    expect(within(row).getByTestId('restore-entry-unavailable').textContent).toContain('cannot be put back (profile gone no longer exists)')
+  })
+
+  it('a wide re-grant needs the acknowledgement and the typed count before the passkey', async () => {
+    h.previewRestoreTrash.mockImplementation(async (_s: unknown, ticks: unknown[]) =>
+      ticks.length ? withEntries({ regrant: regrant({ flags: ['wide_reach', 'protected_immediate'], confirm_required: true, reach: { newly_usable: [], total_newly_usable: 51, truncated: false, warn: true } }) }, [{ ...entry, selected: true }]) : withEntries())
+    h.applyRestoreTrash.mockResolvedValue({ ...withEntries(), dry_run: false, restored: ['shared/example-secret'] })
+    const row = await open()
+    fireEvent.click(within(row).getByTestId('restore-entry'))
+    await screen.findByTestId('restore-ack-wide')
+    const apply = screen.getByTestId('restore-apply') as HTMLButtonElement
+    await waitFor(() => expect(apply.disabled).toBe(true))
+    fireEvent.click(screen.getByTestId('restore-ack-wide'))
+    fireEvent.click(screen.getByTestId('restore-ack-protected'))
+    fireEvent.change(screen.getByTestId('restore-confirm-count'), { target: { value: '7' } })
+    expect(apply.disabled).toBe(true)
+    fireEvent.change(screen.getByTestId('restore-confirm-count'), { target: { value: '51' } })
+    await waitFor(() => expect(apply.disabled).toBe(false))
+    fireEvent.click(apply)
+    await screen.findByTestId('restore-done')
+    expect(h.applyRestoreTrash).toHaveBeenCalledWith(['sec_1'], expect.anything(), { regrant: [ref], acknowledge: ['wide_reach', 'protected_immediate'], confirmCount: 51 })
+  })
+
+  it('unticking goes back to a plan that changes no policy', async () => {
+    h.previewRestoreTrash.mockImplementation(async (_s: unknown, ticks: unknown[]) =>
+      ticks.length ? withEntries({ regrant: regrant() }, [{ ...entry, selected: true }]) : withEntries())
+    const row = await open()
+    fireEvent.click(within(row).getByTestId('restore-entry'))
+    await screen.findByTestId('restore-regrant')
+    fireEvent.click(within(screen.getByTestId('restore-row')).getByTestId('restore-entry'))
+    await waitFor(() => expect(screen.queryByTestId('restore-regrant')).toBeNull())
   })
 })

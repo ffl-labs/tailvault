@@ -47,7 +47,7 @@ export function DeletePolicyPlan({
         <div>
           <p className="font-medium" data-testid="delete-policy-edits">
             {plural(edits.length, 'policy entry', 'policy entries')} go with {plan.secrets.length === 1 ? 'it' : 'them'} (policy version {(plan.policy_version ?? 1) - 1} → {plan.policy_version}), so a secret created or moved to the same path later is not granted again.
-            {plan.trash !== false && ' If you restore the secret from the Trash, these entries are not put back; grant access again from the access page if needed.'}
+            {plan.trash !== false && ' If you restore the secret from the Trash, these entries are put back only if you tick them then.'}
           </p>
           <ul className="mt-1 max-h-48 list-disc overflow-auto pl-5 text-xs">
             {edits.map((e) => <li key={entryKey(e)} data-testid="delete-policy-entry"><EntryRow e={e} /></li>)}

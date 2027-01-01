@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"maps"
@@ -330,14 +332,18 @@ func scenarios() map[string]scenario {
 			if err := e.st.TrashSecret(context.Background(), a.ID, contract.TrashInfo{At: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
+			sum := sha256.Sum256([]byte("tailvault.trash.destroy.v1\x00" + a.ID))
+			digest := hex.EncodeToString(sum[:])
 			return []call{
 				jsonCall("POST", "/v1/secrets/trash/destroy?dry_run=true", "opstale", 200, map[string]any{"ids": []string{a.ID}}),
 				jsonCall("POST", "/v1/secrets/trash/destroy", "opstale", 401, map[string]any{"ids": []string{a.ID}}),
 				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 400, map[string]any{}),
 				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 400, map[string]any{"prefixes": []string{"contract/trash"}}),
 				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 409, map[string]any{"ids": []string{a.ID, "sec_missing"}}),
-				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 200, map[string]any{"ids": []string{a.ID}}),
-				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 409, map[string]any{"ids": []string{a.ID}}),
+				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 400, map[string]any{"ids": []string{a.ID}}), // no plan_digest
+				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 409, map[string]any{"ids": []string{a.ID}, "plan_digest": strings.Repeat("0", 64)}),
+				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 200, map[string]any{"ids": []string{a.ID}, "plan_digest": digest}),
+				jsonCall("POST", "/v1/secrets/trash/destroy", "op", 409, map[string]any{"ids": []string{a.ID}, "plan_digest": digest}),
 			}
 		}),
 		"cleanupPolicy": agentScen(func(t *testing.T, e *env, _ *agent) []call {
