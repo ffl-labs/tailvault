@@ -40,6 +40,7 @@ GET    /v1/policy/services                           experimental   listPolicySe
 GET    /v1/policy/services/{name}                    experimental   getPolicyService
 GET    /v1/secrets                                   experimental   listSecrets
 GET    /v1/secrets/aliases                           experimental   listSecretAliases
+GET    /v1/secrets/trash                             experimental   listTrash
 GET    /v1/secrets/use                               experimental   listSecretUse
 GET    /v1/secrets/{id}                              experimental   getSecret
 GET    /v1/secrets/{id}/versions                     experimental   listSecretVersions
@@ -93,6 +94,8 @@ POST   /v1/secrets/delete                            experimental   bulkDeleteSe
 POST   /v1/secrets/export                            experimental   exportSecrets
 POST   /v1/secrets/import-batch                      experimental   importSecretBatch
 POST   /v1/secrets/move                              experimental   moveSecrets
+POST   /v1/secrets/trash/destroy                     experimental   destroyTrash
+POST   /v1/secrets/trash/restore                     experimental   restoreTrash
 POST   /v1/secrets/{id}/reveal                       experimental   revealSecret
 POST   /v1/secrets/{id}/rollback                     experimental   rollbackSecret
 POST   /v1/secrets/{id}/versions                     experimental   rotateSecret

@@ -36,7 +36,7 @@ var operatorOnly = map[string]bool{
 	"audit tail": true, "audit verify": true,
 	"rotate mk": true, "restore": true, "backup": true, "backup verify": true,
 	"recovery verify": true, "recovery regenerate": true,
-	"version": true, "secret move": true, "secret delete": true, "rewrap-keyd": true,
+	"version": true, "secret move": true, "secret delete": true, "secret restore": true, "secret trash": true, "secret trash ls": true, "secret trash list": true, "secret trash destroy": true, "rewrap-keyd": true,
 	"secret export-folder": true, "transfer": true, "transfer keygen": true, "import transfer": true,
 }
 

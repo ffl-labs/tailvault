@@ -73,6 +73,7 @@ type bulkDeleteRequest struct {
 	PlanDigest string           `json:"plan_digest,omitempty"`
 	KeepCreate bool             `json:"keep_create,omitempty"`
 	ClearEmpty []policyEntryRef `json:"clear_empty,omitempty"`
+	Destroy    bool             `json:"destroy,omitempty"`
 }
 
 type bulkDeleteResult struct {
@@ -97,6 +98,10 @@ type bulkDeleteResult struct {
 	DiffText        string        `json:"diff_text"`
 	DropsComments   bool          `json:"drops_comments"`
 	Notes           []string      `json:"notes"`
+	// Trash is true when the secrets go to the trash, false when they are
+	// destroyed; RetentionHours is how long the trash keeps them.
+	Trash          bool `json:"trash"`
+	RetentionHours int  `json:"retention_hours"`
 }
 
 // applyRequest names exactly the planned secrets by id, never the folders: a secret
@@ -171,6 +176,7 @@ func RunSecretDelete(e *Env, args []string) error {
 	of.register(fs)
 	file := fs.String("file", "", "a file of secret paths or folders/, one per line (- for stdin)")
 	apply := fs.Bool("apply", false, "do it (default is a dry run that prints the plan and deletes nothing); needs a fresh passkey step-up in the console session")
+	destroy := fs.Bool("destroy", false, "delete for good instead of moving to the trash (the secrets cannot be restored afterwards)")
 	keepCreate := fs.Bool("keep-create", false, "leave the create.paths entries of the deleted secrets in the policy (by default they go with them)")
 	var clearEmpty multiFlag
 	fs.Var(&clearEmpty, "clear-empty", "also remove this wildcard entry when the delete leaves it covering no secret (repeatable; a wildcard entry is never removed otherwise)")
@@ -191,10 +197,11 @@ func RunSecretDelete(e *Env, args []string) error {
 		targets = append(targets, more...)
 	}
 	if len(targets) == 0 {
-		return usagef("usage: tailvault secret delete PATH|FOLDER/ ... | --file LIST [--keep-create] [--clear-empty ENTRY] [--apply]")
+		return usagef("usage: tailvault secret delete PATH|FOLDER/ ... | --file LIST [--keep-create] [--clear-empty ENTRY] [--destroy] [--apply]")
 	}
 	req := splitDeleteTargets(targets)
 	req.KeepCreate = *keepCreate
+	req.Destroy = *destroy
 	c, err := e.NewOperatorClient(of.url, of.cookieFile)
 	if err != nil {
 		return err
@@ -251,14 +258,26 @@ func RunSecretDelete(e *Env, args []string) error {
 	}
 	// The write is bound to the policy the plan was made against (If-Match) and to
 	// the plan itself (plan_digest): what is applied is what was just shown.
-	res, err := post("/v1/secrets/delete", plan.applyRequest(*keepCreate, clear), http.Header{"If-Match": {`"` + plan.PolicySHA256 + `"`}})
+	res, err := post("/v1/secrets/delete", applyReq(plan, *keepCreate, *destroy, clear), http.Header{"If-Match": {`"` + plan.PolicySHA256 + `"`}})
 	if err != nil {
 		return err
 	}
-	if res.PolicyVersion > 0 && plan.PolicyVersion > 0 && len(plan.PolicyEdits)+len(clear) > 0 {
-		return e.say(res, "deleted %d secret(s); policy is now version %d\n", len(res.Secrets), res.PolicyVersion)
+	verb := "deleted"
+	if plan.Trash {
+		verb = "moved to the trash:"
 	}
-	return e.say(res, "deleted %d secret(s)\n", len(res.Secrets))
+	if res.PolicyVersion > 0 && plan.PolicyVersion > 0 && len(plan.PolicyEdits)+len(clear) > 0 {
+		return e.say(res, "%s %d secret(s); policy is now version %d\n", verb, len(res.Secrets), res.PolicyVersion)
+	}
+	return e.say(res, "%s %d secret(s)\n", verb, len(res.Secrets))
+}
+
+// applyReq is the apply request of plan; it repeats --destroy, because a trash
+// preview and a destroy preview are different plans.
+func applyReq(plan bulkDeleteResult, keepCreate, destroy bool, clear []policyEntryRef) bulkDeleteRequest {
+	req := plan.applyRequest(keepCreate, clear)
+	req.Destroy = destroy
+	return req
 }
 
 func printDeletePlan(e *Env, r bulkDeleteResult, clear []policyEntryRef) error {
@@ -269,6 +288,11 @@ func printDeletePlan(e *Env, r bulkDeleteResult, clear []policyEntryRef) error {
 	fmt.Fprintf(w, "%d secret(s) to delete\n", len(r.Secrets))
 	for _, s := range r.Secrets {
 		fmt.Fprintf(w, "  %s\n", clean(s.Path))
+	}
+	if r.Trash {
+		fmt.Fprintf(w, "Moves to the trash; destroyed automatically after %s; restore with: tailvault secret restore PATH\n", retentionText(r.RetentionHours))
+	} else {
+		fmt.Fprintln(w, "Destroys for good")
 	}
 	if len(r.Problems) > 0 {
 		fmt.Fprintf(w, "%d problem(s):\n", len(r.Problems))

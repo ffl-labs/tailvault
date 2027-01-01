@@ -370,6 +370,7 @@ secret delete
   --apply (default "false")
   --clear-empty (default "")
   --cookie-file (default "")
+  --destroy (default "false")
   --file (default "")
   --keep-create (default "false")
   --url (default "")
@@ -391,6 +392,11 @@ secret move
   --grace-days (default "-1")
   --map (default "")
   --url (default "")
+secret restore
+  --apply (default "false")
+  --cookie-file (default "")
+  --id (default "")
+  --url (default "")
 secret rotate
   --charset (default "")
   --from-file (default "")
@@ -402,6 +408,20 @@ secret rotate
   --url (default "")
   --wait (default "false")
   --wait-timeout (default "15m0s")
+secret trash
+  --cookie-file (default "")
+  --url (default "")
+secret trash destroy
+  --apply (default "false")
+  --cookie-file (default "")
+  --id (default "")
+  --url (default "")
+secret trash list
+  --cookie-file (default "")
+  --url (default "")
+secret trash ls
+  --cookie-file (default "")
+  --url (default "")
 server
   --allow-non-tailnet (default "false")
   --broker-http (default "")
@@ -416,6 +436,7 @@ server
   --tag-keyd (default "")
   --tag-server (default "")
   --tailnet-mode (default "")
+  --trash-retention (default "168h0m0s")
   --ts-authkey-file (default "")
   --ts-control-url (default "")
   --ts-ephemeral (default "false")
