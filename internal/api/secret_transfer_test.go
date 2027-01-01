@@ -424,8 +424,8 @@ func TestTransferImportedSecretFollowsOperatorRules(t *testing.T) {
 	if r := p.importApply("old/"); r.e != nil {
 		t.Fatalf("import: %v\n%s", r.e, r.out)
 	}
-	if code, body := p.dst.useSecret("tools/alpha/TOKEN"); code != 200 || strings.Contains(body, xfCanary) == false && false {
-		t.Fatalf("operator_paths did not release the imported secret: %d %s", code, body)
+	if code, body := p.dst.useSecret("tools/alpha/TOKEN"); code != 200 || !strings.Contains(body, xfCanary+"-one") {
+		t.Fatalf("operator_paths did not release the imported secret: %d", code)
 	}
 	if code, _ := p.dst.useSecret("tools/alpha/OTHER"); code < 400 {
 		t.Fatal("an imported secret outside operator_paths was released")
@@ -565,6 +565,35 @@ func TestTransferCollisionAndLiveAlias(t *testing.T) {
 		t.Fatalf("--json --apply on a collision: %v\n%s", js.e, js.out)
 	}
 
+	p.scan()
+}
+
+// A secret with a version waiting for activation is refused, even with
+// --include-agent-written; nothing is opened or audited as an export.
+func TestTransferPendingVersionRefused(t *testing.T) {
+	src := newSecretsEnv(t, spo{})
+	if code, _, body := src.create("agents/builder/p", map[string]any{"kind": "api_key", "value": xfCanary + "-v1"}); code != 201 {
+		t.Fatalf("create: %d %s", code, body)
+	}
+	if code, _, body := src.rotate("agents/builder/p", map[string]any{"value": xfCanary + "-v2"}); code != 202 {
+		t.Fatalf("approve-mode rotate: %d %s", code, body)
+	}
+	p := &xfPair{t: t, src: src, dst: moveEnv(t), dir: t.TempDir(), values: map[string]string{}}
+	p.idFile, p.file = filepath.Join(p.dir, "id.txt"), filepath.Join(p.dir, "f.tvxf")
+	p.keygen()
+	dry := p.export("agents/builder/", "--include-agent-written")
+	if dry.e == nil || !strings.Contains(dry.out, "[pending_version] agents/builder/p") {
+		t.Fatalf("dry run with a pending version: %v\n%s", dry.e, dry.out)
+	}
+	if r := p.export("agents/builder/", "--include-agent-written", "--apply"); r.e == nil {
+		t.Fatal("an export with a pending version succeeded")
+	}
+	if _, err := os.Stat(p.file); err == nil {
+		t.Fatal("a refused export made a file")
+	}
+	if n := len(src.auditEvents("secret.export")); n != 0 {
+		t.Fatalf("%d secret.export entries for a refused export", n)
+	}
 	p.scan()
 }
 

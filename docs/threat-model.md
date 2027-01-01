@@ -319,8 +319,9 @@ expiry (at most 72 hours) is checked by the importing CLI after decryption and i
 mistakes, not against someone holding the identity file; deleting the identity file is the real
 protection. An imported secret is reachable at once through any rule that already matches its new
 path; the import dry run lists those profiles. The key is an age X25519 key made for one transfer, not
-a post-quantum one: a copy of the file kept for years could be opened by a future quantum computer if
-the identity also survived, which is one more reason to delete both files when the transfer is done.
+a post-quantum one: a copy of the file recorded in transit or kept for years could be opened by a future
+quantum computer from the file and the public key alone, without the identity, so do not keep or
+archive transfer files, and delete both files when the transfer is done.
 
 *Mitigation:* treat an export alert you did not expect as an incident (revoke the session, rotate the
 folder); keep identity files off shared disks and delete them when the transfer is done; compare the
