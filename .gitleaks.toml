@@ -46,6 +46,9 @@ regexes = [
   # Same, for the frozen v0.2.0-format1 backup fixture.
   '''^AGE\-SECRET\-KEY\-1JJTCQGDJM3EWD09W2H094CRSKZE04ATFXQEYT52V0QJM2C9PD9CQG93SEH$''',
   '''^AuU2GL/UPxWmK3KSLJCuYH4/CdG1IsVTUnHcvXGVivCLJ3EQgjx4O07K9W0JSJFldHxlYlEirsNd1I0wAA==$''',
+  # Same, for the frozen v0.3.0-format1 backup fixture.
+  '''^AGE\-SECRET\-KEY\-1QN5JNY4RW4H3T9QNAVRYYHUU5Z76U348RQNJZDYZCQ63QRDG3KPS2K45LU$''',
+  '''^AmU3nocuYtelZyE16fpwpitougrdhAdPK3ID5ZBVYnXwK9FcEgmEwXKdBlph\+03YRINvL6sKu2NHI1Nzkg==$''',
 ]
 
 # False positives of generic-api-key in docs, the built UI and the policy tests.

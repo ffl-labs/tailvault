@@ -20,6 +20,17 @@ deployments need no change. An explicit `TAILVAULT_TAILNET_MODE` always wins. Th
 deployments already set the mode explicitly. See [`docs/deploy.md`](deploy.md) and
 [`docs/decisions/tsnet-default.md`](decisions/tsnet-default.md).
 
+### Notes for 0.3.0
+
+There is no database migration. Check the first point before you upgrade.
+
+- tsnet mode: a node that was first started with tags no longer starts when `TAILVAULT_TS_TAGS` is empty. Keep the
+  setting for the life of the node; the auth key is the only first-join value.
+- The server asks GitHub once a day whether a newer release exists (one anonymous request, nothing about the
+  installation). Turn it off under Settings → Updates.
+- Moving a folder between two vaults (`tailvault transfer`, `secret export-folder`, `import transfer`) needs 0.3.0 on
+  both.
+
 ### Notes for 0.2.1
 
 From the changelog; nothing here needs action on an existing vault.

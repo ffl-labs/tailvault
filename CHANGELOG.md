@@ -15,6 +15,10 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-01
+
+No database migration: the schema stays at 0007 and the backup format at TVBK1 format 1.
+
 ### Added
 
 - Move a folder of secrets to another vault as an encrypted file. `tailvault transfer keygen` (destination) makes a
