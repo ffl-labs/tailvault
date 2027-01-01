@@ -317,7 +317,7 @@ func RunImportTransfer(e *Env, args []string) error {
 	}
 	digest := transfer.Digest(file)
 	if *apply && want != digest {
-		return usagef("the file's SHA-256 is %s, not the one you gave; do not import a file whose digest differs from the source operator's screen", digest)
+		return usagef("the file's SHA-256 does not match the one you gave; do not import a file whose digest differs from the source operator's screen")
 	}
 	payload, err := transfer.Decrypt(file, id)
 	if err != nil {
@@ -351,7 +351,9 @@ func RunImportTransfer(e *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	if !e.JSON || !*apply {
+	// The JSON apply prints the plan only when it stops there (a refusal or
+	// "already imported"); otherwise its output is the apply result.
+	if !e.JSON || !*apply || !plan.OK || plan.AlreadyImported {
 		if err := printImportPlan(e, plan, digest, payload); err != nil {
 			return err
 		}
@@ -368,7 +370,7 @@ func RunImportTransfer(e *Env, args []string) error {
 	}
 	if !*apply {
 		if !e.JSON {
-			fmt.Fprintf(e.Stdout, "dry run: nothing was written. Compare the SHA-256 above with the one on the SOURCE operator's screen (not one sent with the file), then re-run with --apply --sha256 %s (fresh passkey step-up in the console session).\n", digest)
+			fmt.Fprintf(e.Stdout, "dry run: nothing was written. Compare the SHA-256 above with the one on the SOURCE operator's screen (not one sent with the file), then re-run with --apply --sha256 <digest from the source screen> (fresh passkey step-up in the console session).\n")
 		}
 		return nil
 	}
@@ -381,7 +383,22 @@ func RunImportTransfer(e *Env, args []string) error {
 		full.Items[i].Value = ""
 	}
 	removeTransferFiles(e, *keep, pos[0], *idFile)
+	if n := reachedOnArrival(plan); n > 0 {
+		return e.say(res, "imported %d secret(s). Rules that already exist here apply to %d of them at once (see the profiles and references listed above); the others have no access until you write policy for them.\n", res.Created, n)
+	}
 	return e.say(res, "imported %d secret(s). They have no access here until you write policy for them; the new paths are listed above.\n", res.Created)
+}
+
+// reachedOnArrival counts the planned items that an existing rule, service or
+// lease of the destination reaches as soon as they are created.
+func reachedOnArrival(plan importBatchResult) int {
+	n := 0
+	for _, it := range plan.Items {
+		if len(it.Access.Use) > 0 || len(it.Access.Rotate) > 0 || it.Access.ReferencedBy != "" {
+			n++
+		}
+	}
+	return n
 }
 
 // removeTransferFiles deletes the file and the identity after a confirmed success.

@@ -558,7 +558,30 @@ func TestTransferCollisionAndLiveAlias(t *testing.T) {
 	if len(p.dst.auditEvents("secret.transfer_import")) != 0 {
 		t.Fatal("a refused plan was audited as an import")
 	}
+	// --json --apply prints the plan with its problems when it stops there.
+	js := p.importer(xfOpts{json: true}, "old/", "--apply", "--sha256", p.sha)
+	var jr api.SecretImportBatchResult
+	if js.e == nil || json.Unmarshal([]byte(js.out), &jr) != nil || len(jr.Problems) == 0 || jr.Problems[0].Code != "exists" {
+		t.Fatalf("--json --apply on a collision: %v\n%s", js.e, js.out)
+	}
 
+	p.scan()
+}
+
+// --json --apply prints the plan when the transfer is already imported.
+func TestTransferJSONApplyAlreadyImported(t *testing.T) {
+	p := newXfPair(t, nil, nil)
+	p.seedFolder()
+	p.keygen()
+	p.exportOK("old/")
+	if r := p.importApply("old/", "--keep-files"); r.e != nil {
+		t.Fatalf("apply: %v\n%s", r.e, r.out)
+	}
+	js := p.importer(xfOpts{json: true}, "old/", "--apply", "--sha256", p.sha)
+	var jr api.SecretImportBatchResult
+	if js.e != nil || json.Unmarshal([]byte(js.out), &jr) != nil || !jr.AlreadyImported || jr.Count != 5 {
+		t.Fatalf("--json --apply when already imported: %v\n%q", js.e, js.out)
+	}
 	p.scan()
 }
 
@@ -1221,6 +1244,29 @@ func TestTransferDryRunListsAccessOnArrival(t *testing.T) {
 	txt := p.importer(xfOpts{}, "old/")
 	if !strings.Contains(txt.out, "could use it on arrival: builder (immediate)") || !strings.Contains(txt.out, "already referenced by: policy service gen") {
 		t.Fatalf("output:\n%s", txt.out)
+	}
+	// The dry run prints the file's digest but never hands it over as a ready
+	// --sha256 argument: the operator must copy it from the source screen.
+	for _, l := range strings.Split(txt.out, "\n") {
+		if strings.Contains(l, "--sha256") && strings.Contains(l, p.sha) {
+			t.Fatalf("the dry run suggests --sha256 with the local digest: %s", l)
+		}
+	}
+	if !strings.Contains(txt.out, "--sha256 <digest from the source screen>") {
+		t.Fatalf("no placeholder in the suggested command:\n%s", txt.out)
+	}
+	// A wrong digest is refused without printing the file's digest next to it.
+	bad := p.importer(xfOpts{}, "old/", "--apply", "--sha256", strings.Repeat("0", 64))
+	if bad.e == nil || strings.Contains(bad.all(), p.sha) {
+		t.Fatalf("wrong digest: %v", bad.e)
+	}
+	// After the apply the closing line says existing rules reach some of them.
+	ap := p.importApply("old/")
+	if ap.e != nil {
+		t.Fatalf("apply: %v\n%s", ap.e, ap.out)
+	}
+	if strings.Contains(ap.out, "They have no access here") || !strings.Contains(ap.out, "Rules that already exist here apply to 3 of them at once") {
+		t.Fatalf("apply output:\n%s", ap.out)
 	}
 	p.scan()
 }

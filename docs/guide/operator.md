@@ -662,6 +662,9 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
      alias), an invalid path after the folder is removed, a duplicate target or a path under `restricted/` refuses the whole batch.
      On success the CLI deletes the transfer file and the identity file (`--keep-files` keeps them); if the reply is lost, run the
      same command again: when every target already carries the transfer id it answers "already imported" and changes nothing.
+     `--apply` plans the import again and applies that fresh plan at once, so read the access lines it prints: a rule added
+     since your dry run is shown there but not asked about. The vault reads a whole request within 30 seconds, so a large
+     folder over a slow link can be cut off (nothing is written then); split it into smaller folders.
 
   Audit: the source writes `secret.export` (transfer id, count, folder, recipient fingerprint, paths) before any value is opened
   and `secret.export.sealed` (the file's SHA-256) before the file is sent; if either cannot be written, no file is sent. The
