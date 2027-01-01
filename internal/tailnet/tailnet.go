@@ -292,7 +292,7 @@ func needsLoginError(hadState bool) error {
 	if !hadState {
 		return fmt.Errorf("tailnet: tsnet node needs login: no stored state and no auth key; set %s or %s to a tagged auth key for the first join and restart", EnvAuthKeyFile, EnvAuthKey)
 	}
-	return fmt.Errorf("tailnet: tsnet node needs login: it has stored state but is logged out or its node key expired; create a new single-use tagged auth key, set %s or %s to it and restart. Keep %s set to the node's tags. Remove the auth key again after the node is up", EnvAuthKeyFile, EnvAuthKey, EnvTags)
+	return fmt.Errorf("tailnet: tsnet node needs login: it has stored state but is logged out or its node key expired; create a new single-use tagged auth key, set %s or %s to it and restart. Keep %s set to the node's tags (on Headscale leave it empty and put the tag on the pre-auth key). Remove the auth key again after the node is up", EnvAuthKeyFile, EnvAuthKey, EnvTags)
 }
 
 // storedAdvertiseTags returns the AdvertiseTags saved in the node prefs inside

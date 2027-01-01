@@ -139,7 +139,7 @@ func TestNeedsLoginErrors(t *testing.T) {
 		t.Errorf("no-state error mentions logout: %q", first)
 	}
 	again := needsLoginError(true).Error()
-	for _, w := range []string{"logged out", "expired", "single-use", "tagged auth key", EnvTags, EnvAuthKeyFile} {
+	for _, w := range []string{"logged out", "expired", "single-use", "tagged auth key", EnvTags, EnvAuthKeyFile, "Headscale"} {
 		if !strings.Contains(again, w) {
 			t.Errorf("stored-state error %q lacks %q", again, w)
 		}

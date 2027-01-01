@@ -322,3 +322,34 @@ func TestStoredTagsReadFromRealState(t *testing.T) {
 		t.Fatalf("error %q does not name %s", err, EnvTags)
 	}
 }
+
+// TestStartLoggedOutNodeSaysStoredState starts a node, then restarts it from
+// its stored state against a control server that does not know it and wants a
+// login. With no auth key, Start must fail fast with the stored-state message,
+// not the first-join one.
+func TestStartLoggedOutNodeSaysStoredState(t *testing.T) {
+	control := newControl(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	cfg := Config{Mode: ModeTSNet, StateDir: filepath.Join(dir, "s"), ControlURL: control.HTTPTestServer.URL, DataDir: dir, Hostname: "logout-test", Tags: []string{"tag:tailvault"}}
+	n, err := Start(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Close()
+	cfg.ControlURL = newControl(t, true).HTTPTestServer.URL
+	n, err = Start(ctx, cfg)
+	if err == nil {
+		n.Close()
+		t.Fatal("restart without a login succeeded")
+	}
+	for _, want := range []string{"stored state", "logged out", EnvTags} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "no stored state") {
+		t.Errorf("error %q claims there is no stored state", err)
+	}
+}

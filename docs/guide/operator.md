@@ -721,6 +721,9 @@ key expired), recover it without losing the node:
    Keep the state directory: the node keeps its id and name, and keyd still unseals it.
 4. Once the node is up, delete the auth key line and file and restart once more.
 
+On Headscale, leave `TAILVAULT_TS_TAGS` empty in step 1 and create the key in step 2 with
+`headscale preauthkeys create --user <user-id> --tags <tag>` instead.
+
 This applies to tsnet mode. In sidecar mode the vault ignores `TAILVAULT_TS_TAGS`; the tags are set on the
 Tailscale container (`--advertise-tags`).
 
