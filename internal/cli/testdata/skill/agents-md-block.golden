@@ -34,7 +34,9 @@ credential only to the process that needs it.
    `tailvault access request shared/dns/TOKEN --reason "why" --wait`
    files a request (exact paths; a trailing / is a folder), prints the id and the one
    sentence to tell the operator (approve it in the console under Approvals), then waits.
-   Exit 17 on a secret create or rotate is different: a request cannot fix it, so tell the operator.
+   Exit 17 on a secret create or rotate is different: a request for paths cannot fix it. Either ask for a folder to write in,
+   `tailvault access request --write-folder team/builds --reason "why" --wait` (one folder, no wildcard; the operator decides
+   the tier and when new versions go live), or tell the operator.
 6. MCP clients: Tailvault also serves MCP. Stock clients cannot sign requests, so
    run the stdio bridge, which signs with this machine's enrolled key:
    `claude mcp add tailvault -- tailvault mcp`
