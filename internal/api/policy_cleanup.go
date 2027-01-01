@@ -113,6 +113,9 @@ func (s *Server) planCleanup(ctx context.Context, store contract.Store, st polic
 	cp := secretdelete.BuildCleanup(secretdelete.CleanupInput{Policy: st.pol, Secrets: metas, Seen: seen, Remove: req.Remove, UseDefaults: defaults})
 	out.cp = cp
 	out.res.Entries, out.res.KeptEntries, out.res.ActivateCleared = cp.Entries, cp.Kept, cp.Cleared
+	if out.res.ActivateCleared == nil {
+		out.res.ActivateCleared = []string{}
+	}
 	out.res.OK = cp.OK()
 	for _, pr := range cp.Problems {
 		out.res.Problems = append(out.res.Problems, BulkDeleteProblem{Path: pr.Path, Code: pr.Code, Detail: pr.Detail})

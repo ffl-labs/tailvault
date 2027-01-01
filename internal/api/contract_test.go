@@ -304,6 +304,15 @@ func scenarios() map[string]scenario {
 				jsonCall("POST", "/v1/secrets/delete", "op", 409, map[string]any{"prefixes": []string{"contract/bulk/"}}),
 			}
 		}),
+		"cleanupPolicy": agentScen(func(t *testing.T, e *env, _ *agent) []call {
+			secretFixture(t, e, "contract/clean/a")
+			body := map[string]any{"remove": []map[string]any{}}
+			return []call{
+				jsonCall("POST", "/v1/policy/cleanup?dry_run=true", "opstale", 200, map[string]any{}),
+				jsonCall("POST", "/v1/policy/cleanup", "opstale", 401, body),
+				{method: "POST", target: "/v1/policy/cleanup", who: "op", body: body, noCond: true, expect: 428},
+			}
+		}),
 		"exportSecrets": {env: seededAgentEnv, negative: "all", calls: func(t *testing.T, e *env, _ *agent) []call {
 			secretFixture(t, e, "contract/xf/a")
 			secretFixture(t, e, "contract/xf/b")

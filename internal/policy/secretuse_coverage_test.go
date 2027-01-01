@@ -101,6 +101,9 @@ var useReaders = map[string]disposition{
 	"internal/api/access_sameas.go:Server.resolveDedupe":        {kind: "own-entries", reason: "dedupe moves entries common to the profiles' OWN lists into a new set; ReachDiff == ∅ is asserted for every profile on the compiled plan (setReachDiff), so a set the profiles already used cannot hide a change"},
 	"internal/api/access_sameas.go:sharers":                     {kind: "as-written", reason: "names the profiles that reference a set, so it must see the references"},
 	"internal/secretmove/rewrite.go:rewriter.rewritePolicy":     {kind: "own-entries", reason: "a move rewrites each profile's OWN entries and each set's definition in place (use.sets references stay); the effect, set entries included, is proved on the compiled old and new policy by verify (Reach per secret id and tier), or the batch is refused (secretmove: TestServiceLeaseSetProtectedAndStoredReferences, a profile whose secrets come only from a set)"},
+	"internal/secretdelete/guard.go:editLists":                  {kind: "own-entries", reason: "a delete or clean-up filters each profile's OWN lists and each set's own lists in place (use.sets references stay); the effect, set entries included, is proved on the compiled old and new policy (Reach per tier) or the edit is refused"},
+	"internal/secretdelete/guard.go:newGuard":                   {kind: "expands", reason: "reads the profile's use.operator_paths through ExpandSpec, so a set's wildcard grant still holds back an approval entry"},
+	"internal/secretdelete/guard.go:setUsers":                   {kind: "as-written", reason: "names the profiles that reference a set, so it must see the references"},
 }
 
 // expandFns are the calls that count as expanding.

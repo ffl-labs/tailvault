@@ -237,7 +237,9 @@ func (s *Server) planDelete(ctx context.Context, store contract.Store, st policy
 		out.res.Problems = append(out.res.Problems, BulkDeleteProblem{Path: pr.Path, Code: pr.Code, Detail: pr.Detail})
 	}
 	out.res.PolicyEdits, out.res.EmptyEntries, out.res.KeptEntries = dp.Removed, dp.Empty, dp.Kept
-	out.res.ActivateCleared = dp.Cleared
+	if out.res.ActivateCleared = dp.Cleared; out.res.ActivateCleared == nil {
+		out.res.ActivateCleared = []string{}
+	}
 	if !out.res.OK {
 		return out, nil
 	}

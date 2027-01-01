@@ -247,7 +247,7 @@ func (s *Server) loadPolicyState(ctx context.Context) (policyState, error) {
 	p, legacy, errs := policy.ParseStored(d.YAML)
 	if len(errs) > 0 {
 		s.log.Error("api: stored policy does not parse", "version", d.Version, "errors", errs)
-		return policyState{}, contract.NewProblem(contract.CodeInternal, "stored policy could not be read")
+		return policyState{}, contract.NewProblem(contract.CodeInternal, fmt.Sprintf("stored policy version %d could not be read", d.Version))
 	}
 	if legacy != 0 {
 		s.log.Warn("api: stored policy uses a pre-schema revision number as `version`; treated as schema version 1", "stored_version_key", legacy, "revision", d.Version)
