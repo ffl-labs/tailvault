@@ -689,7 +689,12 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
     passkey, with the guardrails of any access change: the policy ETag as `If-Match` (`428` when missing, `409` when
     stale), a `plan_digest` that covers the ticks (ticking or unticking means previewing again), the reach check over
     every secret that would exist after the restore, and the `protected_immediate` and `wide_reach` acknowledgements with
-    the typed count (CLI: `--acknowledge FLAG`, `--confirm-count N`). Nothing is put back without a tick. Wildcard and
+    the typed count (CLI: `--acknowledge FLAG`, `--confirm-count N`). Nothing is put back without a tick. A ticked entry that
+    would allow immediate use is refused while the entry that used to put the same path behind an approval (on the
+    profile or in a set it uses) is not ticked too, so a partial tick cannot bring access back with less approval than it
+    had; the console ticks the approval entry along with the immediate one, and the CLI prints the refusal. Ticking only
+    the approval entry is allowed. When a ticked rotate entry would let agents write new versions over a restored
+    operator secret, the preview says so. Wildcard and
     folder entries that still cover the path apply as they would to a new secret there.
   - **Destroy now** (console and `tailvault secret trash destroy PATH|FOLDER/ ... [--apply]`; API
     `POST /v1/secrets/trash/destroy`) removes entries for good and truncates the write-ahead log, with one fresh passkey

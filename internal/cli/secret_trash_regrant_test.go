@@ -95,3 +95,30 @@ func TestSecretRestoreRefusesARegrantTheNoPlanOffers(t *testing.T) {
 		}
 	}
 }
+
+// A preview the server refuses because a tick would drop an approval is shown
+// with the server's wording, and the apply is never sent.
+func TestSecretRestorePrintsTheServersApprovalRefusal(t *testing.T) {
+	r := newRig(t)
+	r.env[cli.EnvOperatorCookie] = operatorCook
+	ps := &planServer{}
+	detail := "profile builder would use team/old/one with no approval, but it needed one before the delete; tick the approval entry too"
+	ps.serve(r, "POST /v1/secrets/trash/restore", func(body map[string]any, dry bool) string {
+		if body["regrant"] == nil {
+			return `{"dry_run":true,"ok":true,"plan_digest":"rdig-plain","policy_sha256":"sha-a","secrets":[{"id":"sec_9","path":"team/old/one","kind":"api_key","origin":"operator","deleted_at":"2026-01-02T03:04:05Z","versions":1,"profiles":[],"warnings":[],"removed_entries":[` + regrantEntry + `},{"list":"use.approve_operator_paths","entry":"team/old/one","profile":"builder"}]}]}`
+		}
+		return `{"dry_run":true,"ok":false,"secrets":[],"problems":[{"path":"team/old/one","code":"conflict","detail":"` + detail + `"}]}`
+	})
+	err := r.run(cli.RunSecretRestore, "team/old/one", "--regrant", "team/old/one", "--apply")
+	if err == nil {
+		t.Fatal("a refused plan was applied")
+	}
+	if !strings.Contains(r.stdout.String(), "tick the approval entry too") {
+		t.Errorf("the refusal text is not shown:\n%s", r.stdout.String())
+	}
+	for _, p := range ps.posts {
+		if !p.dry {
+			t.Fatal("the apply was sent")
+		}
+	}
+}

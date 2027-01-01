@@ -147,9 +147,17 @@ function RestoreBody({ ids, onClose, onBusy }: { ids: string[]; onClose: () => v
   const done = apply.data
   const warned = plan?.secrets.some((s) => s.warnings.length > 0)
   const canApply = fresh && plan.ok && !!plan.plan_digest && plan.secrets.length > 0 && acked && !apply.isPending && !done
-  const toggleTick = (e: TrashRemovedEntry, on: boolean) => {
+  const toggleTick = (s: { removed_entries: TrashRemovedEntry[] }, e: TrashRemovedEntry, on: boolean) => {
     const k = entryKey(e)
-    setTicks(on ? [...ticks.filter((t) => entryKey(t) !== k), refOf(e)] : ticks.filter((t) => entryKey(t) !== k))
+    let next = on ? [...ticks.filter((t) => entryKey(t) !== k), refOf(e)] : ticks.filter((t) => entryKey(t) !== k)
+    // An entry that allows immediate use brings back the entries that put the same
+    // path behind an approval: the server refuses one without the other.
+    if (on && (e.list === 'use.operator_paths' || e.list === 'operator_paths')) {
+      for (const a of s.removed_entries) {
+        if ((a.list === 'use.approve_operator_paths' || a.list === 'approve_operator_paths') && !a.unavailable && !next.some((t) => entryKey(t) === entryKey(a))) next = [...next, refOf(a)]
+      }
+    }
+    setTicks(next)
     setAcks([])
     setTyped('')
   }
@@ -191,7 +199,7 @@ function RestoreBody({ ids, onClose, onBusy }: { ids: string[]; onClose: () => v
                           <span data-testid="restore-entry-unavailable" className="text-muted">{entryText(e)}: cannot be put back ({e.unavailable})</span>
                         ) : (
                           <label className="flex items-start gap-2">
-                            <input type="checkbox" data-testid="restore-entry" className="mt-0.5" checked={ticked.has(entryKey(e))} onChange={(ev) => toggleTick(e, ev.target.checked)} aria-label={`Put back ${e.entry} in ${whoOf(e)}`} />
+                            <input type="checkbox" data-testid="restore-entry" className="mt-0.5" checked={ticked.has(entryKey(e))} onChange={(ev) => toggleTick(s, e, ev.target.checked)} aria-label={`Put back ${e.entry} in ${whoOf(e)}`} />
                             <span>{entryText(e)}</span>
                           </label>
                         )}

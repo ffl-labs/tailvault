@@ -55,7 +55,9 @@ surfaces, which may be breaking).
   operator's secret lands where an agent may write new versions, and settles a pending version from its approval. The
   policy entries removed with the secret are listed in the preview and come back only if ticked (`--regrant ENTRY`), in
   the same transaction and policy version, with the policy `If-Match`, the reach check and the `protected_immediate`
-  and `wide_reach` acknowledgements; one whose profile or set is gone, or under `restricted/`, cannot be ticked. **Destroy
+  and `wide_reach` acknowledgements; one whose profile or set is gone, or under `restricted/`, cannot be ticked. A ticked
+  entry that would allow immediate use is refused unless the approval entry that covered the same path is ticked too, and
+  a ticked rotate entry on an operator's secret shows the same agent-write warning as a create. **Destroy
   now** (`tailvault secret trash destroy`, and `--destroy` or `destroy: true` on the delete) removes a secret for good and
   truncates the write-ahead log; its real run needs the `plan_digest` of the preview, so a copy trashed after the preview
   is not destroyed unseen. `--trash-retention` refuses a negative value, and `0` also destroys what is already in the

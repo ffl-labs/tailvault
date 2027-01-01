@@ -226,4 +226,21 @@ describe('restore with ticked policy entries', () => {
     fireEvent.click(within(screen.getByTestId('restore-row')).getByTestId('restore-entry'))
     await waitFor(() => expect(screen.queryByTestId('restore-regrant')).toBeNull())
   })
+
+  it('ticking the immediate entry also ticks the entries that put the path behind an approval', async () => {
+    const approve = { list: 'use.approve_operator_paths', entry: 'shared/example-secret', tier: 'ask', profile: 'builder' }
+    const approveSet = { list: 'approve_operator_paths', entry: 'shared/example-secret', tier: 'ask', set: 'shared' }
+    const gone = { list: 'use.approve_operator_paths', entry: 'shared/example-secret', tier: 'ask', profile: 'gone', unavailable: 'profile gone no longer exists' }
+    h.previewRestoreTrash.mockImplementation(async (_s: unknown, ticks: unknown[]) => withEntries(ticks.length ? { regrant: regrant({ selected: ticks.length }) } : {}, [entry, approve, approveSet, gone]))
+    const row = await open()
+    const boxes = within(row).getAllByTestId('restore-entry') as HTMLInputElement[]
+    expect(boxes).toHaveLength(3) // the entry of the missing profile has no tick
+    fireEvent.click(boxes[0])
+    const want = [ref, { list: 'use.approve_operator_paths', entry: 'shared/example-secret', profile: 'builder' }, { list: 'approve_operator_paths', entry: 'shared/example-secret', set: 'shared' }]
+    await waitFor(() => expect(h.previewRestoreTrash).toHaveBeenLastCalledWith({ ids: ['sec_1'] }, want))
+    await waitFor(() => expect((within(screen.getByTestId('restore-row')).getAllByTestId('restore-entry') as HTMLInputElement[]).map((b) => b.checked)).toEqual([true, true, true]))
+    // Ticking only an approval entry brings nothing else along.
+    fireEvent.click(within(screen.getByTestId('restore-row')).getAllByTestId('restore-entry')[0])
+    await waitFor(() => expect(h.previewRestoreTrash).toHaveBeenLastCalledWith({ ids: ['sec_1'] }, want.slice(1)))
+  })
 })
