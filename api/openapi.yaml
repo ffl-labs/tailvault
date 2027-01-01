@@ -778,12 +778,22 @@ paths:
         deleted and a real run answers 409. `dry_run=true` needs only an operator session and writes nothing; a real run
         needs one fresh passkey assertion for the whole batch. Every deleted secret is audited (`secret.delete`, `bulk: true`).
         Paths and ids only; no value is read or returned.
+
+        The policy entries that name a deleted secret literally (`use.operator_paths`, `use.approve_operator_paths`,
+        `use.paths`, `rotate.paths`, `create.paths`, and the two lists of every secret set) are removed in the same
+        transaction and policy version, so a secret later created or moved to that path is not granted again. A wildcard
+        entry is never removed unless named in `clear_empty`; one that now covers no secret is listed in `empty_entries`.
+        Removing the last `create` or `rotate` path clears that block's `activate`. The server proves no profile gains
+        use, create or rotate. The preview returns `policy_sha256`, `plan_digest` and the entries; a real run that edits
+        the policy needs `If-Match` with that ETag (`428` when missing, `409` when stale) and the `plan_digest` (`400`
+        when missing, `409` when anything changed since), and plans again inside the transaction.
       security:
         - operatorSession: []
       parameters:
         - name: dry_run
           in: query
           schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/PolicyIfMatch'
       requestBody:
         required: true
         content:
@@ -792,6 +802,8 @@ paths:
       responses:
         '200':
           description: The plan (dry run; `ok` false lists the problems) or the applied deletion.
+          headers:
+            ETag: { schema: { type: string }, description: The policy ETag (the new one after a real run that edited the policy). }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SecretBulkDeleteResult' }
@@ -941,12 +953,20 @@ paths:
       operationId: deleteSecret
       x-stability: experimental
       summary: Delete a secret (operator, step-up; refused while referenced)
+      description: |
+        The policy entries that name the secret go with it, as in `POST /v1/secrets/delete`. When that edits the policy,
+        `If-Match` with the policy ETag is required (`428` when missing, `409` when the policy changed) and the delete and
+        the new policy version are one transaction. A secret the policy does not name needs no `If-Match`.
       security:
         - operatorSession: []
       parameters:
         - $ref: '#/components/parameters/ID'
+        - $ref: '#/components/parameters/PolicyIfMatch'
       responses:
-        '204': { description: Deleted }
+        '204':
+          description: Deleted
+          headers:
+            ETag: { schema: { type: string }, description: The new policy ETag, when the policy was edited. }
         default: { $ref: '#/components/responses/Problem' }
   /v1/secrets/{id}/versions:
     post:
@@ -1677,6 +1697,65 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PolicyApplyResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/policy/cleanup:
+    post:
+      tags: [admin]
+      operationId: cleanupPolicy
+      x-stability: experimental
+      summary: Remove policy entries that point at no secret (operator; step-up for a real run)
+      description: |
+        Lists the literal entries of the five path lists (and of the secret sets) that match no live secret, left over
+        from secrets deleted before a delete cleaned up the policy. Wildcard entries are never listed. By default an
+        entry is ticked when its path appeared as a secret in the audit history and it is not a `create.paths` entry;
+        an entry whose path never did, and a create entry, may be staged on purpose and is not ticked.
+        `dry_run=true` needs only an operator session and writes nothing; `remove` absent gives the default ticks.
+        A real run needs one fresh passkey assertion, `remove` (the entries to remove, from the preview), `If-Match`
+        with the policy ETag (`428` when missing, `409` when stale) and the `plan_digest` of the preview (`400` when
+        missing, `409` when anything changed), and plans again inside the transaction. Audit: `policy.cleanup` first,
+        then `policy.apply`.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: '#/components/parameters/PolicyIfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                remove: { type: array, items: { $ref: '#/components/schemas/PolicyEntryRef' } }
+                plan_digest: { type: string }
+      responses:
+        '200':
+          description: The plan (dry run) or the outcome.
+          headers:
+            ETag: { schema: { type: string }, description: The policy ETag (the new one after a real run). }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dry_run, ok, entries]
+                properties:
+                  dry_run: { type: boolean }
+                  ok: { type: boolean }
+                  entries: { type: array, items: { $ref: '#/components/schemas/PolicyEntry' } }
+                  kept_entries: { type: array, items: { $ref: '#/components/schemas/PolicyEntry' } }
+                  activate_cleared: { type: array, items: { type: string } }
+                  problems: { type: array, items: { type: object } }
+                  policy_sha256: { type: string }
+                  policy_version: { type: integer }
+                  new_policy_sha256: { type: string }
+                  plan_digest: { type: string }
+                  changes: { type: array, items: { type: object } }
+                  diff_text: { type: string }
+                  drops_comments: { type: boolean }
+                  notes: { type: array, items: { type: string } }
         default: { $ref: '#/components/responses/Problem' }
   /v1/policy/diff:
     post:
@@ -3692,12 +3771,51 @@ components:
         ids: { type: array, maxItems: 1000, items: { type: string } }
         paths: { type: array, maxItems: 1000, items: { type: string }, description: Exact secret paths. }
         prefixes: { type: array, maxItems: 1000, items: { type: string }, description: 'Folders; each ends with `/`. Selects every secret below it.' }
+        plan_digest: { type: string, description: 'The `plan_digest` of the preview. Required on a real run that edits the policy; checked whenever it is sent.' }
+        keep_create: { type: boolean, description: 'Leave the `create.paths` entries of the deleted secrets in the policy (by default they are removed).' }
+        clear_empty:
+          type: array
+          description: 'Wildcard entries the preview lists under `empty_entries` that are removed as well. A wildcard entry is never removed otherwise.'
+          items: { $ref: '#/components/schemas/PolicyEntryRef' }
+    PolicyEntryRef:
+      type: object
+      required: [list, entry]
+      properties:
+        list: { type: string, enum: [use.operator_paths, use.approve_operator_paths, use.paths, rotate.paths, create.paths, operator_paths, approve_operator_paths], description: 'The list of a profile, or (`operator_paths`, `approve_operator_paths`) of a secret set.' }
+        entry: { type: string }
+        profile: { type: string }
+        set: { type: string }
+    PolicyEntry:
+      type: object
+      required: [list, entry, tier, paths]
+      properties:
+        list: { type: string }
+        entry: { type: string }
+        tier: { type: string, enum: [immediate, approve, auto], description: 'immediate or approve for use lists; the activate setting for create and rotate.' }
+        profile: { type: string }
+        set: { type: string }
+        profiles: { type: array, items: { type: string }, description: 'For a secret set: every profile that uses it.' }
+        paths: { type: array, items: { type: string }, description: 'The deleted secrets this entry named or covered.' }
+        seen: { type: boolean, description: 'Clean-up only: the path appears as a secret in the audit history.' }
+        selected: { type: boolean, description: 'Offered entries: ticked (clean-up: the default tick; delete: named in `clear_empty`).' }
     SecretBulkDeleteResult:
       type: object
       required: [dry_run, ok, secrets, problems]
       properties:
         dry_run: { type: boolean }
         ok: { type: boolean, description: 'False when the batch has problems; a real run then answers 409 and deletes nothing.' }
+        policy_sha256: { type: string, description: 'The ETag of the policy the plan was made against (the `If-Match` of a real run). Absent when no policy exists.' }
+        policy_version: { type: integer, description: 'The policy version the real run writes (or wrote); absent when the policy does not change.' }
+        new_policy_sha256: { type: string }
+        plan_digest: { type: string }
+        policy_edits: { type: array, items: { $ref: '#/components/schemas/PolicyEntry' }, description: 'The literal entries removed with the secrets, in every profile and secret set.' }
+        empty_entries: { type: array, items: { $ref: '#/components/schemas/PolicyEntry' }, description: 'Wildcard entries left covering no secret. Removed only when named in `clear_empty`.' }
+        kept_entries: { type: array, items: { $ref: '#/components/schemas/PolicyEntry' }, description: 'Literal entries that stay because they still hold back a wildcard grant of the same folder.' }
+        activate_cleared: { type: array, items: { type: string }, description: 'Create or rotate blocks whose last path went and whose `activate` setting goes with it.' }
+        changes: { type: array, items: { type: object } }
+        diff_text: { type: string }
+        drops_comments: { type: boolean, description: 'The policy is edited and the stored YAML has comments; a structured write drops them.' }
+        notes: { type: array, items: { type: string } }
         secrets:
           type: array
           items:

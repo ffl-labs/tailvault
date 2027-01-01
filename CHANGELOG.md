@@ -33,6 +33,29 @@ surfaces, which may be breaking).
 - Dynamic database leases now need PostgreSQL 15 or later on the target server: pgx 5.14 dropped support for
   PostgreSQL 14.
 
+### Added
+
+- Deleting a secret now takes the policy entries that name it along. The delete preview lists, per profile and per
+  secret set, every exact-path entry in `use.operator_paths`, `use.approve_operator_paths`, `use.paths`, `rotate.paths`,
+  `create.paths` and the secret sets' lists, and one passkey touch deletes the secrets and writes the new policy version in
+  one transaction. Before, a secret created or moved to a deleted path later was granted again by the leftover entry.
+  A folder or `*` entry is never removed unasked: one the delete leaves covering no secret is offered, unticked. A
+  create or rotate block that loses its last path also loses its `activate` setting. An approval entry that still holds back
+  a wildcard grant is kept and listed. The server proves no profile gains use, create or rotate, and plans again inside
+  the transaction. The preview says when the edit drops YAML comments (only when the policy has any). Works the same for bulk delete,
+  single delete and the console. CLI: `tailvault secret delete --keep-create`, `--clear-empty ENTRY`.
+- `tailvault policy cleanup` and `POST /v1/policy/cleanup` remove leftover entries that point at no secret, with a
+  preview, a tick per entry and one passkey. An entry is ticked by default only when its path appeared as a secret in the
+  audit history and it is not a `create.paths` entry. Audited as `policy.cleanup`.
+
+### Experimental
+
+- `POST /v1/secrets/delete` takes `plan_digest`, `keep_create` and `clear_empty`, and answers with the policy entries, the
+  policy ETag and a digest. A real run that edits the policy needs `If-Match` with that ETag and the digest
+  (`428`, `400`, `409` otherwise). `DELETE /v1/secrets/{id}` needs `If-Match` when the policy names the secret. A delete that
+  edits no policy entry is unchanged.
+- `secret.delete` audit events carry `entries_removed`, `policy_entries` and the policy versions.
+
 ## [0.3.0] - 2027-01-01
 
 No database migration: the schema stays at 0007 and the backup format at TVBK1 format 1.

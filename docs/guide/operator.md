@@ -631,6 +631,42 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   ciphertext does not linger in the `-wal` file (if a reader keeps it busy the server logs a warning and retries on the next
   delete). The same holds for deleting a single secret. A deleted secret is gone for every agent. Deleting cannot be undone;
   versions go with the secret. API: `POST /v1/secrets/delete` (`?dry_run=true` to preview).
+
+  **The policy entries that name a deleted secret go with it.** Before this, a deleted secret left its exact-path entries
+  in the policy, and any secret created or moved to that path later was granted again without anyone deciding it. Now the
+  preview also lists, per profile and per secret set, every entry equal to a deleted path in `use.operator_paths`,
+  `use.approve_operator_paths`, `use.paths`, `rotate.paths`, `create.paths` and the two lists of each secret set. A shared set
+  names every profile that uses it. The same passkey touch deletes the secrets and writes the new policy version
+  in one transaction. Rules:
+
+  - **Wildcards are never removed unasked.** A folder or `*` entry that the delete leaves covering no secret is listed as
+    "now covers no secret" with an untick-by-default box (CLI: `--clear-empty ENTRY`). Tick it to remove it too.
+  - **Create entries** go with the secret by default. **Keep the create entries** (CLI: `--keep-create`) leaves them
+    alone; it changes the plan, so the console asks for a new preview. Removing the last `create` or `rotate` path
+    also clears that block's `activate` setting, which the policy does not allow without paths; the preview says so.
+  - **An approval entry that still holds back a wildcard grant stays.** If `approve_operator_paths` lists the path and
+    an `operator_paths` wildcard covers it, removing the approval entry would let a secret created there later be used
+    without approval. The preview lists it as kept.
+  - **Services and leases that name the secret still block the delete.** They are not edited. The protected-paths list is not
+    edited either: a leftover protected entry only adds protection.
+  - **Nobody gains access.** The server checks, for every profile, that use, create and rotate do not widen, and refuses the
+    delete otherwise. The delete does take away the grants of the deleted secret: an agent that used it loses it.
+  - **Comments.** The policy is written back as a whole, which drops YAML comments. The preview says so, and only when the
+    stored policy has comments. A delete that edits no entry leaves the document (and its comments) alone.
+  - **Stale plans.** The real run needs the policy ETag (`If-Match`; `428` when missing, `409` when the policy changed) and the
+    preview's `plan_digest`, and plans again inside the transaction, so a policy edit, a service edit or a new secret in the
+    folder between the preview and the apply refuses everything. A delete that edits no policy entry needs neither. Deleting one secret
+    (`DELETE /v1/secrets/{id}`) takes its entries along the same way and needs `If-Match` when it would edit the policy; the
+    console uses the same plan for one secret.
+  - **Audit.** Every `secret.delete` event lists the policy entries removed with its secret and the policy versions, then
+    the usual `policy.apply` follows.
+
+- **Remove policy entries that point at no secret** (`tailvault policy cleanup`, API `POST /v1/policy/cleanup`): operator-only. For
+  secrets deleted before a delete cleaned up the policy. The dry run (the default) lists every literal entry of the
+  five lists and the secret sets that matches no secret now, with a tick per entry. An entry is ticked when its path was a
+  secret in the audit history. An entry whose path never was, and every create entry, is not ticked: policy may be staged before its
+  secrets exist. Wildcards are never listed. `--apply` needs a fresh passkey; `--include ENTRY` and `--exclude ENTRY` change the ticks.
+  It has the same `If-Match` and `plan_digest` rules as the delete, and is audited as `policy.cleanup` before `policy.apply`.
 - **Move a folder to another vault** (CLI only: `tailvault transfer keygen`, `tailvault secret export-folder`, `tailvault import transfer`).
   An encrypted file carries the current value of every secret in one folder from one vault to another. Nothing is shown,
   printed or logged on the way, the source is not changed, and the operator is the only one who can do it (agents are refused).
