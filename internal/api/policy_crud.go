@@ -588,7 +588,18 @@ func (s *Server) runMutation(w http.ResponseWriter, r *http.Request, m mutation)
 	if err != nil {
 		var p *contract.Problem
 		if errors.As(err, &p) && len(p.Errors) > 0 && p.Code == contract.CodeInvalidRequest {
-			err = fieldProblem(m.prefix, p.Errors)
+			// The stored document is sorted, so its error indexes would not
+			// match the lists the client sent. Report against the unsorted
+			// encoding instead.
+			errs := p.Errors
+			if raw, rerr := encodePolicy(next); rerr == nil {
+				_, verr := s.applyPolicyDoc(r, op, raw, true, false)
+				var vp *contract.Problem
+				if errors.As(verr, &vp) && vp.Code == contract.CodeInvalidRequest && len(vp.Errors) > 0 {
+					errs = vp.Errors
+				}
+			}
+			err = fieldProblem(m.prefix, errs)
 		}
 		fail(w, err)
 		return

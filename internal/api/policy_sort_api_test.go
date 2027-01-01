@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ffl-labs/tailvault/internal/api"
+	"github.com/ffl-labs/tailvault/internal/contract"
 )
 
 const unsortedPathsPolicy = `# hand-written comment
@@ -51,5 +52,41 @@ func TestAdvancedApplyKeepsTextAsTypedStructuredWriteSorts(t *testing.T) {
 	}
 	if strings.Count(after, "shared/prod/mail/SMTP") != 1 {
 		t.Fatalf("an exact repeat was kept:\n%s", after)
+	}
+}
+
+// Validation errors are reported against the lists as the client sent them,
+// not the sorted, de-duplicated form that would be stored.
+func TestStructuredWriteErrorsIndexTheSentLists(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	for _, c := range []struct {
+		name  string
+		field string
+		set   func(b map[string]any, paths []string)
+		paths []string
+		want  string
+	}{
+		{"bad entry after one that sorts later", "use.paths", nil, []string{"agents/ci/z/**", "agents/ci/a**"}, "secrets.use.paths[1]"},
+		{"repeat before the bad entry", "use.paths", nil, []string{"agents/ci/z/**", "agents/ci/z/**", "agents/ci/a**"}, "secrets.use.paths[2]"},
+		{"operator paths", "use.operator_paths", nil, []string{"zz/team/KEY", "zz/team/OTHER", "restricted/a/b"}, "secrets.use.operator_paths[2]"},
+	} {
+		b := ciProfile()
+		sec := map[string]any{}
+		if s, ok := b["secrets"].(map[string]any); ok {
+			sec = s
+		}
+		use := map[string]any{}
+		if u, ok := sec["use"].(map[string]any); ok {
+			use = u
+		}
+		key := strings.TrimPrefix(c.field, "use.")
+		use[key] = c.paths
+		sec["use"] = use
+		b["secrets"] = sec
+		p := wantCode(t, e.do("POST", "/v1/policy/profiles", pbody(b), asOp("op-fresh"), e.cond()), contract.CodeInvalidRequest)
+		if p.Fields[c.want] == "" || len(p.Fields) != 1 {
+			t.Errorf("%s: want only %s, got %v", c.name, c.want, p.Fields)
+		}
 	}
 }
