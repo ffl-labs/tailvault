@@ -117,7 +117,11 @@ func (s *Server) bulkDeletePlan(r *http.Request, req SecretBulkDeleteRequest) (S
 	}
 	sort.Slice(res.Secrets, func(i, j int) bool { return res.Secrets[i].Path < res.Secrets[j].Path })
 	for _, it := range res.Secrets {
-		if user := s.secretInUse(r, it.Path); user != "" {
+		user, err := s.secretInUse(r, it.Path)
+		if err != nil {
+			return res, err
+		}
+		if user != "" {
 			res.Problems = append(res.Problems, BulkDeleteProblem{ID: it.ID, Path: it.Path, Code: string(contract.CodeConflict), Detail: "referenced by " + user + "; remove the reference first"})
 		}
 	}

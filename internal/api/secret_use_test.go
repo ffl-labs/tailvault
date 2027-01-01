@@ -5,7 +5,9 @@ package api_test
 
 import (
 	"context"
+	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -263,5 +265,118 @@ func TestDeletePreviewNamesProfilesAndRecentUse(t *testing.T) {
 	// A warning does not block the delete.
 	if rec := e.do("POST", "/v1/secrets/delete", jsonBody(map[string]any{"paths": []string{"plain/one"}}), asOp("op-fresh")); rec.Code != 200 {
 		t.Errorf("apply: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// svcFailStore fails ListServices while fail is set.
+type svcFailStore struct {
+	contract.Store
+	fail *atomic.Bool
+}
+
+func (s svcFailStore) ListServices(ctx context.Context) ([]contract.ServiceRecord, error) {
+	if s.fail.Load() {
+		return nil, errors.New("services unavailable")
+	}
+	return s.Store.ListServices(ctx)
+}
+
+func TestSecretUseFailsClosedWhenServicesCannotBeRead(t *testing.T) {
+	var fail atomic.Bool
+	e := moveEnv(t, func(c *api.Config) { c.Store = svcFailStore{c.Store, &fail} })
+	e.bulkSecret("old/plain")
+	e.advance(200 * 24 * time.Hour)
+	fail.Store(true)
+	if rec := e.do("GET", "/v1/secrets/use?idle_days=90", nil, asOp("op-fresh")); rec.Code < 500 {
+		t.Fatalf("the use report must not answer when services cannot be read: %d %s", rec.Code, rec.Body)
+	}
+	rec := e.do("POST", "/v1/secrets/delete?dry_run=true", jsonBody(map[string]any{"paths": []string{"old/plain"}}), asOp("op-stale"))
+	if rec.Code < 500 {
+		t.Fatalf("a delete preview must fail when services cannot be read: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("POST", "/v1/secrets/delete", jsonBody(map[string]any{"paths": []string{"old/plain"}}), asOp("op-fresh")); rec.Code < 500 || !e.secretExists("old/plain") {
+		t.Fatalf("a bulk delete must be refused: %d %s", rec.Code, rec.Body)
+	}
+	if rec := e.do("DELETE", "/v1/secrets/"+e.mustSecret("old/plain").ID, nil, asOp("op-fresh")); rec.Code < 500 || !e.secretExists("old/plain") {
+		t.Fatalf("a single delete must be refused: %d %s", rec.Code, rec.Body)
+	}
+	fail.Store(false)
+	if findUse(e.useReport("?idle_days=90"), "old/plain") == nil {
+		t.Fatal("once services can be read again the secret is idle")
+	}
+}
+
+func (e *senv) putStoredService(name, secret string) {
+	e.t.Helper()
+	svc := map[string]any{"upstream": "https://api.example.com", "inject": map[string]any{"header": "Authorization", "format": "Bearer {{secret}}"}, "secret": secret}
+	if rec := e.do("PUT", "/v1/services/"+name, jsonBody(svc), asOp("op-fresh")); rec.Code != 200 {
+		e.t.Fatalf("service: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSecretUseKeepsASecretWhoseServiceWasRemovedInTheWindow(t *testing.T) {
+	e := moveEnv(t)
+	sec := e.bulkSecret("old/stored")
+	e.advance(100 * 24 * time.Hour)
+	e.putStoredService("temp-svc", "old/stored")
+	e.advance(24 * time.Hour)
+	if rec := e.do("DELETE", "/v1/services/temp-svc", nil, asOp("op-fresh")); rec.Code != 204 {
+		t.Fatalf("delete service: %d %s", rec.Code, rec.Body)
+	}
+	evs := e.auditEvents("service.delete")
+	if len(evs) != 1 || evs[0].Meta["secret_id"] != sec.ID || evs[0].Meta["secret_path"] != "old/stored" {
+		t.Fatalf("service.delete must name the secret: %+v", evs)
+	}
+	if findUse(e.useReport("?idle_days=90"), "old/stored") != nil {
+		t.Fatal("a secret a service named yesterday must not be idle")
+	}
+	// Outside the window the reference no longer counts.
+	e.advance(100 * 24 * time.Hour)
+	if findUse(e.useReport("?idle_days=90"), "old/stored") == nil {
+		t.Fatal("a reference removed long ago should no longer keep the secret out of the idle list")
+	}
+}
+
+func TestSecretUseKeepsASecretWhoseLeaseWasRemovedInTheWindow(t *testing.T) {
+	e := newSecretsEnv(t, spo{})
+	e.advance(200 * 24 * time.Hour)
+	p := strings.Replace(secretsPolicy(spo{}), "      legacy-smtp:  { mode: static, secret: smtp/pass, ttl: 15m, approve: true }\n", "", 1)
+	if rec := e.putPolicy(strings.NewReader(p)); rec.Code != 200 {
+		t.Fatalf("apply: %d %s", rec.Code, rec.Body)
+	}
+	if u := findUse(e.useReport(""), "smtp/pass"); u == nil || u.Idle || len(u.ReferencedBy) == 0 {
+		t.Fatalf("a lease removed today still counts: %+v", u)
+	}
+	e.advance(100 * 24 * time.Hour)
+	if u := findUse(e.useReport(""), "smtp/pass"); u == nil || !u.Idle {
+		t.Fatalf("a lease removed 100 days ago no longer counts: %+v", u)
+	}
+}
+
+func TestSecretUseIgnoresAFailedMove(t *testing.T) {
+	e := moveEnv(t)
+	e.advance(10 * 24 * time.Hour)
+	sec := e.mustSecret("smtp/pass")
+	mv := map[string]any{"count": 1, "plan_digest": "abc123", "moves": []map[string]string{{"secret_id": sec.ID, "from": "smtp/pass", "to": "mail/never"}}}
+	e.appendUse("secret.move", "allow", e.clk.Now(), mv)
+	e.appendUse("secret.move.failed", "error", e.clk.Now(), map[string]any{"count": 1, "plan_digest": "abc123", "changed": false})
+	e.advance(time.Hour)
+	e.appendUse("secret.use", "allow", e.clk.Now(), map[string]any{"paths": []string{"smtp/pass"}})
+	if u := findUse(e.useReport(""), "smtp/pass"); u == nil || u.Uses90d != 1 {
+		t.Fatalf("a path-only use after a failed move must count: %+v", u)
+	}
+}
+
+func TestSecretUseNamesARevokedAgent(t *testing.T) {
+	e := moveEnv(t)
+	if code, body := e.useSecret("smtp/pass"); code != 200 {
+		t.Fatalf("use: %d %s", code, body)
+	}
+	if err := e.st.UpdateAgentStatus(context.Background(), e.a.id, contract.AgentRevoked, "op"); err != nil {
+		t.Fatal(err)
+	}
+	u := findUse(e.useReport(""), "smtp/pass")
+	if u == nil || u.LastUsedBy != "t" {
+		t.Fatalf("a revoked agent must still be named: %+v", u)
 	}
 }

@@ -591,7 +591,10 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   uses count (`secret.use` with decision `allow`); a request that is merely waiting for approval, a denial and an
   old-path marker do not. A moved secret keeps its history, and a secret created again at an old path does not inherit
   the earlier secret's use. A secret that a service or lease references is used through the broker, which the audit log
-  records by service name only, so it shows **Used by a service** and is never listed as unused. The **Not used in 90
+  records by service name only, so it shows **Used by a service** and is never listed as unused. This also holds for
+  a secret that a service or lease referenced at any time in the period (earlier policy versions and stored-service
+  changes are checked); a stored service removed before the audit log recorded its secret cannot be known, so such a
+  secret can still appear in the filter. If the reference lookup fails the report fails instead of guessing. The **Not used in 90
   days** filter in the secret list shows the rest (a secret created less than 90 days ago is not listed). If the audit log is younger than 90 days the console says
   "no use recorded since <date>" instead. API: `GET /v1/secrets/use` (`?idle_days=N` for the idle list; operator session only).
 - **Copy value** (next to Reveal): same passkey step-up and audit entry as Reveal, but the value goes straight to the

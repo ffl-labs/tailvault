@@ -90,8 +90,8 @@ describe('delete preview warnings', () => {
     expect(previewDeleteSecrets).toHaveBeenCalledWith({ paths: ['old/a'], prefixes: [] })
   })
 
-  it('single: a failed preview does not lock the delete', async () => {
-    previewDeleteSecrets.mockRejectedValue(new Error('nope'))
+  it('single: a failed preview is shown and the delete needs the tick or a retry', async () => {
+    previewDeleteSecrets.mockRejectedValueOnce(new Error('nope'))
     const secret = { id: 'sec_1', path: 'old/a', kind: 'api_key' as const, current_version: 0, created_at: new Date().toISOString(), rotated_at: new Date().toISOString() }
     render(
       <QueryClientProvider client={client()}>
@@ -99,6 +99,19 @@ describe('delete preview warnings', () => {
       </QueryClientProvider>,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Delete secret' }))
-    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement).disabled).toBe(false))
+    const err = await screen.findByTestId('delete-preview-error')
+    expect(err.textContent).toContain('nope')
+    const go = screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement
+    expect(go.disabled).toBe(true)
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect(go.disabled).toBe(false)
+    fireEvent.click(screen.getByRole('checkbox'))
+    expect(go.disabled).toBe(true)
+    // A retry that loads clears the error and brings back the normal warnings.
+    previewDeleteSecrets.mockResolvedValue({ ...warned(), secrets: [{ id: 'sec_1', path: 'old/a', profiles: [], warnings: [] }] })
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await screen.findByTestId('delete-warnings')
+    expect(screen.queryByTestId('delete-preview-error')).toBeNull()
+    expect((screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement).disabled).toBe(false)
   })
 })

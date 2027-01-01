@@ -854,7 +854,12 @@ func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
 		fail(w, storeErr(err, "secret"))
 		return
 	}
-	if user := s.secretInUse(r, sec.Path); user != "" {
+	user, err := s.secretInUse(r, sec.Path)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if user != "" {
 		fail(w, contract.NewProblem(contract.CodeInvalidRequest, "secret is referenced by "+user+"; remove the reference first"))
 		return
 	}
@@ -911,28 +916,30 @@ func (s *Server) auditDeleteFailed(r *http.Request, evs []contract.Event, cause 
 
 // secretInUse names what still references path (the active policy's services
 // and leases, stored services), or "".
-func (s *Server) secretInUse(r *http.Request, path string) string {
+func (s *Server) secretInUse(r *http.Request, path string) (string, error) {
 	pol := s.cfg.Policy.Current()
 	for name, svc := range pol.Services {
 		if svc.Secret == path {
-			return "policy service " + name
+			return "policy service " + name, nil
 		}
 	}
 	for pn, prof := range pol.Profiles {
 		for ln, l := range prof.Leases {
 			if l.Secret == path {
-				return "lease " + ln + " of profile " + pn
+				return "lease " + ln + " of profile " + pn, nil
 			}
 		}
 	}
-	if recs, err := s.cfg.Store.ListServices(r.Context()); err == nil {
-		for _, rec := range recs {
-			if rec.Spec.Secret == path {
-				return "service " + rec.Name
-			}
+	recs, err := s.cfg.Store.ListServices(r.Context())
+	if err != nil {
+		return "", storeErr(err, "service")
+	}
+	for _, rec := range recs {
+		if rec.Spec.Secret == path {
+			return "service " + rec.Name, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // ---- stored services ----
@@ -1021,7 +1028,7 @@ func (s *Server) putService(w http.ResponseWriter, r *http.Request) {
 		fail(w, storeErr(err, "service"))
 		return
 	}
-	s.auditOp(r, op, "service.upsert", "service "+name, map[string]any{"upstream": in.Upstream, "secret": in.Secret})
+	s.auditOp(r, op, "service.upsert", "service "+name, map[string]any{"upstream": in.Upstream, "secret": in.Secret, "secret_id": sec.ID, "secret_path": in.Secret})
 	writeJSON(w, http.StatusOK, spec)
 }
 
@@ -1032,11 +1039,15 @@ func (s *Server) deleteService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := r.PathValue("name")
+	var meta map[string]any
+	if old, err := s.cfg.Store.GetServiceByName(r.Context(), name); err == nil {
+		meta = map[string]any{"secret_id": old.SecretID, "secret_path": old.Spec.Secret}
+	}
 	if err := s.cfg.Store.DeleteService(r.Context(), name); err != nil {
 		fail(w, storeErr(err, "service"))
 		return
 	}
-	s.auditOp(r, op, "service.delete", "service "+name, nil)
+	s.auditOp(r, op, "service.delete", "service "+name, meta)
 	w.WriteHeader(http.StatusNoContent)
 }
 

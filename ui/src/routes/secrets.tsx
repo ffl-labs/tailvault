@@ -266,7 +266,8 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
   })
   const delWarnings = delPreview.data?.secrets.find((s) => s.id === secret.id)?.warnings ?? []
   const delProfiles = delPreview.data?.secrets.find((s) => s.id === secret.id)?.profiles ?? []
-  const delReady = !delPreview.isPending && (delWarnings.length === 0 || deleteAnyway)
+  // A preview that failed is not "no warnings": the delete stays off until it loads (Retry) or the operator ticks Delete anyway.
+  const delReady = !delPreview.isPending && (delPreview.isError ? deleteAnyway : delWarnings.length === 0 || deleteAnyway)
   const onRotate = (e: FormEvent) => {
     e.preventDefault()
     rotate.mutate()
@@ -328,6 +329,19 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
         <div role="alertdialog" aria-labelledby="del-h" data-testid="delete-confirm" className="flex flex-col gap-2 rounded-md border border-bad/40 bg-bad/10 p-3 text-sm">
           <p id="del-h" className="font-medium">Delete <Mono>{secret.path}</Mono>? It is gone for every agent.</p>
           <p className="text-xs text-muted">All versions are removed and this cannot be undone. To keep the secret and only take access away from an agent, use Remove access under Who can use this.</p>
+          {delPreview.isError && (
+            <div data-testid="delete-preview-error" className="flex flex-col gap-1 text-xs">
+              <ErrorNote error={delPreview.error} />
+              <p>The check of who can use this secret and when it was last used did not load.</p>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button size="sm" variant="secondary" onClick={() => { setDeleteAnyway(false); void delPreview.refetch() }} disabled={delPreview.isFetching}>Retry</Button>
+                <label className="flex items-center gap-2 font-medium text-bad">
+                  <input type="checkbox" checked={deleteAnyway} onChange={(e) => setDeleteAnyway(e.target.checked)} />
+                  Delete anyway, without that check
+                </label>
+              </div>
+            </div>
+          )}
           {delPreview.data && (
             <div data-testid="delete-warnings" className="flex flex-col gap-1 text-xs">
               <p>{delProfiles.length ? <>Profiles that can use it now: {delProfiles.map((p) => <Badge key={p}>{p}</Badge>)}</> : 'No profile can use it now.'}</p>
@@ -463,7 +477,7 @@ export function SecretsScreen() {
                   <input type="checkbox" data-testid="idle-filter" checked={onlyIdle} onChange={(e) => setOnlyIdle(e.target.checked)} />
                   Not used in {useQ.data.idle_days} days{onlyIdle ? ` (${shown.length})` : ''}
                 </label>
-                {onlyIdle && <p className="text-muted" data-testid="idle-note">{useQ.data.covers_idle_window ? 'Secrets with no recorded use, not counting those a service or lease references.' : noUseText(useQ.data)} A reveal by an operator counts as use.</p>}
+                {onlyIdle && <p className="text-muted" data-testid="idle-note">{useQ.data.covers_idle_window ? 'Secrets with no recorded use, not counting those a service or lease references, or referenced in this period (a service removed before this version recorded its secret cannot be known).' : noUseText(useQ.data)} A reveal by an operator counts as use.</p>}
               </Card>
             )}
             <Card className="p-2"><SecretTree secrets={shown} loaded={secrets.data !== undefined} loading={secrets.isLoading} selectedId={selFolder ? null : selId} onSelect={(s) => { setSelId(s.id); setSelFolder(null) }} selectedFolder={selFolder} onSelectFolder={(f) => setSelFolder(f)} reveal={reveal} onCreateIn={openNew} /></Card>

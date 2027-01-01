@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ffl-labs/tailvault/internal/contract"
@@ -146,7 +147,15 @@ func (s *Server) buildUseIndex(r *http.Request, now time.Time, keepDays int) (*u
 	for _, a := range agents {
 		agentName[a.ID] = a.Name
 	}
-	refs := s.secretReferences(r)
+	look := keepDays
+	if look < useWindowDays {
+		look = useWindowDays
+	}
+	since := now.AddDate(0, 0, -look)
+	refs, err := s.secretReferences(r, secs, since)
+	if err != nil {
+		return nil, nil, err
+	}
 	idx := &useIndex{byID: make(map[string]*SecretUse, len(secs)), times: map[string][]time.Time{}}
 	byID := make(map[string]contract.Secret, len(secs))
 	for _, sec := range secs {
@@ -161,23 +170,55 @@ func (s *Server) buildUseIndex(r *http.Request, now time.Time, keepDays int) (*u
 	}
 
 	// Path history from secret.move (all time: a move can predate the window).
+	// A secret.move is written before the change; a secret.move.failed with the
+	// same plan_digest follows when nothing changed, and that move is skipped.
 	type move struct {
 		ts       time.Time
 		from, to string
 	}
-	moves := map[string][]move{}
+	type moveEv struct {
+		seq    int64
+		digest string
+		ts     time.Time
+		moves  []map[string]any
+	}
+	var attempts []moveEv
 	err = scanAudit(ctx, s.cfg.Store, "secret.move", time.Time{}, func(ev contract.Event) {
-		for _, m := range mapsOf(ev.Meta["moves"]) {
-			id, _ := m["secret_id"].(string)
-			from, _ := m["from"].(string)
-			to, _ := m["to"].(string)
-			if id != "" && from != "" && to != "" {
-				moves[id] = append(moves[id], move{ev.TS, from, to})
+		d, _ := ev.Meta["plan_digest"].(string)
+		attempts = append(attempts, moveEv{ev.Seq, d, ev.TS, mapsOf(ev.Meta["moves"])})
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	failedMove := map[int64]bool{}
+	err = scanAudit(ctx, s.cfg.Store, "secret.move.failed", time.Time{}, func(ev contract.Event) {
+		d, _ := ev.Meta["plan_digest"].(string)
+		best := int64(-1)
+		for _, a := range attempts {
+			if a.digest == d && a.seq < ev.Seq && !failedMove[a.seq] && a.seq > best {
+				best = a.seq
 			}
+		}
+		if best >= 0 {
+			failedMove[best] = true
 		}
 	})
 	if err != nil {
 		return nil, nil, err
+	}
+	moves := map[string][]move{}
+	for _, a := range attempts {
+		if failedMove[a.seq] {
+			continue
+		}
+		for _, m := range a.moves {
+			id, _ := m["secret_id"].(string)
+			from, _ := m["from"].(string)
+			to, _ := m["to"].(string)
+			if id != "" && from != "" && to != "" {
+				moves[id] = append(moves[id], move{a.ts, from, to})
+			}
+		}
 	}
 	spans := map[string][]pathSpan{} // path -> who owned it, and when
 	for _, sec := range secs {
@@ -191,6 +232,7 @@ func (s *Server) buildUseIndex(r *http.Request, now time.Time, keepDays int) (*u
 			spans[path] = append(spans[path], pathSpan{sec.ID, start, m.ts})
 			start, path = m.ts, m.to
 		}
+		path = sec.Path // the last span always ends at the current path
 		spans[path] = append(spans[path], pathSpan{sec.ID, start, time.Time{}})
 	}
 	owner := func(path string, ts time.Time) string {
@@ -202,11 +244,6 @@ func (s *Server) buildUseIndex(r *http.Request, now time.Time, keepDays int) (*u
 		return ""
 	}
 
-	look := keepDays
-	if look < useWindowDays {
-		look = useWindowDays
-	}
-	since := now.AddDate(0, 0, -look)
 	win := now.AddDate(0, 0, -useWindowDays)
 	count := func(id, by, via string, ts time.Time) {
 		sec, ok := byID[id]
@@ -328,32 +365,82 @@ func mapsOf(v any) []map[string]any {
 }
 
 // secretReferences maps a secret path to every service and lease that names it
-// (the active policy and stored services).
-func (s *Server) secretReferences(r *http.Request) map[string][]string {
+// now, or named it at any time since `since`: the active policy, stored
+// services, earlier policy versions applied in the window (and the one in
+// effect when it began), and stored services changed or removed in the window
+// (recorded in the service.upsert and service.delete audit events). A stored
+// service removed before those events carried the secret cannot be known. An
+// error is returned rather than a partial answer, because a missing reference
+// would make a secret look idle.
+func (s *Server) secretReferences(r *http.Request, secs []contract.Secret, since time.Time) (map[string][]string, error) {
+	ctx := r.Context()
 	out := map[string][]string{}
 	add := func(path, what string) {
 		if path != "" && !slices.Contains(out[path], what) {
 			out[path] = append(out[path], what)
 		}
 	}
-	pol := s.cfg.Policy.Current()
-	for name, svc := range pol.Services {
-		add(svc.Secret, "service "+name)
-	}
-	for pn, prof := range pol.Profiles {
-		for ln, l := range prof.Leases {
-			add(l.Secret, "lease "+ln+" of profile "+pn)
+	addPolicy := func(pol contract.Policy, suffix string) {
+		addOnce := func(path, what string) {
+			if suffix == "" || !slices.Contains(out[path], what) {
+				add(path, what+suffix) // an earlier version adds nothing the current one already names
+			}
+		}
+		for name, svc := range pol.Services {
+			addOnce(svc.Secret, "service "+name)
+		}
+		for pn, prof := range pol.Profiles {
+			for ln, l := range prof.Leases {
+				addOnce(l.Secret, "lease "+ln+" of profile "+pn)
+			}
 		}
 	}
-	if recs, err := s.cfg.Store.ListServices(r.Context()); err == nil {
-		for _, rec := range recs {
-			add(rec.Spec.Secret, "service "+rec.Name)
+	addPolicy(s.cfg.Policy.Current(), "")
+	recs, err := s.cfg.Store.ListServices(ctx)
+	if err != nil {
+		return nil, storeErr(err, "service")
+	}
+	for _, rec := range recs {
+		add(rec.Spec.Secret, "service "+rec.Name)
+	}
+	docs, err := s.cfg.Store.ListPolicyDocs(ctx, 1000) // newest first
+	if err != nil {
+		return nil, storeErr(err, "policy")
+	}
+	for _, d := range docs {
+		pol, _, errs := policy.ParseStored(d.YAML)
+		if len(errs) > 0 {
+			return nil, contract.NewProblem(contract.CodeInternal, "a stored policy version could not be read")
+		}
+		addPolicy(pol, " (earlier policy)")
+		if d.AppliedAt.Before(since) {
+			break // this one was in effect when the window began; older ones were not
+		}
+	}
+	pathOf := make(map[string]string, len(secs))
+	for _, sec := range secs {
+		pathOf[sec.ID] = sec.Path
+	}
+	for _, action := range []string{"service.upsert", "service.delete"} {
+		err := scanAudit(ctx, s.cfg.Store, action, since, func(ev contract.Event) {
+			name := strings.TrimPrefix(ev.Target, "service ")
+			path, _ := ev.Meta["secret_path"].(string)
+			if id, _ := ev.Meta["secret_id"].(string); pathOf[id] != "" {
+				path = pathOf[id] // follows a move
+			}
+			if path == "" {
+				path, _ = ev.Meta["secret"].(string) // older upsert events
+			}
+			add(path, "service "+name+" (changed or removed in the window)")
+		})
+		if err != nil {
+			return nil, err
 		}
 	}
 	for p := range out {
 		slices.Sort(out[p])
 	}
-	return out
+	return out, nil
 }
 
 // annotateDeleteUse adds last use, the profiles that can reach each secret and
