@@ -96,8 +96,17 @@ The Tailscale OAuth client that lets the vault mint join keys for untagged hosts
 variable or a file. It is set once in the console (Settings → Agent enrollment) with a passkey and stored
 sealed in the database; see [Agent enrollment setup](tailnet-policy.md#agent-enrollment-setup).
 
+## Update check
+
+The server checks GitHub for a newer release once a day by default. It is a setting in the console
+(Settings → Updates: Off, every 6 hours, daily, weekly), kept in the database, not an environment variable or a flag, so it
+needs no restart. Off makes no automatic requests; **Check now** still sends one when pressed (at most one a minute). The
+request is one anonymous HTTPS `GET` with the User-Agent `tailvault` and nothing about the installation; GitHub sees the
+vault's public IP address. Details: [operator guide](guide/operator.md#10-day-2-operations).
+
 ## Not configurable (on purpose)
 
+- The address of the update check (fixed host and path, no redirect to another host) and its 10 second timeout.
 - Header names, the `Tailvault` auth scheme and error type URIs are protocol, not deployment.
 - The Web UI policy page renders its grant example from the server's effective names and ports
   (`network` in `GET /v1/policy/link-targets`), so it follows `--cap-prefix`, `--tag-server`,

@@ -96,6 +96,8 @@ export async function seedRich(page: Page) {
   await post('/__request', { id: 'acr_mobile', agent_id: 'ag_active', paths: [{ path: 'github/pat-staging' }], reason: 'Need the staging token for the nightly deploy job' })
   await post('/__agent_secret')
   await post('/__audit_fill', { n: 30 })
+  // The worst case for the Settings → Updates card: a newer release, keyd behind, and a last error.
+  await post('/__updates', { keyd_version: '0.1.9', latest_version: 'v0.2.1', checked_at: new Date().toISOString(), error: 'could not reach the release server', error_at: new Date().toISOString() })
   if (!(await page.request.post('/__session?kind=operator')).ok()) throw new Error('mock session failed')
 }
 

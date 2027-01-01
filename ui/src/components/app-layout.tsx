@@ -6,17 +6,23 @@ import { LogOut, Menu, Moon, ShieldHalf, Sun, X } from 'lucide-react'
 import { MotionConfig, motion } from 'motion/react'
 import { NAV } from '@/nav'
 import { logout } from '@/lib/api'
+import { useUpdateAvailable } from '@/routes/hooks'
 import { useTheme } from '@/lib/theme'
 import { shellQuery } from '@/lib/breakpoints'
 import { Button } from './ui/button'
 import { CommandPalette } from './command-palette'
+
+/** A small dot on the Settings entry while a newer release is available (details are in Settings → Updates). */
+function UpdateMark() {
+  return <span data-testid="update-mark" role="img" aria-label="update available" title="Update available" className="relative ml-auto size-2 shrink-0 rounded-full bg-accent" />
+}
 
 /**
  * Below md the sidebar is replaced by a menu button that opens a left drawer. Radix Dialog supplies the
  * focus trap, Escape, aria-modal and the body scroll lock; the drawer also closes on route change and
  * when the viewport grows to the desktop layout.
  */
-function MobileNav({ operator }: { operator?: string }) {
+function MobileNav({ operator, updates }: { operator?: string; updates: boolean }) {
   const [open, setOpen] = useState(false)
   const pathname = useRouterState({ select: (s) => s.location.pathname })
   useEffect(() => setOpen(false), [pathname])
@@ -66,6 +72,7 @@ function MobileNav({ operator }: { operator?: string }) {
                   <>
                     <n.icon aria-hidden className={`size-5 ${isActive ? 'text-accent-text' : ''}`} />
                     {n.label}
+                    {n.to === '/settings' && updates && <UpdateMark />}
                   </>
                 )}
               </Link>
@@ -82,6 +89,7 @@ export function AppLayout({ operator }: { operator?: string }) {
   const navigate = useNavigate()
   const qc = useQueryClient()
   const { theme, toggle } = useTheme()
+  const updates = useUpdateAvailable()
 
   const signOut = async () => {
     try {
@@ -116,6 +124,7 @@ export function AppLayout({ operator }: { operator?: string }) {
                     {isActive && <motion.span layoutId="nav-active" className="absolute inset-0 rounded-md bg-surface-2" />}
                     <n.icon aria-hidden className={`relative size-4 ${isActive ? 'text-accent-text' : ''}`} />
                     <span className="relative">{n.label}</span>
+                    {n.to === '/settings' && updates && <UpdateMark />}
                   </>
                 )}
               </Link>
@@ -124,7 +133,7 @@ export function AppLayout({ operator }: { operator?: string }) {
         </aside>
         <div className="flex min-w-0 flex-1 flex-col">
           <header className="flex min-h-14 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border max-shell:pb-1 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))]">
-            <MobileNav operator={operator} />
+            <MobileNav operator={operator} updates={updates} />
             <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 sm:gap-2">
               <CommandPalette onSignOut={signOut} />
               <Button variant="ghost" size="icon" onClick={toggle} aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}>

@@ -509,6 +509,9 @@ export const api = {
   setJoinCredential: (clientId: string, clientSecret: string) =>
     withStepUp(() => req<JoinCredentialStatus>('PUT', '/v1/enrollment-join-credential', { client_id: clientId, client_secret: clientSecret })),
   removeJoinCredential: () => withStepUp(() => req<void>('DELETE', '/v1/enrollment-join-credential')),
+  updateCheck: () => req<UpdateStatus>('GET', '/v1/system/updates'),
+  setUpdateInterval: (interval: UpdateInterval) => req<UpdateStatus>('PUT', '/v1/system/updates', { interval }),
+  checkUpdatesNow: () => req<UpdateStatus>('POST', '/v1/system/updates/check'),
   services: () => req<ServiceCap[]>('GET', '/v1/services'),
   putService: (name: string, s: ServiceInput) => withStepUp(() => req<unknown>('PUT', `/v1/services/${enc(name)}`, s)),
   deleteService: (name: string) => withStepUp(() => req<void>('DELETE', `/v1/services/${enc(name)}`)),
@@ -683,6 +686,24 @@ export interface EnrollmentPlan {
   shared_with?: string[]
   /** Raw change of a create_profile plan (what approval writes). Absent for attach plans. */
   profile_yaml?: string
+}
+export type UpdateInterval = 'off' | '6h' | 'daily' | 'weekly'
+export type UpdateVerdict = 'up_to_date' | 'update_available' | 'cannot_compare' | 'unknown'
+/** GET /v1/system/updates: what the server's periodic release check found. Check only. */
+export interface UpdateStatus {
+  interval: UpdateInterval
+  intervals: UpdateInterval[]
+  running_version: string
+  latest_version?: string
+  status: UpdateVerdict
+  release_url?: string
+  upgrading_url?: string
+  checked_at?: string
+  error?: string
+  error_at?: string
+  next_check_at?: string
+  keyd_version?: string
+  keyd_status?: UpdateVerdict
 }
 export interface JoinCredentialStatus {
   configured: boolean

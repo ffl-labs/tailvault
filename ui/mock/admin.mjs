@@ -43,8 +43,34 @@ export function createAdmin(h) {
   const stepups = new Map() // session token -> ms of last step-up
   let st
 
+  // Update check (Settings → Updates). `upstream` is what the pretend release server answers; `/__updates` sets any field.
+  function freshUpdates() {
+    return { interval: 'daily', running_version: '0.2.0', keyd_version: '', latest_version: '', checked_at: null, error: '', error_at: null, upstream: 'v0.2.1', fail: '', lastCheck: 0 }
+  }
+  const semver = (v) => (/^v?(\d+)\.(\d+)\.(\d+)$/.exec(v ?? '') ?? []).slice(1).map(Number)
+  const verdict = (running, latest) => {
+    if (!latest) return 'unknown'
+    const r = semver(running), l = semver(latest)
+    if (r.length !== 3) return 'cannot_compare'
+    for (let i = 0; i < 3; i++) if (r[i] !== l[i]) return r[i] < l[i] ? 'update_available' : 'up_to_date'
+    return 'up_to_date'
+  }
+  const updateView = () => {
+    const u = st.updates
+    const rel = u.latest_version ? `https://github.com/ffl-labs/tailvault/releases/tag/${u.latest_version}` : undefined
+    const up = u.latest_version ? `https://github.com/ffl-labs/tailvault/blob/${u.latest_version}/docs/upgrading.md` : undefined
+    return {
+      interval: u.interval, intervals: ['off', '6h', 'daily', 'weekly'], running_version: u.running_version,
+      ...(u.latest_version ? { latest_version: u.latest_version } : {}), status: verdict(u.running_version, u.latest_version),
+      ...(rel ? { release_url: rel, upgrading_url: up } : {}),
+      ...(u.checked_at ? { checked_at: u.checked_at } : {}), ...(u.error ? { error: u.error, error_at: u.error_at } : {}),
+      ...(u.interval !== 'off' ? { next_check_at: new Date(Date.now() + 86400000).toISOString() } : {}),
+      ...(u.keyd_version ? { keyd_version: u.keyd_version, keyd_status: verdict(u.keyd_version, u.latest_version) } : {}),
+    }
+  }
+
   function fresh() {
-    st = { agents: [], approvals: [], enrollments: [], accessRequests: [], services: [], secrets: [], values: new Map(), policy: null, policyVersion: 0, audit: [], reveals: 0, joinCredential: null }
+    st = { agents: [], approvals: [], enrollments: [], accessRequests: [], services: [], secrets: [], values: new Map(), policy: null, policyVersion: 0, audit: [], reveals: 0, joinCredential: null, updates: freshUpdates() }
   }
   fresh()
 
@@ -726,6 +752,25 @@ export function createAdmin(h) {
       return send(res, 204)
     }
     if (key === 'POST /__reset') { fresh(); stepups.clear(); resetAccess(); return false } // server.mjs finishes the reset
+    if (key === 'POST /__updates') { Object.assign(st.updates, await readJSON(req)); return send(res, 204) }
+    if (url.pathname === '/v1/system/updates' || url.pathname === '/v1/system/updates/check') {
+      if (!needOperator(req, res)) return
+      if (key === 'GET /v1/system/updates') return send(res, 200, updateView())
+      if (key === 'PUT /v1/system/updates') {
+        const b = await readJSON(req)
+        if (!['off', '6h', 'daily', 'weekly'].includes(b.interval)) return problem(res, 400, 'invalid_request', 'choose off, 6h, daily or weekly')
+        audit({ action: 'system.update_check.interval', target: 'update-check', decision: 'allow', meta: { from: st.updates.interval, to: b.interval } })
+        st.updates.interval = b.interval
+        return send(res, 200, updateView())
+      }
+      if (key === 'POST /v1/system/updates/check') {
+        const u = st.updates
+        if (Date.now() - u.lastCheck < 60000) return send(res, 429, { type: 'https://tailvault/errors/rate_limited', title: 'rate_limited', status: 429, code: 'rate_limited', detail: 'an update check was run a moment ago', retry_after_s: 30 }, { 'Retry-After': '30' })
+        u.lastCheck = Date.now()
+        if (u.fail) { u.error = u.fail; u.error_at = iso() } else { u.latest_version = u.upstream; u.checked_at = iso(); u.error = ''; u.error_at = null }
+        return send(res, 200, updateView())
+      }
+    }
     if (key === 'GET /v1/system/status') return send(res, 200, { sealed: false, version: 'mock', keyd_healthy: true })
 
     if (key === 'POST /v1/auth/passkey/stepup/begin') {

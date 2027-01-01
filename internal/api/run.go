@@ -41,6 +41,7 @@ import (
 	"github.com/ffl-labs/tailvault/internal/store"
 	"github.com/ffl-labs/tailvault/internal/tailnet"
 	"github.com/ffl-labs/tailvault/internal/unseal"
+	"github.com/ffl-labs/tailvault/internal/updatecheck"
 )
 
 // Notification environment variables (optional approval notifiers).
@@ -210,6 +211,8 @@ type Wired struct {
 	Forwarder *auditfwd.Forwarder
 	// Backup runs scheduled in-server snapshots (nil if not configured).
 	Backup *backup.Scheduler
+	// Updates is the background release check (always set).
+	Updates *updatecheck.Checker
 }
 
 // Wire connects every module (SPEC §2). It does not start goroutines or
@@ -306,7 +309,13 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 	leases := lease.NewManager(d.Store, clock, alog, providers...)
 	leases.Log = log
 
+	updates, err := updatecheck.New(updatecheck.Config{Store: d.Store, Clock: clock, Dial: updatecheck.Dial(outboundDial(d.Dialer, d.Resolver)), Log: log})
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := Config{
+		Updates: updates, KeydVersion: func() string { return seal.Status().KeydVersion },
 		Store: d.Store, Agents: agents, Operators: hum, Identity: idr, Policy: engine,
 		Approvals: apprv, Audit: alog, Keyring: ring, Leases: leases,
 		Providers: providers,
@@ -350,7 +359,7 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 		return nil, err
 	}
 	return &Wired{API: api, Seal: seal, Audit: alog, Leases: leases, Keyring: ring, Engine: engine, Approvals: apprv, Identity: idr, Egress: guard, Providers: providers,
-		Forwarder: buildForwarder(o, outboundDial(d.Dialer, d.Resolver), alog), Backup: sched}, nil
+		Forwarder: buildForwarder(o, outboundDial(d.Dialer, d.Resolver), alog), Backup: sched, Updates: updates}, nil
 }
 
 // dynamicLeaseSecret finds the admin-DSN secret for a dynamic lease name. If
@@ -387,6 +396,7 @@ func (w *Wired) Start(ctx context.Context) {
 	if w.Forwarder != nil {
 		go w.Forwarder.Run(ctx)
 	}
+	go w.Updates.Run(ctx)
 	go w.API.RunAccessRequestSweep(ctx, enrollSweepTick)
 	if es := w.API.Enrollments(); es != nil {
 		go es.Run(ctx, enrollSweepTick)

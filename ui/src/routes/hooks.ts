@@ -57,3 +57,9 @@ export function countdown(iso: string, now: number): string {
 
 export const httpLine = (a: { method?: string; service?: string; path?: string; query?: string; kind?: string; lease?: string }) =>
   a.kind === 'lease' ? `LEASE ${a.lease ?? ''}` : `${a.method ?? 'GET'} ${a.service ?? ''}${a.path ?? ''}${a.query ? `?${a.query}` : ''}`
+
+/** True while the server's release check has found a newer vault or keyd. Quiet when the check is unavailable. */
+export function useUpdateAvailable(): boolean {
+  const q = useQuery({ queryKey: ['update-check'], queryFn: api.updateCheck, refetchInterval: 5 * 60_000, retry: false })
+  return q.data?.status === 'update_available' || q.data?.keyd_status === 'update_available'
+}

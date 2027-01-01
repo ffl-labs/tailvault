@@ -707,6 +707,29 @@ the vault and keep it stopped, because a vault that starts while keyd is up unse
 answers health but returns 404 for the witness endpoints shows up here. Key rotation has its own section
 below. Moving the vault to a replacement keyd is covered by `restore --rewrap-keyd` further down.
 
+**Update check (Settings → Updates).** The server looks for a newer release on a schedule and tells you in Settings: it shows
+the version it runs, the latest release, when it last checked, the last error and the interval, and a small mark appears on
+the Settings entry while a newer release exists (or keyd is behind). The notice links to the release notes and to
+[`docs/upgrading.md`](../upgrading.md). It only checks: nothing is downloaded, installed or restarted, and you upgrade as
+described there.
+
+- **Interval.** Off, every 6 hours, daily (the default) or weekly, with a few minutes of random delay. The choice is stored
+  in the database, survives restarts and applies at once. Changing it needs an operator session (no passkey) and is audited
+  as `system.update_check.interval`.
+- **Check now** runs one check immediately, at most once a minute. It works while the interval is Off. If GitHub answers
+  that the address is rate limited, the server sends nothing more until the time GitHub named (at most a day).
+- **What is sent.** One anonymous HTTPS `GET` to the GitHub releases API for this project, with the User-Agent `tailvault`.
+  No version, host name, ID or cookie is sent, and the address cannot be changed. GitHub does see the vault's public IP
+  address, as it would for any request. Off sends no automatic requests.
+- **What is read.** Only the release tag, and only if it is exactly `vX.Y.Z` and the release is neither a draft nor a
+  pre-release. The release link is built from that tag; no text from the release is stored or shown. A `dev` or otherwise
+  unstamped build, or a version with a suffix, shows "cannot compare". keyd is compared the same way.
+- **When it fails.** No internet, a proxy-only network, a timeout (10 seconds), a rate limit or an odd answer are shown as
+  the last error in Settings and nothing else: the vault keeps serving, `degraded` is not set and the start is not held up.
+  The last good answer stays visible.
+- **Where to read it.** `GET /v1/system/updates` needs an operator session. It is deliberately not part of
+  `GET /v1/system/status`, which anyone on the tailnet can read.
+
 **Rollback check after unseal.** Each time the vault unseals, it compares its audit log head with the head keyd
 witnessed. If the database is older than what keyd saw (for example an old copy was put back), the vault keeps
 serving but reports `audit_witness.rollback`, sets `degraded` and adds the warning `possible database rollback: ...`.

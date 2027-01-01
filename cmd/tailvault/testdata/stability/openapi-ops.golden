@@ -44,6 +44,7 @@ GET    /v1/secrets/{id}                              experimental   getSecret
 GET    /v1/secrets/{id}/versions                     experimental   listSecretVersions
 GET    /v1/services                                  stable         listServices
 GET    /v1/system/status                             stable         getSystemStatus
+GET    /v1/system/updates                            experimental   getUpdateCheck
 GET    /v1/whoami                                    stable         whoami
 HEAD   /b/{service}/{path}                           stable         brokerHead
 PATCH  /b/{service}/{path}                           stable         brokerPatch
@@ -94,6 +95,7 @@ POST   /v1/secrets/{id}/versions                     experimental   rotateSecret
 POST   /v1/system/keyd-rewrap                        experimental   rewrapKeyd
 POST   /v1/system/operator-recovery                  experimental   operatorRecovery
 POST   /v1/system/unseal                             experimental   unsealWithRecoveryKit
+POST   /v1/system/updates/check                      experimental   checkForUpdatesNow
 POST   /v1/unwrap                                    internal       keydUnwrap
 POST   /v1/wrap                                      internal       keydWrap
 PUT    /b/{service}/{path}                           stable         brokerPut
@@ -102,3 +104,4 @@ PUT    /v1/policy                                    experimental   applyPolicy
 PUT    /v1/policy/profiles/{name}                    experimental   updatePolicyProfile
 PUT    /v1/policy/services/{name}                    experimental   updatePolicyService
 PUT    /v1/services/{name}                           experimental   putService
+PUT    /v1/system/updates                            experimental   setUpdateCheckInterval

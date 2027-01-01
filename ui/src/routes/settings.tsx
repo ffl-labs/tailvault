@@ -8,6 +8,7 @@ import { Badge, ErrorNote, Mono, PageHeader } from './kit'
 import { keydLabel } from './status-view'
 import { PasskeysPanel } from './passkeys'
 import { JoinCredentialPanel } from './join-credential'
+import { UpdatesPanel } from './updates'
 
 function Section({ title, children, id, wide }: { title: string; children: ReactNode; id: string; wide?: boolean }) {
   return (
@@ -41,6 +42,10 @@ export function SettingsScreen() {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Section id="passkeys-h" title="Passkeys" wide>
           <PasskeysPanel />
+        </Section>
+
+        <Section id="updates-h" title="Updates" wide>
+          <UpdatesPanel />
         </Section>
 
         <Section id="operators-h" title="Operators">

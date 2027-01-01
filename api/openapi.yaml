@@ -169,6 +169,76 @@ paths:
                 properties:
                   rewrapped: { type: boolean }
         default: { $ref: '#/components/responses/Problem' }
+  /v1/system/updates:
+    get:
+      tags: [admin]
+      operationId: getUpdateCheck
+      x-stability: experimental
+      summary: What the periodic release check found (operator session)
+      description: |
+        The server looks for a newer release on GitHub on a schedule and remembers the answer. This returns it:
+        the running version, the latest release tag, when it was last checked, the last error and the interval.
+        Check only: nothing is downloaded or installed. It needs an operator session and is deliberately not part of
+        the unauthenticated `/v1/system/status`. `status` is `cannot_compare` for a `dev` or otherwise unstamped build
+        and `unknown` before the first successful check. A failed check never affects serving or `degraded`.
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: The remembered result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpdateStatus' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [admin]
+      operationId: setUpdateCheckInterval
+      x-stability: experimental
+      summary: Change how often the server checks for a new release (operator session; audited)
+      description: |
+        `off` makes the server send no automatic requests; `6h`, `daily` (the default) and `weekly` set the period. The
+        choice is stored in the database, survives restarts and applies without one. Needs an operator session, no
+        passkey step-up. Audited as `system.update_check.interval`.
+      security:
+        - operatorSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateIntervalRequest' }
+      responses:
+        '200':
+          description: The result with the new interval.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpdateStatus' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/system/updates/check:
+    post:
+      tags: [admin]
+      operationId: checkForUpdatesNow
+      x-stability: experimental
+      summary: Check for a new release now (operator session; one per minute)
+      description: |
+        Sends one anonymous request to the fixed GitHub release endpoint and records the outcome (a failure is part
+        of the 200 body, in `error`). Limited to one check per minute (429 `rate_limited` with `Retry-After`). While
+        GitHub has asked the server to slow down, no request is sent. Works while the interval is `off`.
+      security:
+        - operatorSession: []
+      responses:
+        '200':
+          description: The result after the check.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UpdateStatus' }
+        '429':
+          description: A check was started less than a minute ago.
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        default: { $ref: '#/components/responses/Problem' }
   /v1/whoami:
     get:
       tags: [discovery]
@@ -3464,6 +3534,29 @@ components:
     VersionStatus:
       type: string
       enum: [active, pending_activation, rejected]
+    UpdateIntervalRequest:
+      type: object
+      additionalProperties: false
+      required: [interval]
+      properties:
+        interval: { type: string, enum: [off, 6h, daily, weekly] }
+    UpdateStatus:
+      type: object
+      required: [interval, intervals, running_version, status]
+      properties:
+        interval: { type: string, enum: [off, 6h, daily, weekly] }
+        intervals: { type: array, items: { type: string } }
+        running_version: { type: string, description: 'As reported by this binary, for example `0.2.1` or `dev`.' }
+        latest_version: { type: string, description: 'Newest stable release tag (strictly vX.Y.Z); absent until a check succeeds.' }
+        status: { type: string, enum: [up_to_date, update_available, cannot_compare, unknown] }
+        release_url: { type: string, description: Release notes page built from the tag. }
+        upgrading_url: { type: string, description: docs/upgrading.md at the release tag. }
+        checked_at: { type: string, format: date-time, description: Last successful check. }
+        error: { type: string, description: 'Why the last check failed (fixed wording, never text from GitHub).' }
+        error_at: { type: string, format: date-time }
+        next_check_at: { type: string, format: date-time, description: Absent when the interval is `off`. }
+        keyd_version: { type: string }
+        keyd_status: { type: string, enum: [up_to_date, update_available, cannot_compare, unknown], description: 'keyd compared with the latest release; absent when keyd reports no version.' }
     SecretBulkDeleteRequest:
       type: object
       additionalProperties: false

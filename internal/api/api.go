@@ -38,6 +38,7 @@ import (
 	"github.com/ffl-labs/tailvault/internal/identity"
 	"github.com/ffl-labs/tailvault/internal/secretwrite"
 	"github.com/ffl-labs/tailvault/internal/ui"
+	"github.com/ffl-labs/tailvault/internal/updatecheck"
 )
 
 // AgentService is the S5 surface the API needs (satisfied by *authn.AgentAuth).
@@ -124,6 +125,11 @@ type Config struct {
 	// affect the request. Optional. paths is the number of requested paths; the
 	// paths themselves are not passed.
 	OnAccessRequest func(agentID, agentName, nodeID string, paths int, expires time.Time, reason string)
+
+	// Updates serves the Settings update check (/v1/system/updates). Optional;
+	// nil answers 404. KeydVersion reports the version keyd last announced.
+	Updates     *updatecheck.Checker
+	KeydVersion func() string
 
 	// DownloadDir holds the prebuilt CLI binaries and SHA256SUMS served at
 	// /download/{name}. Optional; empty serves nothing (404).
@@ -341,6 +347,9 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/secrets/move", s.moveSecrets)
 	mux.HandleFunc("POST /v1/secrets/delete", s.bulkDeleteSecrets)
 	mux.HandleFunc("POST /v1/system/keyd-rewrap", s.keydRewrap)
+	mux.HandleFunc("GET /v1/system/updates", s.getUpdates)
+	mux.HandleFunc("PUT /v1/system/updates", s.putUpdates)
+	mux.HandleFunc("POST /v1/system/updates/check", s.checkUpdatesNow)
 	mux.HandleFunc("GET /v1/secrets/aliases", s.listSecretAliases)
 	mux.HandleFunc("GET /v1/secrets/{id}", s.getSecret)
 	mux.HandleFunc("DELETE /v1/secrets/{id}", s.deleteSecret)

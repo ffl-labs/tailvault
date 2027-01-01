@@ -33,6 +33,9 @@ From the changelog; nothing here needs action on an existing vault.
   [`docs/backup.md`](backup.md).
 - The published container image now carries the CLI binaries served at `GET /download/<name>`.
 
+Settings → Updates tells you when a newer release exists (it only checks; see the
+[operator guide](guide/operator.md#10-day-2-operations)). Upgrading itself is manual, as below.
+
 ## 1. Server / keyd version skew
 
 The server and keyd are separate processes, usually on separate machines, and cannot always

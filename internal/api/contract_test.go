@@ -473,6 +473,7 @@ func scenarios() map[string]scenario {
 	maps.Copy(m, accessScenarios())
 	maps.Copy(m, accessChangeScenarios())
 	maps.Copy(m, requestScenarios())
+	maps.Copy(m, updateScenarios())
 	return m
 }
 
