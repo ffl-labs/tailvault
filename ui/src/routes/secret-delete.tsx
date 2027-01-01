@@ -6,7 +6,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { api, timeAgo, type Secret, type SecretBulkDeleteResult } from './api'
+import { api, timeAgo, type PolicyEntryRef, type Secret, type SecretBulkDeleteResult } from './api'
+import { DeletePolicyPlan } from './secret-delete-policy'
 import { SecretChecklist } from './secret-checklist'
 import { deletablePaths } from './secret-move-model'
 import { Badge, ErrorNote, Field, inputCls, Mono } from './kit'
@@ -51,23 +52,28 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [haveList])
   const typed = useMemo(() => parseDeleteLines(text), [text])
+  const [keepCreate, setKeepCreate] = useState(false)
+  const [cleared, setCleared] = useState<PolicyEntryRef[]>([])
   const sel = useMemo(() => (mode === 'pick' ? { paths: ticked, prefixes: [] as string[] } : typed), [mode, ticked, typed])
   const switchMode = () => {
     if (mode === 'pick') setText(ticked.join('\n'))
     else setTicked(pathsNamedBy(typed, listed))
     setMode(mode === 'pick' ? 'type' : 'pick')
   }
-  const key = JSON.stringify(sel)
+  const key = JSON.stringify([sel, keepCreate])
   const count = sel.paths.length + sel.prefixes.length
   const [plan, setPlan] = useState<{ key: string; result: SecretBulkDeleteResult } | null>(null)
   const [done, setDone] = useState<SecretBulkDeleteResult | null>(null)
-  const preview = useMutation({ mutationFn: () => api.previewDeleteSecrets(sel), onSuccess: (result) => setPlan({ key, result }) })
+  const preview = useMutation({
+    mutationFn: () => (keepCreate ? api.previewDeleteSecrets(sel, { keepCreate }) : api.previewDeleteSecrets(sel)),
+    onSuccess: (result) => setPlan({ key, result }),
+  })
   const apply = useMutation({
-    mutationFn: (ids: string[]) => api.applyDeleteSecrets(ids),
+    mutationFn: (p: SecretBulkDeleteResult) => api.applyDeleteSecrets(p.secrets.map((s) => s.id), p, { keepCreate, clearEmpty: cleared }),
     onSuccess: async (result) => {
       setDone(result)
       setPlan(null)
-      await Promise.all([qc.invalidateQueries({ queryKey: ['secrets'] }), qc.invalidateQueries({ queryKey: ['services'] })])
+      await Promise.all([qc.invalidateQueries({ queryKey: ['secrets'] }), qc.invalidateQueries({ queryKey: ['services'] }), qc.invalidateQueries({ queryKey: ['policy'] }), qc.invalidateQueries({ queryKey: ['access'] })])
     },
   })
   // Editing the list invalidates the preview: what is deleted is what was shown.
@@ -75,6 +81,8 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
     if (plan && plan.key !== key) setPlan(null)
   }, [plan, key])
   const current = plan && plan.key === key ? plan.result : null
+  // The ticks belong to one preview: a new preview starts with nothing ticked.
+  useEffect(() => setCleared([]), [current])
   // Warnings come from the server and never block; the operator ticks one box to go on.
   const warned = current ? current.secrets.filter((s) => (s.warnings?.length ?? 0) > 0).length : 0
   const [anyway, setAnyway] = useState(false)
@@ -85,7 +93,10 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
   if (done) {
     return (
       <Card className="mb-6 flex flex-col gap-3 p-4" aria-label="Delete secrets">
-        <p role="status" data-testid="delete-done">Deleted {plural(done.secrets.length, 'secret')}.</p>
+        <p role="status" data-testid="delete-done">
+          Deleted {plural(done.secrets.length, 'secret')}.
+          {done.policy_version ? ` The policy is now version ${done.policy_version}; ${plural(done.policy_edits?.length ?? 0, 'policy entry', 'policy entries')} went with ${done.secrets.length === 1 ? 'it' : 'them'}.` : ''}
+        </p>
         <div><Button size="sm" onClick={onDone}>Done</Button></div>
       </Card>
     )
@@ -143,6 +154,7 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
               ))}
             </ul>
           )}
+          <DeletePolicyPlan plan={current} keepCreate={keepCreate} onKeepCreate={setKeepCreate} cleared={cleared} onCleared={setCleared} />
           {warned > 0 && (
             <label className="flex items-start gap-2 text-sm font-medium text-bad">
               <input type="checkbox" data-testid="delete-anyway" className="mt-1" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} />
@@ -154,7 +166,7 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
       <ErrorNote error={apply.error} />
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="secondary" disabled={!canPreview} onClick={() => preview.mutate()}>Preview</Button>
-        <Button type="button" className="text-bad" disabled={!canApply} onClick={() => current && apply.mutate(current.secrets.map((s) => s.id))} data-testid="delete-apply">
+        <Button type="button" className="text-bad" disabled={!canApply} onClick={() => current && apply.mutate(current)} data-testid="delete-apply">
           {current ? `Delete ${plural(current.secrets.length, 'secret')} with one passkey` : 'Delete'}
         </Button>
         <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>

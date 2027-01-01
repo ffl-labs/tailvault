@@ -67,13 +67,40 @@ export interface Secret {
   agent_written?: boolean
 }
 export interface SecretMoveItem { secret_id: string; from: string; to: string; kind: SecretKind; versions: number; resealed: number }
+/** One entry of one path list of a profile (or a secret set), as a delete plans it. */
+export interface PolicyEntryRef { list: string; entry: string; profile?: string; set?: string }
+export interface PolicyEntry extends PolicyEntryRef {
+  /** immediate or approve for the use lists; the activate setting for create and rotate. */
+  tier: string
+  /** For a set entry: every profile that uses the set. */
+  profiles?: string[]
+  /** The deleted secrets the entry named or covered. */
+  paths: string[]
+  selected?: boolean
+}
 export interface SecretBulkDeleteResult {
   dry_run: boolean
   ok: boolean
   /** last_used_*, profiles and warnings are set on a preview only; warnings do not block the delete. */
   secrets: { id: string; path: string; last_used_at?: string; last_used_by?: string; last_used_via?: SecretUseVia; profiles?: string[]; warnings?: string[] }[]
   problems: { id?: string; path?: string; code: string; detail: string }[]
+  /** The policy side of the delete. Absent when no policy exists. */
+  policy_sha256?: string
+  /** The version the delete writes; absent when the policy does not change. */
+  policy_version?: number
+  plan_digest?: string
+  /** Literal entries removed with the secrets. */
+  policy_edits?: PolicyEntry[]
+  /** Wildcard entries left covering no secret: removed only when ticked. */
+  empty_entries?: PolicyEntry[]
+  /** Literal entries that stay because they still hold back a wildcard grant. */
+  kept_entries?: PolicyEntry[]
+  activate_cleared?: string[]
+  drops_comments?: boolean
+  notes?: string[]
 }
+/** What the operator chose on top of a preview; sent with the real run. */
+export interface DeleteChoices { keepCreate?: boolean; clearEmpty?: PolicyEntryRef[] }
 export type SecretUseVia = 'run' | 'reveal'
 export interface SecretUse {
   id: string
@@ -549,9 +576,23 @@ export const api = {
       req<SecretMoveResult>('POST', '/v1/secrets/move', { moves, ...(graceDays === undefined ? {} : { grace_days: graceDays }), plan_digest: plan.plan_digest }, 'application/json', { 'If-Match': `"${plan.policy_sha256}"` }),
     ),
   /** Bulk delete dry run: what would go and what blocks it. No passkey, nothing deleted. */
-  previewDeleteSecrets: (sel: { paths: string[]; prefixes: string[] }) => req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete?dry_run=true', sel),
-  /** The real run: ONE passkey ceremony for the whole batch; all or nothing. Takes the previewed ids, never folders, so a secret added since the preview is not deleted. */
-  applyDeleteSecrets: (ids: string[]) => withStepUp(() => req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete', { ids })),
+  previewDeleteSecrets: (sel: { paths: string[]; prefixes: string[] }, c: DeleteChoices = {}) =>
+    req<SecretBulkDeleteResult>('POST', '/v1/secrets/delete?dry_run=true', { ...sel, ...(c.keepCreate ? { keep_create: true } : {}) }),
+  /**
+   * The real run: ONE passkey ceremony for the whole batch; all or nothing. Takes the previewed ids, never folders, so a
+   * secret added since the preview is not deleted. The policy entries the preview listed go in the same transaction: the
+   * run carries the preview's digest and the policy ETag it was made against.
+   */
+  applyDeleteSecrets: (ids: string[], plan?: Pick<SecretBulkDeleteResult, 'plan_digest' | 'policy_sha256'>, c: DeleteChoices = {}) =>
+    withStepUp(() =>
+      req<SecretBulkDeleteResult>(
+        'POST',
+        '/v1/secrets/delete',
+        { ids, ...(plan?.plan_digest ? { plan_digest: plan.plan_digest } : {}), ...(c.keepCreate ? { keep_create: true } : {}), ...(c.clearEmpty?.length ? { clear_empty: c.clearEmpty } : {}) },
+        'application/json',
+        plan?.policy_sha256 ? { 'If-Match': `"${plan.policy_sha256}"` } : undefined,
+      ),
+    ),
   secretAliases: () => req<SecretAlias[]>('GET', '/v1/secrets/aliases'),
   accessSecret: (path: string, scope: 'secret' | 'folder') => req<AccessSecretView>('GET', `/v1/access/secret?path=${encodeURIComponent(path)}&scope=${scope}`),
   accessAgent: (id: string) => req<AccessAgentView>('GET', `/v1/access/agent/${enc(id)}`),

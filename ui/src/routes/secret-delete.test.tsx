@@ -60,7 +60,7 @@ describe('DeleteSecrets', () => {
     await screen.findByTestId('delete-done')
     expect(applyDeleteSecrets).toHaveBeenCalledTimes(1)
     // The previewed ids, not the folder: a secret added since the preview must survive.
-    expect(applyDeleteSecrets).toHaveBeenCalledWith(['sec_1', 'sec_2'])
+    expect(applyDeleteSecrets).toHaveBeenCalledWith(['sec_1', 'sec_2'], expect.objectContaining({ ok: true }), { keepCreate: false, clearEmpty: [] })
     expect(screen.getByTestId('delete-done').textContent).toContain('Deleted 2 secrets')
   })
 
@@ -126,7 +126,7 @@ describe('DeleteSecrets with the tick-box list', () => {
     fireEvent.click(screen.getByTestId('delete-apply'))
     await screen.findByTestId('delete-done')
     expect(applyDeleteSecrets).toHaveBeenCalledTimes(1)
-    expect(applyDeleteSecrets).toHaveBeenCalledWith(['sec_1', 'sec_2'])
+    expect(applyDeleteSecrets).toHaveBeenCalledWith(['sec_1', 'sec_2'], expect.objectContaining({ ok: true }), { keepCreate: false, clearEmpty: [] })
   })
 
   it('filters, selects all shown, and clears', () => {

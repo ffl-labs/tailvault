@@ -85,3 +85,39 @@ test('the secret page shows last use, the idle filter lists unused secrets, and 
   await confirm.getByRole('checkbox').check()
   await expect(confirm.getByRole('button', { name: 'Delete with passkey' })).toBeEnabled()
 })
+
+test('delete secrets: the policy entries that name the secret go with it, in the same passkey touch', async ({ page, context }) => {
+  const key = await signInWithPasskeys(page, context)
+  expect((await page.request.post('/__seed/delete-policy')).status()).toBe(204) // literal entries for github/pat-staging
+  const form = await openDelete(page)
+  await form.getByLabel('github/pat-staging', { exact: true }).check()
+  await form.getByRole('button', { name: 'Preview' }).click()
+  await expect(page.getByTestId('delete-policy-edits')).toContainText('2 policy entries go with it')
+  await expect(page.getByTestId('delete-policy-entry')).toHaveCount(2)
+  await expect(page.getByTestId('delete-policy')).not.toContainText('github/pat-acme')
+  await expect(page.getByTestId('delete-activate-cleared')).toContainText('profile claude-code-builder rotate')
+
+  const before = await signCount(key)
+  await page.getByTestId('delete-apply').click()
+  await expect(page.getByTestId('delete-done')).toContainText('The policy is now version')
+  expect(await signCount(key)).toBeGreaterThan(before)
+
+  const text = await (await page.request.get('/v1/policy')).text()
+  expect(text).not.toContain('github/pat-staging')
+  expect(text).toContain('github/pat-acme') // the entry of a secret that stays is untouched
+  expect(text).not.toContain('activate') // the last rotate path went, so did its activate setting
+})
+
+test('delete one secret: the same plan is shown before the passkey', async ({ page, context }) => {
+  await signInWithPasskeys(page, context)
+  expect((await page.request.post('/__seed/delete-policy')).status()).toBe(204)
+  await page.goto('/ui/secrets')
+  await page.getByRole('treeitem', { name: /pat-staging/ }).click()
+  await page.getByRole('button', { name: 'Delete secret', exact: true }).click()
+  const dlg = page.getByTestId('delete-confirm')
+  await expect(dlg.getByTestId('delete-policy-entry')).toHaveCount(2)
+  await dlg.getByRole('button', { name: 'Delete with passkey' }).click()
+  await expect(page.getByRole('treeitem', { name: /pat-staging/ })).toHaveCount(0)
+  const text = await (await page.request.get('/v1/policy')).text()
+  expect(text).not.toContain('github/pat-staging')
+})

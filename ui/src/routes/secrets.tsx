@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Link } from '@tanstack/react-router'
-import { api, timeAgo, type Agent, type Secret, type SecretKind, type SecretUse, type SecretUseReport, type SecretVersion } from './api'
+import { api, timeAgo, type Agent, type PolicyEntryRef, type Secret, type SecretKind, type SecretUse, type SecretUseReport, type SecretVersion } from './api'
 import { idlePaths, lastUsedText, noUseText } from './secret-use-model'
 import { Badge, Empty, ErrorNote, Field, Mono, PageHeader } from './kit'
 import { authorName } from './secret-meta'
@@ -14,6 +14,7 @@ import { SecretTree, type RevealRequest } from './secret-tree-view'
 import { WhoCanUse } from './access-view'
 import { MoveSecrets } from './secret-move'
 import { DeleteSecrets } from './secret-delete'
+import { DeletePolicyPlan } from './secret-delete-policy'
 
 export const REVEAL_SECONDS = 30
 const COPIED_MS = 2000
@@ -253,16 +254,22 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
       await qc.invalidateQueries({ queryKey: ['secrets'] })
     },
   })
-  const del = useMutation({ mutationFn: () => api.deleteSecret(secret.id), onSuccess: () => qc.invalidateQueries({ queryKey: ['secrets'] }) })
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleteAnyway, setDeleteAnyway] = useState(false)
-  // The server says what to warn about (who can reach the secret, recent use); the console only shows it.
+  const [keepCreate, setKeepCreate] = useState(false)
+  const [cleared, setCleared] = useState<PolicyEntryRef[]>([])
+  // The server says what to warn about (who can reach the secret, recent use) and which policy entries go with the
+  // secret; the console only shows it. The delete is the same plan as the batch delete, for one secret.
   const delPreview = useQuery({
-    queryKey: ['secrets', secret.id, 'delete-preview'],
-    queryFn: () => api.previewDeleteSecrets({ paths: [secret.path], prefixes: [] }),
+    queryKey: ['secrets', secret.id, 'delete-preview', keepCreate],
+    queryFn: () => (keepCreate ? api.previewDeleteSecrets({ paths: [secret.path], prefixes: [] }, { keepCreate }) : api.previewDeleteSecrets({ paths: [secret.path], prefixes: [] })),
     enabled: confirmDelete,
     retry: false,
     gcTime: 0,
+  })
+  const del = useMutation({
+    mutationFn: () => api.applyDeleteSecrets([secret.id], delPreview.data, { keepCreate, clearEmpty: cleared }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['secrets'] }), qc.invalidateQueries({ queryKey: ['policy'] }), qc.invalidateQueries({ queryKey: ['access'] })]),
   })
   const delWarnings = delPreview.data?.secrets.find((s) => s.id === secret.id)?.warnings ?? []
   const delProfiles = delPreview.data?.secrets.find((s) => s.id === secret.id)?.profiles ?? []
@@ -322,7 +329,7 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
         <div className="mt-2"><ErrorNote error={rotate.error} /></div>
       </section>
       <div className="flex flex-wrap items-center gap-2">
-        {!confirmDelete && <Button size="sm" variant="ghost" className="text-bad" onClick={() => { del.reset(); setDeleteAnyway(false); setConfirmDelete(true) }}>Delete secret</Button>}
+        {!confirmDelete && <Button size="sm" variant="ghost" className="text-bad" onClick={() => { del.reset(); setDeleteAnyway(false); setKeepCreate(false); setCleared([]); setConfirmDelete(true) }}>Delete secret</Button>}
         {onMove && secret.origin !== 'agent' && !secret.path.startsWith('restricted/') && <Button size="sm" variant="secondary" data-testid="rename-secret" onClick={onMove}>Move / rename…</Button>}
         <ErrorNote error={del.error} />
       </div>
@@ -354,6 +361,7 @@ export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Sec
               )}
             </div>
           )}
+          {delPreview.data && <DeletePolicyPlan plan={delPreview.data} keepCreate={keepCreate} onKeepCreate={(v) => { setKeepCreate(v); setCleared([]) }} cleared={cleared} onCleared={setCleared} />}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="ghost" className="text-bad" onClick={() => del.mutate()} disabled={del.isPending || !delReady}>{del.isPending ? 'Waiting for passkey…' : 'Delete with passkey'}</Button>
             <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmDelete(false)} disabled={del.isPending}>Cancel</Button>

@@ -461,6 +461,44 @@ export function createAdmin(h) {
   // whole document, answer field errors keyed by dotted path relative to the submitted object.
   const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,62}$/
   const docSha = () => (st.policy ? crypto.createHash('sha256').update(st.policy).digest('hex') : '')
+  // The policy side of a delete, as the server plans it: literal entries that name a deleted path go with it; a
+  // wildcard entry that now covers no secret is offered and removed only when ticked.
+  const DELETE_LISTS = [['use', 'operator_paths', 'use.operator_paths', 'immediate'], ['use', 'approve_operator_paths', 'use.approve_operator_paths', 'approve'], ['use', 'paths', 'use.paths', 'immediate'], ['rotate', 'paths', 'rotate.paths', 'approve'], ['create', 'paths', 'create.paths', 'approve']]
+  const globRe = (g) => new RegExp('^' + g.split('*').map((p) => p.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*') + '$')
+  function planDeletePolicy(paths, keepCreate, clearEmpty) {
+    if (!st.policy) return null
+    const doc = parse(st.policy)
+    const removed = []
+    const empty = []
+    const cleared = []
+    const rest = st.secrets.map((s) => s.path).filter((p) => !paths.includes(p))
+    for (const [pn, spec] of Object.entries(doc.profiles ?? {})) {
+      for (const [blk, key, list, tier] of DELETE_LISTS) {
+        if (list === 'create.paths' && keepCreate) continue
+        const arr = spec.secrets?.[blk]?.[key]
+        if (!Array.isArray(arr)) continue
+        const left = arr.filter((e) => {
+          if (!e.includes('*')) {
+            if (!paths.includes(e)) return true
+            removed.push({ list, entry: e, tier: blk === 'use' ? tier : (spec.secrets[blk].activate ?? 'approve'), profile: pn, paths: [e] })
+            return false
+          }
+          const re = globRe(e)
+          const was = paths.filter((p) => re.test(p))
+          if (!was.length || rest.some((p) => re.test(p))) return true
+          const selected = clearEmpty.some((r) => r.list === list && r.entry === e && r.profile === pn)
+          empty.push({ list, entry: e, tier, profile: pn, paths: was, ...(selected ? { selected: true } : {}) })
+          return !selected
+        })
+        spec.secrets[blk][key] = left
+        if (!left.length && (blk === 'create' || blk === 'rotate') && arr.length && spec.secrets[blk].activate) {
+          delete spec.secrets[blk].activate
+          cleared.push(`profile ${pn} ${blk}`)
+        }
+      }
+    }
+    return { doc, removed, empty, cleared }
+  }
   const loadDoc = () => {
     const d = st.policy ? parse(st.policy) : {}
     return { version: d.version ?? 1, profiles: d.profiles ?? {}, services: d.services ?? {}, ...(d.secret_sets ? { secret_sets: d.secret_sets } : {}) }
@@ -693,6 +731,14 @@ export function createAdmin(h) {
     const seg = url.pathname.split('/')
     if (key === 'POST /__seed') { resetAccess(); seed(); return send(res, 204) }
     if (key === 'POST /__seed/c8') { seedC8(); return send(res, 204) }
+    if (key === 'POST /__seed/delete-policy') {
+      // Literal entries for github/pat-staging in use and rotate: deleting it takes them along.
+      const d = parse(st.policy)
+      const spec = d.profiles['claude-code-builder']
+      spec.secrets = { use: { operator_paths: ['github/pat-staging', 'github/pat-acme'] }, rotate: { paths: ['github/pat-staging'], activate: 'auto' } }
+      st.policy = stringify(d)
+      return send(res, 204)
+    }
     if (key === 'POST /__access/bump') { st.policyVersion++; accessRev++; return send(res, 204) } // a concurrent policy edit, for the stale-preview test
     if (key === 'POST /__request') {
       // test hook: an agent files an access request right now ({id, agent_id, paths:[{path}|{folder}], reason})
@@ -1145,10 +1191,32 @@ export function createAdmin(h) {
       }
       const used = (s) => (s.id === 'sec_gh' ? { last_used_at: iso(-259_200_000), last_used_by: 'agent-a', last_used_via: 'run' } : null)
       const items = [...picked.values()].sort((a, b2) => a.path.localeCompare(b2.path)).map((s) => ({ id: s.id, path: s.path, ...(dry ? { ...used(s), profiles: used(s) ? ['claude-code-builder'] : [], warnings: used(s) ? ['profile claude-code-builder can use it', 'used in the last 30 days (by agent-a, run)'] : [] } : {}) }))
-      const result = (dry_run) => ({ dry_run, ok: problems.length === 0, secrets: items, problems })
-      if (dry) return send(res, 200, result(true))
+      const sha = st.policy ? docSha() : ''
+      const paths = items.map((i) => i.path)
+      const pp = problems.length ? null : planDeletePolicy(paths, !!b.keep_create, b.clear_empty ?? [])
+      const digest = pp ? `mock-${crypto.createHash('sha256').update(JSON.stringify([items.map((i) => i.id), sha, pp.removed, pp.empty.map((e) => [e.list, e.entry, e.profile])])).digest('hex')}` : undefined
+      const edited = pp && (pp.removed.length > 0 || pp.empty.some((e) => e.selected))
+      const result = (dry_run) => ({
+        dry_run, ok: problems.length === 0, secrets: items, problems,
+        ...(pp ? {
+          policy_sha256: sha, ...(edited ? { policy_version: st.policyVersion + 1 } : {}), plan_digest: digest,
+          policy_edits: pp.removed, empty_entries: pp.empty, kept_entries: [], activate_cleared: pp.cleared, changes: [], drops_comments: false,
+          notes: edited ? ['The protected-paths list is not edited: a leftover protected entry only adds protection.'] : [],
+        } : {}),
+      })
+      if (dry) return send(res, 200, result(true), sha ? { ETag: `"${sha}"` } : undefined)
       if (problems.length) return problem(res, 409, 'conflict', 'bulk delete refused; nothing was deleted')
+      if (edited) {
+        if (!req.headers['if-match']) return problem(res, 428, 'precondition_required', 'policy writes need a precondition: send the ETag of GET /v1/policy as If-Match')
+        if (req.headers['if-match'] !== `"${sha}"`) return problem(res, 409, 'conflict', 'policy changed since it was read; reload and retry')
+        if (!b.plan_digest) return problem(res, 400, 'invalid_request', 'plan_digest is required: preview the delete first')
+      }
+      if (b.plan_digest && b.plan_digest !== digest) return problem(res, 409, 'conflict', 'the plan is stale: preview again')
       st.secrets = st.secrets.filter((x) => !picked.has(x.id))
+      if (edited) {
+        st.policy = stringify(pp.doc)
+        st.policyVersion += 1
+      }
       audit({ action: 'secret.delete', target: `secrets x${items.length}` })
       return send(res, 200, result(false))
     }
