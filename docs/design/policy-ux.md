@@ -205,6 +205,24 @@ glob. Policy rules are per profile, so for a shared profile the folder is writab
 dialog says so, the shared-profile line in §3.1 applies, and the intent never invents a per-agent folder the policy cannot tell apart
 (the way to a private folder is the split, §3.1).
 
+#### Any folder, not only `agents/<agent>/`
+
+The same merge takes a chosen folder (intent `write_folder`: `agent_id`, `folder`, optional `activate`; no tier). The agent's own
+folder stays the first choice of the picker and still goes through `own_folder`. A chosen folder may already hold secrets, so the
+server adds checks a fresh namespace does not need: `restricted/`, a whole project and wildcards are refused; a folder whose
+subtree holds a secret written by an operator (origin not `agent`) or covered by the protected list is refused with the count,
+because `rotate` has no origin check and would let the agent replace it; the overlap check against every other profile's create,
+rotate and use paths is the one `own_folder` uses. The preview names every agent of the profile. An activation other than the one
+the profile's existing create and rotate rules carry is refused (one setting per rule).
+
+The check runs when access is granted. A secret created, imported or transferred into such a folder later is warned about with
+`policy.OperatorLanding` (the helper create, import and transfer share; a later restore should call it too); a move is refused by
+its own access check, since it changes who can rotate the secret.
+
+An agent can ask for the folder with an access request field `write_folder` (one folder, shape-checked only, counted in the 10
+entries). The operator's plan adds a "wants to write here" block with the same flags; approval applies the folder and the grants in
+one policy version. The agent never sends a tier or an activation.
+
 ### 3.4 "Remove access"
 
 Intent `revoke`, from the agent screen row, a tree row or "Remove all access of X to this folder". It is `grant` with `tier: none`.

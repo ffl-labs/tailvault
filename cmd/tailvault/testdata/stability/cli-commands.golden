@@ -4,6 +4,7 @@ access request
   --url (default "")
   --wait (default "false")
   --wait-timeout (default "15m0s")
+  --write-folder (default "")
 approve
   --agent (default "")
   --all (default "false")

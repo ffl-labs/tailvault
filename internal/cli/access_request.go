@@ -17,7 +17,7 @@ import (
 	"github.com/ffl-labs/tailvault/internal/contract"
 )
 
-const accessRequestUsage = "tailvault access request <path|folder/>... --reason \"why\" [--wait] [--wait-timeout 15m]"
+const accessRequestUsage = "tailvault access request [<path|folder/>...] [--write-folder FOLDER] --reason \"why\" [--wait] [--wait-timeout 15m]"
 
 // AccessRequestResult is the --json output of `tailvault access request`.
 type AccessRequestResult struct {
@@ -41,13 +41,22 @@ func RunAccessRequest(e *Env, args []string) error {
 	reason := fs.String("reason", "", "why you need it (8-280 characters of plain text; shown to the operator as untrusted text)")
 	wait := fs.Bool("wait", false, "poll until the operator decides")
 	timeout := fs.Duration("wait-timeout", 15*time.Minute, "give up waiting after this long")
+	writeFolder := fs.String("write-folder", "", "ask for one folder (no wildcard) where you may create, rotate and use secrets; the operator decides")
 	urlFlag := fs.String("url", "", "vault base URL")
 	pos, err := parseFlags(fs, args)
 	if err != nil {
 		return err
 	}
-	if len(pos) == 0 || len(pos) > contract.AccessRequestMaxPaths {
-		return usagef("usage: %s  (1 to %d exact paths; a trailing / asks for the secrets directly inside a folder)", accessRequestUsage, contract.AccessRequestMaxPaths)
+	wf := strings.TrimSuffix(strings.TrimSpace(*writeFolder), "/")
+	entries := len(pos)
+	if wf != "" {
+		entries++
+		if strings.ContainsAny(wf, "*?[]{}") {
+			return usagef("--write-folder %q: wildcards cannot be requested; name one folder", *writeFolder)
+		}
+	}
+	if entries == 0 || entries > contract.AccessRequestMaxPaths {
+		return usagef("usage: %s  (1 to %d exact paths or one write folder; a trailing / asks for the secrets directly inside a folder)", accessRequestUsage, contract.AccessRequestMaxPaths)
 	}
 	r := strings.TrimSpace(*reason)
 	if n := utf8.RuneCountInString(r); n < contract.AccessRequestMinReason || n > contract.AccessRequestMaxReason {
@@ -59,8 +68,11 @@ func RunAccessRequest(e *Env, args []string) error {
 	if *timeout <= 0 {
 		return usagef("--wait-timeout must be positive")
 	}
-	req := contract.AccessRequestCreate{Reason: r}
+	req := contract.AccessRequestCreate{Reason: r, WriteFolder: wf}
 	var shown []string
+	if wf != "" {
+		shown = append(shown, "write access to "+wf+"/")
+	}
 	for _, p := range pos {
 		if strings.ContainsAny(p, "*?[]{}") {
 			return usagef("%q: wildcards cannot be requested; name the exact secret or folder", p)
@@ -80,6 +92,9 @@ func RunAccessRequest(e *Env, args []string) error {
 	h := http.Header{"Content-Type": {"application/json"}}
 	var out contract.AccessRequest
 	if err := c.json(e.ctx(), request{method: http.MethodPost, target: "/v1/agent/access-requests", body: jsonBody(req), header: h, mode: authAgent}, &out); err != nil {
+		if p := contract.AsProblem(err); wf != "" && p != nil && p.Code == contract.CodeInvalidRequest && strings.Contains(p.Detail, "unknown field") {
+			return usagef("this vault is too old to take --write-folder (it does not know the field); ask the operator to upgrade it, or request the secrets by path")
+		}
 		return err
 	}
 	if out.ID == "" {

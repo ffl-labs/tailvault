@@ -20,6 +20,14 @@ deployments need no change. An explicit `TAILVAULT_TAILNET_MODE` always wins. Th
 deployments already set the mode explicitly. See [`docs/deploy.md`](deploy.md) and
 [`docs/decisions/tsnet-default.md`](decisions/tsnet-default.md).
 
+### Notes for the next release
+
+There is no database migration. Newer agents and older vaults:
+
+- `tailvault access request --write-folder` sends a new request field. A vault without it decodes requests strictly and answers
+  `400` (unknown field), and the command says the vault is too old; requests for paths are unaffected. Upgrade the vault first.
+- Access requests already stored load as before (they have no write folder).
+
 ### Notes for 0.3.0
 
 There is no database migration. Check the first point before you upgrade.

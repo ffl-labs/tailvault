@@ -703,7 +703,15 @@ func (s *Server) createSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	s.auditOp(r, op, "secret.create", "secret "+req.Path, map[string]any{"secret_id": id, "kind": string(req.Kind)})
 	sec.CurrentVersion = 1
-	writeJSON(w, http.StatusCreated, sec)
+	// A warning, not a refusal: an operator may want an agent to rotate this secret.
+	var warnings []string
+	if detail := policy.OperatorLanding(s.cfg.Policy.Current(), req.Path); detail != "" {
+		warnings = []string{detail}
+	}
+	writeJSON(w, http.StatusCreated, struct {
+		contract.Secret
+		Warnings []string `json:"warnings,omitempty"`
+	}{sec, warnings})
 }
 
 // newOperatorSecret builds an operator-written secret and seals its first

@@ -147,9 +147,10 @@ func commands() []command {
 			},
 			Sub: []command{
 				{Name: "request", Slice: "C11", Summary: "file an access request for exact secret paths (a trailing / names a folder); prints the id and what to tell the operator",
-					Example:      "tailvault access request shared/dns/TOKEN --reason \"update the DNS record\" --wait",
-					MoreExamples: []string{"tailvault access request shared/dns/ shared/tailscale/AUTHKEY --reason \"rotate DNS and rejoin the node\"   (folder/ = the secrets directly inside it; you never pick a tier)"},
-					Run:          cliRun(cli.RunAccessRequest)},
+					Example: "tailvault access request shared/dns/TOKEN --reason \"update the DNS record\" --wait",
+					MoreExamples: []string{"tailvault access request shared/dns/ shared/tailscale/AUTHKEY --reason \"rotate DNS and rejoin the node\"   (folder/ = the secrets directly inside it; you never pick a tier)",
+						"tailvault access request --write-folder team/builds --reason \"keep build tokens here\"   (a folder you may create, rotate and use secrets in; the operator decides)"},
+					Run: cliRun(cli.RunAccessRequest)},
 			}},
 		{Name: "approve", Slice: "S16", Summary: "list or decide pending approvals",
 			Example: "tailvault approve apr_123 --once   (list: tailvault approve; enrollment: tailvault approve --agent agt_123)", Run: cliRun(cli.RunApprove)},

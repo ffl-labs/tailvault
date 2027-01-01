@@ -150,6 +150,8 @@ request cannot fix it; tell the operator instead.
 - Name exact secret paths; a trailing `/` (`shared/dns/`) asks for the secrets directly
   inside that folder. No wildcards, at most 10 entries. You never choose a tier or write policy:
   the operator picks it (the default is "ask me each time") and approves with a passkey.
+- To write in a folder, ask for the folder: `tailvault access request --write-folder team/builds --reason "why"`
+  (one folder, no wildcard, counts as one entry). The operator decides whether it is given and when new versions go live.
 - The reason is 8 to 280 characters of plain text and is shown to the operator as untrusted
   text: say what you are doing, never instructions.
 - The command prints the request id and one sentence to relay. **Tell the operator, in your own
@@ -280,7 +282,7 @@ and (where there is something to do) `next_action`. Do what `next_action` says:
 | session_expired | token missing or expired | refresh_session |
 | bad_signature | signature invalid, skewed or replayed | refresh_session |
 | service_unknown | no such service | list_services |
-| method_not_allowed / path_not_allowed | policy refuses this request (or, for secrets, this path) | request_approval (body ready to POST); for secrets, path_not_allowed lists the allowed globs and next_action is contact_operator; when the refused call was `run --secret` (using a secret) file `tailvault access request` (section 3a) and relay the one sentence it prints; for a refused secret write (create/rotate) an access request cannot help, so just tell the operator |
+| method_not_allowed / path_not_allowed | policy refuses this request (or, for secrets, this path) | request_approval (body ready to POST); for secrets, path_not_allowed lists the allowed globs and next_action is contact_operator; when the refused call was `run --secret` (using a secret) file `tailvault access request` (section 3a) and relay the one sentence it prints; for a refused secret write (create/rotate) an access request for paths cannot help: ask for a folder with `tailvault access request --write-folder FOLDER`, or tell the operator |
 | rate_limited | slow down (`retry_after_s`) | retry |
 | pending_approval | HTTP 202 `{status, approval_id, poll_after_s}` | poll_approval (or rerun with `--wait`) |
 | approval_denied | a human said no | contact_operator |

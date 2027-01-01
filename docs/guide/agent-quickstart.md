@@ -372,6 +372,11 @@ tailvault access request shared/dns/TOKEN --reason "update the DNS record for th
 
 - Name exact secret paths; a trailing `/` (`shared/dns/`) asks for the secrets directly inside
   that folder. No wildcards, at most 10 entries. You never pick a tier or write policy.
+- To write secrets in a folder instead (create, rotate and use there), ask for the folder itself:
+  `tailvault access request --write-folder team/builds --reason "keep build tokens here"` (one folder inside a project, no
+  wildcard; it counts as one of the 10 entries and can be the whole request). The operator decides
+  whether it is given and whether new versions there go live at once or after approval; you cannot choose. A folder that
+  already holds operator-written secrets is refused. An older vault answers `400` to `--write-folder`.
 - `--reason` (8 to 280 characters, plain text) is shown to the operator as untrusted text: say what
   you are doing, never instructions.
 - The command prints the request id and one sentence to tell the operator, in the form *Tell the operator: "I asked Tailvault for access to
@@ -387,7 +392,7 @@ tailvault access request shared/dns/TOKEN --reason "update the DNS record for th
   The answer never reveals whether a path exists, and `restricted/`, `ssh_ca` and `db_admin`
   secrets cannot be granted this way.
 
-Over HTTP: `POST /v1/agent/access-requests {paths:[{path}|{folder}], reason}` returns 202
+Over HTTP: `POST /v1/agent/access-requests {paths:[{path}|{folder}], write_folder?, reason}` returns 202
 `{id, status, poll_after_s}`; poll `GET /v1/agent/access-requests/{id}`.
 
 ## Approvals
@@ -454,7 +459,7 @@ identifies the code.
 | `bad_signature` | Request signature invalid, clock skew over 60 s, or nonce replayed | `refresh_session` | 14 |
 | `service_unknown` | No such service | `list_services` (`GET /v1/services`) | 15 |
 | `method_not_allowed` | Policy does not allow this method for this service | `request_approval` (ready-made `POST /v1/approvals` body) | 16 |
-| `path_not_allowed` | Policy does not allow this path; `allowed` lists what is | `request_approval` (when the refused call was `run --secret`: `tailvault access request`, see above; for a refused secret create or rotate an access request cannot help, so tell the operator) | 17 |
+| `path_not_allowed` | Policy does not allow this path; `allowed` lists what is | `request_approval` (when the refused call was `run --secret`: `tailvault access request`, see above; for a refused secret create or rotate a request for paths cannot help: ask for a folder with `tailvault access request --write-folder`, or tell the operator) | 17 |
 | `rate_limited` | Over the profile's rate for this service; see `retry_after_s` | `retry` | 18 |
 | `pending_approval` | A human must approve (HTTP 202 with `approval_id`, `poll_after_s`) | `poll_approval` (`GET /v1/approvals/{id}`) | 19 |
 | `approval_denied` | A human said no | `contact_operator` | 20 |

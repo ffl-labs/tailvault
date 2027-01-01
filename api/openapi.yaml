@@ -718,10 +718,15 @@ paths:
             schema: { $ref: '#/components/schemas/SecretCreate' }
       responses:
         '201':
-          description: Created. The value is not echoed.
+          description: Created. The value is not echoed. `warnings` is present when the secret sits in a folder where an agent may write new versions (it could replace it); the secret is created either way.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Secret' }
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Secret' }
+                  - type: object
+                    properties:
+                      warnings: { type: array, items: { type: string } }
         default: { $ref: '#/components/responses/Problem' }
   /v1/secrets/move:
     post:
@@ -1218,7 +1223,11 @@ paths:
         **The answer never depends on the vault.** The endpoint checks the path grammar and nothing else, so a path that exists,
         one that does not, one that cannot be granted (`restricted/`, `ssh_ca`, `db_admin`) and one you already have all get the
         same `202`. Poll the request to learn `approved`, `rejected` or `expired`; the poll never says which paths were dropped.
-        At most 3 requests may be pending and 20 filed per hour per agent (`rate_limited`); filing the same paths again returns the
+        `write_folder` (one folder, no wildcard, inside a project) asks for a folder where the agent may create, rotate and use
+        secrets; it counts as one of the 10 entries and a request may hold only it. It is checked for grammar only, like a path, so a
+        folder that exists, one that does not and one that conflicts all get the same `202`. The operator chooses the tier and
+        whether new secrets go live after approval; you cannot. A server older than this field answers `400` (unknown field).
+        At most 3 requests may be pending and 20 filed per hour per agent (`rate_limited`); filing the same request again returns the
         pending request. A malformed path is `invalid_request`.
       parameters:
         - $ref: '#/components/parameters/Reason'
@@ -2210,12 +2219,15 @@ paths:
         Every requested path is resolved here, where only operators look: `missing_path`, `ungrantable_kind`, `restricted` and
         `already_granted` entries are shown but cannot be approved; a folder is expanded to the literal children that exist now.
         The rest is planned by the same resolver as `POST /v1/access/changes/preview` for a `grant` of those literal paths.
-        `conflict` when the request is no longer pending.
+        `conflict` when the request is no longer pending. A requested `write_folder` is planned in `write_folder`: `restricted`,
+        `operator_secrets` (operator-written or protected secrets already under it), `overlaps_profile`, `activation_conflict`
+        and `already_granted` flag it and it is then left out; otherwise approval applies it together with the grants as one policy version.
       security:
         - operatorSession: []
       parameters:
         - $ref: '#/components/parameters/ID'
         - { name: tier, in: query, required: false, schema: { type: string, enum: [ask, immediate], default: ask } }
+        - { name: activate, in: query, required: false, schema: { type: string, enum: [approve, auto], default: approve }, description: 'Write folder only: when a new secret under it goes live.' }
       responses:
         '200':
           description: Plan.
@@ -3460,9 +3472,10 @@ components:
       required: [action]
       additionalProperties: false
       properties:
-        action: { type: string, enum: [grant, revoke, own_folder, split_profile, same_as, dedupe] }
-        profile: { type: string, description: 'grant and revoke: the profile to edit. own_folder: omit (derived from the agent).' }
-        agent_id: { type: string, description: 'own_folder: the agent whose name derives the folder agents/<name>. split_profile: the agent that would move. same_as: the agent that gets the access.' }
+        action: { type: string, enum: [grant, revoke, own_folder, write_folder, split_profile, same_as, dedupe] }
+        profile: { type: string, description: 'grant and revoke: the profile to edit. own_folder and write_folder: omit (derived from the agent).' }
+        agent_id: { type: string, description: 'own_folder: the agent whose name derives the folder agents/<name>. write_folder: the agent whose profile gets the folder. split_profile: the agent that would move. same_as: the agent that gets the access.' }
+        folder: { type: string, description: 'write_folder only: the folder (no wildcard, no leading or trailing slash, inside a project, never restricted/) where the profile may create, rotate and use secrets. A tier is not accepted.' }
         new_profile: { type: string, description: 'split_profile: the name of the new profile (a copy of the agent''s current one).' }
         source_profile: { type: string, description: 'same_as: the profile whose access the agent gets.' }
         mode: { type: string, enum: [share, copy], description: 'same_as: share follows the source''s secret set (extracted from the source when it holds literal lists); copy takes a snapshot of its effective secret entries, the narrower tier winning.' }
@@ -3475,7 +3488,7 @@ components:
           maxItems: 25
           items: { $ref: '#/components/schemas/AccessTarget' }
         tier: { type: string, enum: [immediate, ask, none], description: 'grant only, and required: no tier is preselected. `revoke` takes none.' }
-        activate: { type: string, enum: [approve, auto], description: 'own_folder: when a new secret goes live (default approve).' }
+        activate: { type: string, enum: [approve, auto], description: 'own_folder and write_folder: when a new secret goes live (default approve).' }
         acknowledge:
           type: array
           description: Flags the operator ticked on the preview. Enforced on apply; a flag the plan did not raise is refused.
@@ -3510,7 +3523,7 @@ components:
         plan_digest: { type: string }
         policy_version: { type: integer }
         policy_sha256: { type: string }
-        action: { type: string, enum: [grant, revoke, own_folder, split_profile, same_as, dedupe] }
+        action: { type: string, enum: [grant, revoke, own_folder, write_folder, split_profile, same_as, dedupe] }
         profile: { type: string }
         diff: { type: array, items: { $ref: '#/components/schemas/PolicyChange' } }
         diff_text: { type: string }
@@ -3561,10 +3574,11 @@ components:
         folder: { type: string, maxLength: 200 }
     AccessRequestCreate:
       type: object
-      required: [paths, reason]
+      required: [reason]
       additionalProperties: false
       properties:
-        paths: { type: array, minItems: 1, maxItems: 10, items: { $ref: '#/components/schemas/AccessRequestPath' } }
+        paths: { type: array, minItems: 1, maxItems: 10, items: { $ref: '#/components/schemas/AccessRequestPath' }, description: 'Required unless write_folder is given.' }
+        write_folder: { type: string, description: 'One folder (no wildcard, no leading or trailing slash, inside a project) where the agent asks to create, rotate and use secrets. Counts as one of the 10 entries. Never a tier or an activation: the operator picks those.' }
         reason: { type: string, minLength: 8, maxLength: 280, description: 'Plain text, shown to the operator as untrusted text. May also be sent in the Reason header.' }
     AccessRequest:
       type: object
@@ -3589,6 +3603,16 @@ components:
         folder: { type: string }
         flags: { type: array, items: { type: string, enum: [missing_path, restricted] }, description: 'Entry-level flags (a folder that is absent or empty, or under restricted/).' }
         resolved: { type: array, items: { $ref: '#/components/schemas/AccessRequestResolved' } }
+    AccessRequestWriteFolder:
+      type: object
+      required: [folder, activate, flags, operator_secrets, agents]
+      properties:
+        folder: { type: string }
+        activate: { type: string, enum: [approve, auto] }
+        flags: { type: array, items: { type: string, enum: [restricted, operator_secrets, overlaps_profile, activation_conflict, already_granted] }, description: Empty means it can be given. }
+        operator_secrets: { type: integer, description: The operator-written or protected secrets already under the folder. }
+        detail: { type: string }
+        agents: { type: array, items: { $ref: '#/components/schemas/AccessAgentRef' }, description: Every agent that shares the profile; the rules belong to the profile. }
     AccessRequestPlan:
       type: object
       required: [plan_digest, request_id, tier, policy_version, policy_sha256, items, grant_paths, approvable]
@@ -3599,6 +3623,7 @@ components:
         policy_version: { type: integer }
         policy_sha256: { type: string }
         items: { type: array, items: { $ref: '#/components/schemas/AccessRequestItem' } }
+        write_folder: { $ref: '#/components/schemas/AccessRequestWriteFolder' }
         grant_paths: { type: array, items: { type: string }, description: The literal secret paths approval would grant. }
         approvable: { type: boolean }
         blocked: { type: string, description: Why nothing can be approved. }
@@ -3618,6 +3643,8 @@ components:
             profile: { type: string }
             origin: { type: string, enum: [enrollment, legacy] }
         paths: { type: array, items: { $ref: '#/components/schemas/AccessRequestPath' } }
+        write_folder: { type: string, description: The folder the agent asked to write to; untrusted text. }
+        write_granted: { type: boolean, description: Set once approval gave the write folder. }
         reason: { type: string, description: Untrusted text written by the agent; render it as text. }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
@@ -3635,6 +3662,7 @@ components:
       additionalProperties: false
       properties:
         tier: { type: string, enum: [ask, immediate] }
+        activate: { type: string, enum: [approve, auto], description: 'Write folder only: when a new secret under it goes live (default approve). Chosen by the operator.' }
         plan_digest: { type: string }
         policy_version: { type: integer }
         policy_sha256: { type: string }

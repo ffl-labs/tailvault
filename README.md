@@ -297,11 +297,11 @@ register a passkey with the setup code from `--init`. Setup needs one; a second 
 (reference files in [`deploy/compose/`](deploy/compose/README.md), [`deploy/systemd/`](deploy/systemd/README.md),
 [`deploy/helm/`](deploy/helm/README.md)).
 
-**5. Let an agent write secrets.** In the console, open **Agents**, pick the agent and choose **Let it
-write in its own folder** on its **Access** section. The dialog previews the change in plain words and
+**5. Let an agent write secrets.** In the console, open **Agents**, pick the agent and choose **Let this agent
+write here** on its **Access** section (its own folder, or any folder you pick). The dialog previews the change in plain words and
 asks for one passkey touch; to let the agent use secrets you already stored, use **Add access** on the
 same section or **Who can use this** on a secret ([operator guide §4](docs/guide/operator.md#4-control-who-can-use-what)).
-(An agent that is refused a secret can also ask you for it; the request waits under **Approvals**.)
+(An agent that is refused a secret can also ask you for it, or ask for a folder to write in; the request waits under **Approvals**.)
 
 The same result as a document, for scripts and review (**Advanced** in the console, or the CLI
 below; every policy write needs the `ETag` of the policy you read as `If-Match`, or `428

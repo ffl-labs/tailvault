@@ -273,7 +273,9 @@ that gets injected. The service points at the secret by path.
 
 1. **Secrets → New secret.** Choose the kind (`api_key`, `password`, `generic`; `db_admin`
    and `ssh_ca` are for leases), a path such as `github/pat-acme`, and paste the value. It is
-   encrypted immediately and never shown again except by an explicit reveal.
+   encrypted immediately and never shown again except by an explicit reveal. If the path is in a
+   folder an agent may write new versions to, the console warns that the agent could replace
+   the secret; it is created either way.
 2. **Policy → Services → New service.** Presets: GitHub, Anthropic, OpenAI, Slack, Cloudflare,
    Stripe, Proxmox API. A preset fills in the upstream, allowed host and injection rule. For
    GitHub that is `Authorization: Bearer {{secret}}` to `https://api.github.com`. Pick the
@@ -403,11 +405,27 @@ What the server enforces, whatever the console does:
 - **Own folder.** **Let it write in its own folder** (`own_folder`) gives an agent `agents/<name>/**` with the enrollment template's rules
   (writes need your approval by default). It is refused when that folder overlaps another profile's
   create, rotate or use paths, because agent names are not unique.
+- **Write folder.** **Let this agent write here** is one picker for both: the agent's own folder (the first choice), a folder picked
+  from the secrets tree, or a folder typed in. One passkey touch sets create, rotate and use for `<folder>/**` together, with the
+  enrollment template's defaults, and you choose when new versions go live: after you approve them (the default) or at once. The
+  preview says it in words and names **every** agent that shares the profile, because rules belong to the profile, not to one agent.
+  It is refused (`400`, naming the field) when the folder is `restricted/` or under it, is a whole project, has a wildcard, overlaps
+  another profile's create, rotate or use paths, or already holds secrets written by an operator or protected: a rotate rule lets an
+  agent put a new version on any existing secret, so those must be moved out first (the message gives the count, never a path or
+  value). The profile keeps one activation setting per rule: a profile that already writes elsewhere with the other activation is
+  refused with a message to change it in the policy editor. Activation is never chosen by the agent. Use does not widen: it releases
+  only agent-written secrets, not operator ones. The raw create, rotate and use lists stay available in the policy editor.
+  The guard runs when access is granted. A secret an operator creates, imports (including an encrypted folder transfer) or moves into
+  such a folder later would be rotatable by the agent, so **create** and **import** still succeed and say so in a warning that names
+  the profile, and **move** is refused, as it is for any move that changes who can rotate a secret. Keep operator secrets out of
+  folders an agent writes to unless you want the agent to replace them.
 - **Audit.** `access.change` (action, profile, tier, counts, flags, digest prefix, never a value), then
   `policy.apply`. Both are written before the policy changes; if the audit write fails, nothing changes.
+  For a write folder the event also carries the folder, the agent and the activation.
 
 The API behind the dialogs is `POST /v1/access/changes/preview` and `POST /v1/access/changes/apply`
-with a small typed intent (`grant`, `revoke`, `own_folder`, `same_as`, `dedupe`, `split_profile`).
+with a small typed intent (`grant`, `revoke`, `own_folder`, `write_folder`, `same_as`, `dedupe`, `split_profile`).
+A `write_folder` intent is `{action, agent_id, folder, activate?}`; a tier in it is refused.
 Apply takes the same intent plus the `plan_digest` from the preview.
 
 ### Same access as…
@@ -485,6 +503,15 @@ choose the tier (*Ask me each time* is preselected), read the plan, and **Approv
   approved: deny it and ask for fewer, or grant the folder yourself.
 - **The agent cannot pick the tier**, and cannot acknowledge a guardrail for you. The same
   acknowledgements as a grant are needed, checked against the plan.
+- **Write folder requests.** An agent may also ask for one folder where it may create, rotate and use secrets:
+  `tailvault access request --write-folder team/builds --reason "..."` (alone, or with paths; it counts as one of the 10 entries;
+  no wildcard, a folder inside a project). The card gets a second block, **Wants to write here**, with the folder, every agent that
+  shares the profile and the same checks as the picker: `restricted/`, operator-written or protected secrets already under it (the
+  count), an overlap with another profile, a different activation than the profile already has. A flagged folder is left out and the
+  rest of the request can still be approved. You choose the activation (new versions go live after you approve them, by default);
+  the agent cannot. Approval applies the folder and any grants as one policy version with one passkey touch. Filing is shape-only
+  as for paths, so the answer does not tell the agent whether the folder exists or conflicts. An older server answers `400` to the
+  new field, and the CLI says so.
 - **Limits.** An agent may have 3 requests waiting and 20 in an hour; over that it gets
   `rate_limited` with `retry_after_s`. An identical request while one is pending is the same request.
   Requests expire after 15 minutes (`access.request.expire`) and are kept for a week. Denying
@@ -1117,15 +1144,16 @@ old kit until they are deleted.
 ## 12. Let agents create and rotate secrets
 
 Agents have no write access until a profile has a `secrets` rule (deny by default). The quickest
-way to give one is **Let it write in its own folder** on the agent's **Access** section (`action:
-"own_folder"` in [§4](#grant-and-remove)): it grants `agents/<name>/**` with the enrollment template's rules, writes
+way to give one is **Let this agent write here** on the agent's **Access** section (`action:
+"own_folder"` or `"write_folder"` in [§4](#grant-and-remove)): it grants create, rotate and use on the chosen folder (by default
+`agents/<name>/**`) with the enrollment template's rules, writes
 waiting for your approval unless you choose otherwise, and previews the result before one passkey
 touch. For anything else, the rules below are policy YAML; apply them in the Advanced editor or with
 `tailvault policy apply` ([Appendix A](#appendix-a-policy-as-yaml-advanced)).
 
-An **access request** ([§4](#access-requests-from-agents)) only ever grants *using* operator secrets.
-It never grants a write: a refused create or rotate (`path_not_allowed`, `not_granted`) is fixed by
-you changing the `secrets` rule, and the agent should tell you so rather than file a request.
+An **access request** ([§4](#access-requests-from-agents)) grants *using* operator secrets, and, when the
+agent asks with `--write-folder`, one write folder that you review and activate as in §4. A refused create or rotate elsewhere
+(`path_not_allowed`, `not_granted`) is fixed by you changing the `secrets` rule; the agent can ask for a write folder or tell you.
 Policy writes follow the same precondition rules as every other policy change: a missing `If-Match` is
 `428 precondition_required` and a stale one is `409 conflict`.
 

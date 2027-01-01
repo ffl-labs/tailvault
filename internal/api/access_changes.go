@@ -42,6 +42,7 @@ const (
 	ActionGrant        = "grant"
 	ActionRevoke       = "revoke"
 	ActionOwnFolder    = "own_folder"
+	ActionWriteFolder  = "write_folder"  // the agent's profile may create, rotate and use secrets under one chosen folder
 	ActionSplitProfile = "split_profile" // plan shape only; the store side is C4b
 	ActionSameAs       = "same_as"       // C8: an existing agent gets the access of profile Z (share or copy)
 	ActionDedupe       = "dedupe"        // C8: common lists of two or more profiles move into one secret set
@@ -83,8 +84,13 @@ type AccessIntent struct {
 	AgentID string         `json:"agent_id,omitempty"`
 	Targets []AccessTarget `json:"targets,omitempty"`
 	Tier    string         `json:"tier,omitempty"`
-	// Activate (own_folder): when a new secret goes live, approve (default) | auto.
+	// Activate (own_folder, write_folder): when a new secret goes live, approve (default) | auto.
 	Activate string `json:"activate,omitempty"`
+	// Folder (write_folder): the folder the agent's profile may write to, with no wildcard.
+	Folder string `json:"folder,omitempty"`
+	// alsoWrite is set only by the access-request plan: the grant it builds also carries a
+	// write folder, so both land in one policy version. Never decoded from a request.
+	alsoWrite *folderWrite
 	// NewProfile (split_profile): the name of the profile the agent would move to.
 	NewProfile string `json:"new_profile,omitempty"`
 	// SourceProfile (same_as): the profile Z whose access the agent gets.
@@ -211,9 +217,15 @@ func badField(field, msg string) error {
 // normalizeIntent validates an intent's shape (no policy or store involved).
 func normalizeIntent(in AccessIntent) (AccessIntent, error) {
 	switch in.Action {
-	case ActionGrant, ActionRevoke, ActionOwnFolder, ActionSplitProfile, ActionSameAs, ActionDedupe:
+	case ActionGrant, ActionRevoke, ActionOwnFolder, ActionWriteFolder, ActionSplitProfile, ActionSameAs, ActionDedupe:
 	default:
-		return in, badField("action", "action must be grant, revoke, own_folder, split_profile, same_as or dedupe")
+		return in, badField("action", "action must be grant, revoke, own_folder, write_folder, split_profile, same_as or dedupe")
+	}
+	if in.Folder != "" && in.Action != ActionWriteFolder {
+		return in, badField("folder", "folder belongs to write_folder")
+	}
+	if in.Action == ActionWriteFolder {
+		return normalizeWriteFolder(in)
 	}
 	if in.Action == ActionSameAs || in.Action == ActionDedupe {
 		return normalizeSecretSetIntent(in)
@@ -296,6 +308,45 @@ func normalizeIntent(in AccessIntent) (AccessIntent, error) {
 		seen[t.Kind+":"+t.Path] = true
 	}
 	return in, nil
+}
+
+// normalizeWriteFolder validates the shape of a write_folder intent. The tier is
+// not an input: a folder is written by create, rotate and use together.
+func normalizeWriteFolder(in AccessIntent) (AccessIntent, error) {
+	if in.AgentID == "" {
+		return in, badField("agent_id", "write_folder needs the agent that gets the folder")
+	}
+	if in.Tier != "" {
+		return in, badField("tier", "write_folder takes no tier")
+	}
+	if len(in.Targets) > 0 || in.SourceProfile != "" || in.Mode != "" || len(in.Include) > 0 || in.SetName != "" || len(in.Profiles) > 0 || in.NewProfile != "" {
+		return in, badField("targets", "write_folder takes an agent, a folder and an activation only")
+	}
+	if err := checkWriteFolder(in.Folder, "folder"); err != nil {
+		return in, err
+	}
+	switch in.Activate {
+	case "":
+		in.Activate = contract.ActivateApprove
+	case contract.ActivateApprove, contract.ActivateAuto:
+	default:
+		return in, badField("activate", "activate must be approve or auto")
+	}
+	return in, nil
+}
+
+// checkWriteFolder is the lexical rule for a folder that an agent may write to.
+func checkWriteFolder(folder, field string) error {
+	if !validAccessPath(folder) {
+		return badField(field, "the folder must be a plain path (no wildcards, no leading or trailing slash)")
+	}
+	if strings.Split(folder, "/")[0] == "restricted" {
+		return badField(field, "restricted/ is never written by an agent")
+	}
+	if len(strings.Split(folder, "/")) < 2 {
+		return badField(field, "name a folder inside a project; a whole project cannot be given")
+	}
+	return nil
 }
 
 var profileNameRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
@@ -501,7 +552,7 @@ func (s *Server) resolveAccessChange(r *http.Request, in AccessIntent, st policy
 
 	profile := in.Profile
 	var agentName string
-	if in.Action == ActionOwnFolder {
+	if in.Action == ActionOwnFolder || in.Action == ActionWriteFolder {
 		ag, err := s.cfg.Store.GetAgent(ctx, in.AgentID)
 		if err != nil {
 			return nil, storeErr(err, "agent")
@@ -529,6 +580,13 @@ func (s *Server) resolveAccessChange(r *http.Request, in AccessIntent, st policy
 	autoActivate := false
 
 	switch in.Action {
+	case ActionWriteFolder:
+		fw := folderWrite{folder: in.Folder, activate: in.Activate}
+		if err := editWriteFolder(st.pol, snap, profile, fw, &nspec.Secrets); err != nil {
+			return nil, err
+		}
+		autoActivate = in.Activate == contract.ActivateAuto
+		notes = append(notes, writeFolderNote(snap, profile, in.Folder))
 	case ActionOwnFolder:
 		ns, err := enrollment.Namespace(agentName)
 		if err != nil {
@@ -543,6 +601,13 @@ func (s *Server) resolveAccessChange(r *http.Request, in AccessIntent, st policy
 		autoActivate = in.Activate == contract.ActivateAuto
 		notes = append(notes, "The folder "+ns+"/ is writable and usable by every agent of profile "+profile+".")
 	default:
+		if fw := in.alsoWrite; fw != nil {
+			if err := editWriteFolder(st.pol, snap, profile, *fw, &nspec.Secrets); err != nil {
+				return nil, err
+			}
+			autoActivate = fw.activate == contract.ActivateAuto
+			notes = append(notes, writeFolderNote(snap, profile, fw.folder))
+		}
 		for i, t := range in.Targets {
 			if t.Kind != "secret" {
 				continue
@@ -693,6 +758,19 @@ func secretRulesChanged(a, b contract.SecretRules) bool {
 // disturbing the profile's other rules. Activation is one setting per rule, so a
 // profile that already writes elsewhere under a different activation is refused.
 func applyOwnFolder(r *contract.SecretRules, ns, activate string) error {
+	return applyWriteFolder(r, ns, activate)
+}
+
+// folderWrite is a folder an agent's profile gets create, rotate and use on, with
+// the activation the operator chose.
+type folderWrite struct {
+	folder, activate string
+}
+
+// applyWriteFolder merges the folder rules for folder into r without disturbing
+// the profile's other rules. Activation is one setting per rule, so a profile
+// that already writes elsewhere under a different activation is refused.
+func applyWriteFolder(r *contract.SecretRules, ns, activate string) error {
 	tpl := enrollment.NamespaceRules(ns)
 	g := ns + "/**"
 	for _, w := range []struct {
@@ -879,15 +957,19 @@ func (s *Server) applyAccessChange(w http.ResponseWriter, r *http.Request) {
 	// Audit first, fail closed: no log, no change. (applyPolicyDoc audits policy.apply itself.)
 	ack := slices.Clone(in.Acknowledge)
 	slices.Sort(ack)
+	auditMeta := map[string]any{
+		"action": in.Action, "profile": res.plan.Profile, "tier": in.Tier, "targets": len(in.Targets),
+		"plan_digest": res.plan.PlanDigest[:16], "policy_version": st.doc.Version,
+		"flags": res.plan.Flags, "acknowledged": ack, "newly_usable": res.reachCount,
+		"profiles": res.plan.Affects.Profiles, "mode": in.Mode, "source_profile": in.SourceProfile, "set_name": in.SetName,
+	}
+	if in.Action == ActionWriteFolder {
+		auditMeta["folder"], auditMeta["agent_id"], auditMeta["activate"] = in.Folder, in.AgentID, in.Activate
+	}
 	if _, err := s.cfg.Audit.Append(r.Context(), contract.Event{
 		TS: s.clock.Now().UTC(), ActorType: contract.ActorOperator, ActorID: op.OperatorID, NodeID: op.NodeID,
 		Action: "access.change", Target: "profile " + res.plan.Profile, Decision: "allow",
-		Meta: map[string]any{
-			"action": in.Action, "profile": res.plan.Profile, "tier": in.Tier, "targets": len(in.Targets),
-			"plan_digest": res.plan.PlanDigest[:16], "policy_version": st.doc.Version,
-			"flags": res.plan.Flags, "acknowledged": ack, "newly_usable": res.reachCount,
-			"profiles": res.plan.Affects.Profiles, "mode": in.Mode, "source_profile": in.SourceProfile, "set_name": in.SetName,
-		},
+		Meta: auditMeta,
 	}); err != nil {
 		fail(w, contract.NewProblem(contract.CodeInternal, "audit log unavailable; policy not changed"))
 		return
@@ -917,6 +999,12 @@ func (s *Server) applyAccessChange(w http.ResponseWriter, r *http.Request) {
 // can overlap another profile's rules. Handing one profile another's folder
 // (create, rotate, use) is never a side effect of an intent: refuse, name the rule.
 func ownFolderConflict(pol contract.Policy, profile, ns string) error {
+	return folderConflict(pol, profile, ns, "agent_id", "(another agent chose the same name); rename the agent or edit the profile paths in the policy editor")
+}
+
+// folderConflict is ownFolderConflict for any folder; field names the input the message is about
+// and tail finishes the sentence.
+func folderConflict(pol contract.Policy, profile, ns, field, tail string) error {
 	for _, other := range slices.Sorted(maps.Keys(pol.Profiles)) {
 		if other == profile {
 			continue
@@ -924,9 +1012,52 @@ func ownFolderConflict(pol contract.Policy, profile, ns string) error {
 		osr := pol.Profiles[other].Secrets
 		for _, g := range slices.Concat(osr.Create.Paths, osr.Rotate.Paths, osr.Use.Paths) {
 			if policy.PathsOverlap(g, ns+"/**") {
-				return badField("agent_id", "the folder "+ns+"/ overlaps "+g+" in profile "+other+" (another agent chose the same name); rename the agent or edit the profile paths in the policy editor")
+				return badField(field, "the folder "+ns+"/ overlaps "+g+" in profile "+other+" "+tail)
 			}
 		}
 	}
 	return nil
+}
+
+// operatorSecretsUnder counts the secrets at or below folder that an agent must not be able to
+// overwrite: written by an operator (or imported) or protected. A rotate rule puts a new
+// version on any existing secret, whoever wrote it.
+func operatorSecretsUnder(snap *accessSnapshot, folder string) int {
+	n := 0
+	for p, m := range snap.metas {
+		if strings.HasPrefix(p, folder+"/") && (m.Origin != contract.OriginAgent || snap.protected.Covers(p)) {
+			n++
+		}
+	}
+	return n
+}
+
+// editWriteFolder adds the folder rules to rules (the profile's copy) after the guards that a
+// chosen folder needs and a fresh agent namespace does not: it may already hold secrets.
+func editWriteFolder(pol contract.Policy, snap *accessSnapshot, profile string, fw folderWrite, rules *contract.SecretRules) error {
+	if err := checkWriteFolder(fw.folder, "folder"); err != nil {
+		return err
+	}
+	if n := operatorSecretsUnder(snap, fw.folder); n > 0 {
+		return badField("folder", strconv.Itoa(n)+" secret(s) under "+fw.folder+"/ were written by an operator or are protected; "+
+			"a rotate rule would let an agent replace them. Move them out of this folder first, or pick another folder")
+	}
+	if err := applyWriteFolder(rules, fw.folder, fw.activate); err != nil {
+		return err
+	}
+	return folderConflict(pol, profile, fw.folder, "folder", "(it is in use there); edit the profile paths in the policy editor")
+}
+
+// writeFolderNote says in plain words who gets the folder: rules belong to the profile, so
+// every agent that shares it.
+func writeFolderNote(snap *accessSnapshot, profile, folder string) string {
+	names := []string{}
+	for _, a := range snap.agentsOf(profile) {
+		names = append(names, a.Name)
+	}
+	who := "every agent of profile " + profile
+	if len(names) > 0 {
+		who += " (" + strings.Join(names, ", ") + ")"
+	}
+	return "The folder " + folder + "/ is writable and usable by " + who + "."
 }

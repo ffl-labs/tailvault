@@ -45,8 +45,11 @@ type AccessRequestPath struct {
 
 // AccessRequestCreate is POST /v1/agent/access-requests.
 type AccessRequestCreate struct {
-	Paths  []AccessRequestPath `json:"paths"`
-	Reason string              `json:"reason"`
+	Paths []AccessRequestPath `json:"paths,omitempty"`
+	// WriteFolder asks for one folder (no wildcard) where the agent may create,
+	// rotate and use secrets. It counts as one of the AccessRequestMaxPaths entries.
+	WriteFolder string `json:"write_folder,omitempty"`
+	Reason      string `json:"reason"`
 }
 
 // AccessRequestRecord is the stored request. It is immutable except for the
@@ -59,10 +62,13 @@ type AccessRequestRecord struct {
 	Profile   string              `json:"profile"`    // the agent's profile when it filed
 	Paths     []AccessRequestPath `json:"paths"`      // canonical: sorted, no duplicates
 	PathsKey  string              `json:"paths_key"`
-	Reason    string              `json:"reason"` // untrusted text, never markup
-	CreatedAt time.Time           `json:"created_at"`
-	ExpiresAt time.Time           `json:"expires_at"`
-	UpdatedAt time.Time           `json:"updated_at"`
+	// WriteFolder is the folder the agent asked to write to, if any. Records stored
+	// before the field existed decode without it.
+	WriteFolder string    `json:"write_folder,omitempty"`
+	Reason      string    `json:"reason"` // untrusted text, never markup
+	CreatedAt   time.Time `json:"created_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 
 	// Decision (set once, by compare-and-set on status = pending).
 	DecidedBy      string     `json:"decided_by,omitempty"`
@@ -70,6 +76,7 @@ type AccessRequestRecord struct {
 	RejectReason   string     `json:"reject_reason,omitempty"`
 	Tier           string     `json:"tier,omitempty"`
 	Granted        []string   `json:"granted,omitempty"` // the literal paths approval granted
+	WriteGranted   bool       `json:"write_granted,omitempty"`
 	AppliedDigest  string     `json:"applied_digest,omitempty"`
 	AppliedVersion int        `json:"applied_policy_version,omitempty"`
 	AppliedSHA256  string     `json:"applied_policy_sha256,omitempty"`
@@ -105,4 +112,15 @@ func CanonicalAccessPaths(in []AccessRequestPath) ([]AccessRequestPath, string) 
 		h.Write([]byte(p.Path + "\x00" + p.Folder + "\x01"))
 	}
 	return out, hex.EncodeToString(h.Sum(nil))
+}
+
+// AccessRequestKey is the identity of a whole request: the set of paths and the
+// write folder. An identical re-request has the same key. Without a write folder
+// it equals the paths key, so keys of existing requests do not change.
+func AccessRequestKey(pathsKey, writeFolder string) string {
+	if writeFolder == "" {
+		return pathsKey
+	}
+	sum := sha256.Sum256([]byte(pathsKey + "\x02" + writeFolder))
+	return hex.EncodeToString(sum[:])
 }

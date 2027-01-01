@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -467,6 +468,17 @@ func (s *Server) transferState(ctx context.Context, store contract.Store, now ti
 	return st, nil
 }
 
+// agentWritableWarning is the one sentence for imported or transferred secrets that arrive where an
+// agent's rotate rule reaches them; first names one path so the operator can look.
+func agentWritableWarning(n int, first string) string {
+	who := "secret"
+	if n != 1 {
+		who = strconv.Itoa(n) + " secrets"
+	}
+	return "an agent could replace " + who + " here (first: " + first + "): it lands in a folder where an agent may write new versions. " +
+		"Keep it there only if that is intended; otherwise choose a folder no agent can write to"
+}
+
 // transferPlan validates the batch against the destination's state. It never
 // reads a value.
 func (s *Server) transferPlan(req SecretImportBatchRequest, st transferState) (items []ImportBatchItem, problems []secretmove.Problem, already bool) {
@@ -721,6 +733,16 @@ func (s *Server) importBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if res.OK && !already {
 		res.PlanDigest = transferDigest(req, items, st.policy)
+		pol := s.cfg.Policy.Current()
+		var landing []string
+		for _, it := range items {
+			if detail := policy.OperatorLanding(pol, it.To); detail != "" {
+				landing = append(landing, it.To)
+			}
+		}
+		if len(landing) > 0 {
+			res.Warnings = append(res.Warnings, agentWritableWarning(len(landing), landing[0]))
+		}
 		for _, it := range items {
 			if it.Access.ReferencedBy != "" || len(it.Access.Use) > 0 || len(it.Access.Rotate) > 0 {
 				res.Warnings = append(res.Warnings, "rules that already exist here apply to some of these paths as soon as they arrive; see the access lines")

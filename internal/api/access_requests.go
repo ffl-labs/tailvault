@@ -55,6 +55,10 @@ const (
 	reqFlagUngrantKnd = "ungrantable_kind"
 	reqFlagRestricted = "restricted"
 	reqFlagGranted    = "already_granted"
+	// Flags of a requested write folder.
+	reqFlagOperatorSecrets = "operator_secrets"    // operator-written or protected secrets already sit under it
+	reqFlagOverlap         = "overlaps_profile"    // another profile creates, rotates or uses there
+	reqFlagActivation      = "activation_conflict" // the profile already writes elsewhere with the other activation
 )
 
 const (
@@ -94,6 +98,20 @@ type AccessRequestItem struct {
 	Resolved []AccessRequestResolved `json:"resolved"`
 }
 
+// AccessRequestWriteFolder is the "wants to write here" block of a plan: the
+// requested folder and what the vault says about it. An empty Flags list means it
+// can be given. Operators only; the agent never sees it.
+type AccessRequestWriteFolder struct {
+	Folder   string   `json:"folder"`
+	Activate string   `json:"activate"`
+	Flags    []string `json:"flags"`
+	// OperatorSecrets counts the operator-written or protected secrets under the folder.
+	OperatorSecrets int    `json:"operator_secrets"`
+	Detail          string `json:"detail,omitempty"`
+	// Agents are every agent that shares the profile: the rules belong to the profile.
+	Agents []AccessAgentRef `json:"agents"`
+}
+
 // AccessRequestPlan is what approval would do at one tier. Computed by the
 // server; the console renders it and computes nothing.
 type AccessRequestPlan struct {
@@ -103,6 +121,8 @@ type AccessRequestPlan struct {
 	PolicyVersion int                 `json:"policy_version"`
 	PolicySHA256  string              `json:"policy_sha256"`
 	Items         []AccessRequestItem `json:"items"`
+	// WriteFolder is present when the request asked for a write folder.
+	WriteFolder *AccessRequestWriteFolder `json:"write_folder,omitempty"`
 	// GrantPaths are the literal secret paths approval would grant.
 	GrantPaths []string `json:"grant_paths"`
 	Approvable bool     `json:"approvable"`
@@ -114,17 +134,20 @@ type AccessRequestPlan struct {
 
 // AccessRequestAdminView is one request in the operator inbox.
 type AccessRequestAdminView struct {
-	ID        string                       `json:"id"`
-	Status    contract.AccessRequestStatus `json:"status"`
-	Agent     AccessRequestAgent           `json:"agent"`
-	Paths     []contract.AccessRequestPath `json:"paths"`
-	Reason    string                       `json:"reason"` // untrusted: render as text
-	CreatedAt time.Time                    `json:"created_at"`
-	ExpiresAt time.Time                    `json:"expires_at"`
-	DecidedBy string                       `json:"decided_by,omitempty"`
-	DecidedAt *time.Time                   `json:"decided_at,omitempty"`
-	Tier      string                       `json:"tier,omitempty"`
-	Granted   []string                     `json:"granted,omitempty"`
+	ID     string                       `json:"id"`
+	Status contract.AccessRequestStatus `json:"status"`
+	Agent  AccessRequestAgent           `json:"agent"`
+	Paths  []contract.AccessRequestPath `json:"paths"`
+	// WriteFolder is the folder the agent asked to write to; WriteGranted is set once approval gave it.
+	WriteFolder  string     `json:"write_folder,omitempty"`
+	WriteGranted bool       `json:"write_granted,omitempty"`
+	Reason       string     `json:"reason"` // untrusted: render as text
+	CreatedAt    time.Time  `json:"created_at"`
+	ExpiresAt    time.Time  `json:"expires_at"`
+	DecidedBy    string     `json:"decided_by,omitempty"`
+	DecidedAt    *time.Time `json:"decided_at,omitempty"`
+	Tier         string     `json:"tier,omitempty"`
+	Granted      []string   `json:"granted,omitempty"`
 	// RejectReason is the operator's note; AppliedVersion the policy version approval wrote.
 	RejectReason   string             `json:"reject_reason,omitempty"`
 	AppliedVersion int                `json:"applied_policy_version,omitempty"`
@@ -134,7 +157,9 @@ type AccessRequestAdminView struct {
 
 // AccessRequestApproval is the body of POST /v1/access/requests/{id}/approve.
 type AccessRequestApproval struct {
-	Tier          string   `json:"tier"`
+	Tier string `json:"tier"`
+	// Activate (write folder): approve (default) | auto. The operator's choice, never the agent's.
+	Activate      string   `json:"activate,omitempty"`
 	PlanDigest    string   `json:"plan_digest"`
 	PolicyVersion int      `json:"policy_version"`
 	PolicySHA256  string   `json:"policy_sha256"`
@@ -179,9 +204,21 @@ func plainText(v string, max int) bool {
 // validateAccessPaths is the whole of the filing endpoint's path check, and it
 // is lexical: grammar, two literal segments, no glob. It must stay free of any
 // lookup (§8.2).
-func validateAccessPaths(in []contract.AccessRequestPath) error {
-	if n := len(in); n == 0 || n > contract.AccessRequestMaxPaths {
-		return badField("paths", "name between 1 and "+strconv.Itoa(contract.AccessRequestMaxPaths)+" paths")
+func validateAccessPaths(in []contract.AccessRequestPath, writeFolder string) error {
+	entries := len(in)
+	if writeFolder != "" {
+		entries++
+	}
+	if entries == 0 || entries > contract.AccessRequestMaxPaths {
+		return badField("paths", "name between 1 and "+strconv.Itoa(contract.AccessRequestMaxPaths)+" paths (a write folder counts as one)")
+	}
+	if writeFolder != "" {
+		if !validAccessPath(writeFolder) {
+			return badField("write_folder", "must be an exact folder (letters, digits, - _ . and /; no wildcards, no leading or trailing slash)")
+		}
+		if len(strings.Split(writeFolder, "/")) < 2 {
+			return badField("write_folder", "name a folder inside a project")
+		}
 	}
 	for i, e := range in {
 		f := "paths[" + strconv.Itoa(i) + "]"
@@ -251,11 +288,12 @@ func (s *Server) createAccessRequest(w http.ResponseWriter, r *http.Request) {
 		fail(w, badField("reason", "reason is required: plain text of "+strconv.Itoa(contract.AccessRequestMinReason)+" to "+strconv.Itoa(contract.AccessRequestMaxReason)+" characters"))
 		return
 	}
-	if err := validateAccessPaths(req.Paths); err != nil {
+	if err := validateAccessPaths(req.Paths, req.WriteFolder); err != nil {
 		fail(w, err)
 		return
 	}
 	paths, key := contract.CanonicalAccessPaths(req.Paths)
+	key = contract.AccessRequestKey(key, req.WriteFolder)
 	ctx := r.Context()
 
 	s.acc.mu.Lock()
@@ -304,11 +342,15 @@ func (s *Server) createAccessRequest(w http.ResponseWriter, r *http.Request) {
 		name = ag.Name
 	}
 	rec := contract.AccessRequestRecord{ID: newID("acr"), Status: contract.EnrollPending, AgentID: c.AgentID, AgentName: name, Profile: c.Profile,
-		Paths: paths, PathsKey: key, Reason: req.Reason, CreatedAt: now, ExpiresAt: now.Add(contract.AccessRequestTTL), UpdatedAt: now}
+		Paths: paths, PathsKey: key, WriteFolder: req.WriteFolder, Reason: req.Reason, CreatedAt: now, ExpiresAt: now.Add(contract.AccessRequestTTL), UpdatedAt: now}
+	entries := len(paths)
+	if req.WriteFolder != "" {
+		entries++
+	}
 	// Audit first, fail closed: no log, no request.
 	if _, err := s.cfg.Audit.Append(ctx, contract.Event{TS: now, ActorType: contract.ActorAgent, ActorID: c.AgentID, NodeID: c.NodeID,
 		Action: "access.request.create", Target: rec.ID, Decision: "pending",
-		Meta: map[string]any{"request_id": rec.ID, "entries": len(paths), "profile": c.Profile}}); err != nil {
+		Meta: map[string]any{"request_id": rec.ID, "entries": entries, "profile": c.Profile}}); err != nil {
 		fail(w, contract.NewProblem(contract.CodeInternal, "audit log unavailable; nothing was changed"))
 		return
 	}
@@ -317,7 +359,7 @@ func (s *Server) createAccessRequest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.cfg.OnAccessRequest != nil { // after the record is stored; delivery is asynchronous
-		s.cfg.OnAccessRequest(rec.AgentID, rec.AgentName, c.NodeID, len(rec.Paths), rec.ExpiresAt, rec.Reason)
+		s.cfg.OnAccessRequest(rec.AgentID, rec.AgentName, c.NodeID, entries, rec.ExpiresAt, rec.Reason)
 	}
 	writeAccessRequestAccepted(w, s.agentAccessView(rec))
 }
@@ -352,7 +394,8 @@ func (s *Server) getAgentAccessRequest(w http.ResponseWriter, r *http.Request) {
 // ---- operator side ----
 
 func (s *Server) adminAccessView(ctx context.Context, rec contract.AccessRequestRecord) AccessRequestAdminView {
-	v := AccessRequestAdminView{ID: rec.ID, Status: s.effectiveStatus(rec), Paths: rec.Paths, Reason: rec.Reason, CreatedAt: rec.CreatedAt.UTC(),
+	v := AccessRequestAdminView{ID: rec.ID, Status: s.effectiveStatus(rec), Paths: rec.Paths, WriteFolder: rec.WriteFolder, WriteGranted: rec.WriteGranted,
+		Reason: rec.Reason, CreatedAt: rec.CreatedAt.UTC(),
 		ExpiresAt: rec.ExpiresAt.UTC(), DecidedBy: rec.DecidedBy, DecidedAt: rec.DecidedAt, Tier: rec.Tier, Granted: rec.Granted,
 		RejectReason: rec.RejectReason, AppliedVersion: rec.AppliedVersion,
 		Agent: AccessRequestAgent{ID: rec.AgentID, Name: rec.AgentName, Profile: rec.Profile}}
@@ -393,7 +436,7 @@ func (s *Server) listAccessRequests(w http.ResponseWriter, r *http.Request) {
 			planned++
 			if serr != nil {
 				v.PlanError = problemDetail(serr)
-			} else if pl, err := s.planAccessRequest(r, rec, tierAsk, st); err != nil {
+			} else if pl, err := s.planAccessRequest(r, rec, tierAsk, "", st); err != nil {
 				v.PlanError = problemDetail(err)
 			} else {
 				v.Plan = &pl.plan
@@ -433,7 +476,7 @@ func (s *Server) getAccessRequest(w http.ResponseWriter, r *http.Request) {
 	if v.Status == contract.EnrollPending {
 		if st, err := s.loadPolicyState(r.Context()); err != nil {
 			v.PlanError = problemDetail(err)
-		} else if pl, err := s.planAccessRequest(r, rec, tierAsk, st); err != nil {
+		} else if pl, err := s.planAccessRequest(r, rec, tierAsk, "", st); err != nil {
 			v.PlanError = problemDetail(err)
 		} else {
 			v.Plan = &pl.plan
@@ -465,7 +508,7 @@ func (s *Server) previewAccessRequest(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	pl, err := s.planAccessRequest(r, rec, tier, st)
+	pl, err := s.planAccessRequest(r, rec, tier, r.URL.Query().Get("activate"), st)
 	if err != nil {
 		fail(w, err)
 		return
@@ -483,9 +526,16 @@ type accessReqPlanned struct {
 // planAccessRequest resolves the request against the active policy: each
 // entry is looked up, flagged and, when nothing flags it, turned into one
 // target of a `grant` intent that the C4 resolver plans. Pure: nothing is written.
-func (s *Server) planAccessRequest(r *http.Request, rec contract.AccessRequestRecord, tier string, st policyState) (*accessReqPlanned, error) {
+func (s *Server) planAccessRequest(r *http.Request, rec contract.AccessRequestRecord, tier, activate string, st policyState) (*accessReqPlanned, error) {
 	if tier != tierAsk && tier != tierImmediate {
 		return nil, badField("tier", "tier must be ask or immediate")
+	}
+	switch activate {
+	case "":
+		activate = contract.ActivateApprove
+	case contract.ActivateApprove, contract.ActivateAuto:
+	default:
+		return nil, badField("activate", "activate must be approve or auto")
 	}
 	if !st.exists {
 		return nil, contract.NewProblem(contract.CodeNotFound, "no policy is loaded; apply a policy first")
@@ -577,9 +627,13 @@ func (s *Server) planAccessRequest(r *http.Request, rec contract.AccessRequestRe
 	}
 	pl := &accessReqPlanned{plan: AccessRequestPlan{RequestID: rec.ID, Tier: tier, PolicyVersion: st.doc.Version, PolicySHA256: st.doc.SHA256,
 		Items: items, GrantPaths: grant}}
+	var fw *folderWrite
+	if rec.WriteFolder != "" {
+		pl.plan.WriteFolder, fw = s.planWriteFolder(st.pol, snap, profile, rec.WriteFolder, activate)
+	}
 	switch {
-	case len(grant) == 0:
-		pl.plan.Blocked = "nothing requested can be granted: every path is missing, restricted, an ssh_ca or db_admin secret, or already granted at this tier; reject the request"
+	case len(grant) == 0 && fw == nil:
+		pl.plan.Blocked = "nothing requested can be granted: every path is missing, restricted, an ssh_ca or db_admin secret, or already granted at this tier, and the write folder (if any) is refused or already in place; reject the request"
 	case len(grant) > maxIntentTargets:
 		pl.plan.Blocked = "the request expands to " + strconv.Itoa(len(grant)) + " secrets (the limit is " + strconv.Itoa(maxIntentTargets) + "); reject it and ask the agent for fewer, or grant a folder in the access editor"
 	}
@@ -587,11 +641,18 @@ func (s *Server) planAccessRequest(r *http.Request, rec contract.AccessRequestRe
 		pl.plan.PlanDigest = requestPlanDigest(rec, tier, "")
 		return pl, nil
 	}
-	targets := make([]AccessTarget, 0, len(grant))
-	for _, p := range grant {
-		targets = append(targets, AccessTarget{Path: p, Kind: "secret"})
+	if len(grant) > 0 {
+		targets := make([]AccessTarget, 0, len(grant))
+		for _, p := range grant {
+			targets = append(targets, AccessTarget{Path: p, Kind: "secret"})
+		}
+		pl.intent, err = normalizeIntent(AccessIntent{Action: ActionGrant, Profile: profile, Tier: tier, Targets: targets})
+		if err == nil {
+			pl.intent.alsoWrite = fw // the write folder rides in the same policy version
+		}
+	} else {
+		pl.intent, err = normalizeIntent(AccessIntent{Action: ActionWriteFolder, AgentID: rec.AgentID, Folder: fw.folder, Activate: fw.activate})
 	}
-	pl.intent, err = normalizeIntent(AccessIntent{Action: ActionGrant, Profile: profile, Tier: tier, Targets: targets})
 	if err != nil {
 		return nil, err
 	}
@@ -603,6 +664,37 @@ func (s *Server) planAccessRequest(r *http.Request, rec contract.AccessRequestRe
 	pl.plan.Approvable = true
 	pl.plan.PlanDigest = requestPlanDigest(rec, tier, change.PlanDigest)
 	return pl, nil
+}
+
+// planWriteFolder looks the requested write folder up against the vault and the
+// active policy. It returns the block the operator sees and, when nothing flags the
+// folder, the rule change approval would make (nil otherwise).
+func (s *Server) planWriteFolder(pol contract.Policy, snap *accessSnapshot, profile, folder, activate string) (*AccessRequestWriteFolder, *folderWrite) {
+	wf := &AccessRequestWriteFolder{Folder: folder, Activate: activate, Flags: []string{}, Agents: snap.agentsOf(profile)}
+	if strings.Split(folder, "/")[0] == "restricted" {
+		wf.Flags = append(wf.Flags, reqFlagRestricted)
+		return wf, nil
+	}
+	if wf.OperatorSecrets = operatorSecretsUnder(snap, folder); wf.OperatorSecrets > 0 {
+		wf.Flags = append(wf.Flags, reqFlagOperatorSecrets)
+		wf.Detail = strconv.Itoa(wf.OperatorSecrets) + " secret(s) under the folder were written by an operator or are protected; a rotate rule would let an agent replace them"
+	}
+	if err := folderConflict(pol, profile, folder, "folder", "(it is in use there)"); err != nil {
+		wf.Flags = append(wf.Flags, reqFlagOverlap)
+		wf.Detail = problemDetail(err)
+	}
+	cur := pol.Profiles[profile].Secrets
+	next := cloneSecretRules(cur)
+	if err := applyWriteFolder(&next, folder, activate); err != nil {
+		wf.Flags = append(wf.Flags, reqFlagActivation)
+		wf.Detail = problemDetail(err)
+	} else if !secretRulesChanged(cur, next) {
+		wf.Flags = append(wf.Flags, reqFlagGranted)
+	}
+	if len(wf.Flags) > 0 {
+		return wf, nil
+	}
+	return wf, &folderWrite{folder: folder, activate: activate}
 }
 
 // requestPlanDigest binds the approval to the request (id and exact path set),
@@ -662,7 +754,7 @@ func (s *Server) approveAccessRequest(w http.ResponseWriter, r *http.Request) {
 		deny(err)
 		return
 	}
-	pl, err := s.planAccessRequest(r, rec, body.Tier, st)
+	pl, err := s.planAccessRequest(r, rec, body.Tier, body.Activate, st)
 	if err != nil {
 		deny(err)
 		return
@@ -689,11 +781,14 @@ func (s *Server) approveAccessRequest(w http.ResponseWriter, r *http.Request) {
 	ack := slices.Clone(in.Acknowledge)
 	slices.Sort(ack)
 	// Audit first, fail closed: no log, no change. (applyPolicyDoc audits policy.apply itself.)
+	auditMeta := map[string]any{"request_id": rec.ID, "agent_id": rec.AgentID, "profile": in.Profile, "tier": body.Tier, "granted": len(pl.plan.GrantPaths),
+		"plan_digest": pl.plan.PlanDigest[:16], "policy_version_before": st.doc.Version, "flags": pl.res.plan.Flags, "acknowledged": ack,
+		"newly_usable": pl.res.reachCount}
+	if wf := pl.plan.WriteFolder; wf != nil && len(wf.Flags) == 0 {
+		auditMeta["write_folder"], auditMeta["activate"] = wf.Folder, wf.Activate
+	}
 	if _, err := s.cfg.Audit.Append(ctx, contract.Event{TS: s.clock.Now().UTC(), ActorType: contract.ActorOperator, ActorID: op.OperatorID, NodeID: op.NodeID,
-		Action: "access.request.approve", Target: rec.ID, Decision: "allow",
-		Meta: map[string]any{"request_id": rec.ID, "agent_id": rec.AgentID, "profile": in.Profile, "tier": body.Tier, "granted": len(pl.plan.GrantPaths),
-			"plan_digest": pl.plan.PlanDigest[:16], "policy_version_before": st.doc.Version, "flags": pl.res.plan.Flags, "acknowledged": ack,
-			"newly_usable": pl.res.reachCount}}); err != nil {
+		Action: "access.request.approve", Target: rec.ID, Decision: "allow", Meta: auditMeta}); err != nil {
 		fail(w, contract.NewProblem(contract.CodeInternal, "audit log unavailable; policy not changed"))
 		return
 	}
@@ -707,6 +802,7 @@ func (s *Server) approveAccessRequest(w http.ResponseWriter, r *http.Request) {
 	done := rec
 	done.Status, done.DecidedBy, done.DecidedAt, done.UpdatedAt = contract.EnrollApproved, op.OperatorID, &now, now
 	done.Tier, done.Granted = body.Tier, pl.plan.GrantPaths
+	done.WriteGranted = pl.plan.WriteFolder != nil && len(pl.plan.WriteFolder.Flags) == 0
 	done.AppliedDigest, done.AppliedVersion, done.AppliedSHA256 = pl.plan.PlanDigest, applied.Version, applied.SHA256
 	// The policy is committed: a client disconnect must not leave the request pending.
 	if err := s.cfg.Store.UpdateAccessRequest(context.WithoutCancel(ctx), done, contract.EnrollPending); err != nil {

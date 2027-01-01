@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1242,6 +1243,9 @@ func TestTransferDryRunListsAccessOnArrival(t *testing.T) {
 	by := map[string]api.ImportBatchItem{}
 	for _, it := range res.Items {
 		by[it.To] = it
+	}
+	if !slices.ContainsFunc(res.Warnings, func(w string) bool { return strings.Contains(w, "an agent could replace") }) {
+		t.Fatalf("no warning that imported secrets land where an agent can write: %v", res.Warnings)
 	}
 	grants := func(gs []api.TransferGrant) string {
 		var s []string

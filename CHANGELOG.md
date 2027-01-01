@@ -21,6 +21,29 @@ surfaces, which may be breaking).
   checking. The lease store uses the simple protocol.
 - CodeQL action updated to 4.39.7 (fixes exposure of registry tokens passed to `init`).
 
+### Added
+
+- One folder picker for write access. **Let this agent write here** (agent **Access** section) replaces the own-folder button: choose
+  the agent's own folder, a folder from the secrets tree, or type one, and choose whether new versions go live after you approve
+  them (default) or at once. One passkey touch sets create, rotate and use for the folder; the preview names every agent that shares
+  the profile, since rules belong to the profile. New access-change action `write_folder` (`agent_id`, `folder`, optional
+  `activate`; a tier is refused); `own_folder` is unchanged. It refuses `restricted/`, a whole project, wildcards, a folder that
+  overlaps another profile's create, rotate or use paths, a folder that already holds operator-written or protected secrets (a rotate
+  rule lets an agent replace any existing secret; the message gives the count), and a profile that already writes elsewhere with the
+  other activation (with a message in the picker).
+- Agents can ask for a write folder: `tailvault access request --write-folder FOLDER --reason "..."`, alone or with paths (one of the
+  10 entries). The approval card has a **Wants to write here** block with the same checks and the agents that would get it; you
+  choose the activation; the folder and any grants are applied in one policy version with one passkey touch. Filing is shape-only, so
+  the answer does not reveal whether the folder exists or conflicts. The new request field is decoded strictly: a server without
+  this release answers `400` to it, and the CLI says so; stored records without it still load. New fields `write_folder` and
+  `write_granted` on the operator's request view, `write_folder` in the request plan, `activate` on the plan and approve calls.
+- A secret an operator creates or imports (including an encrypted folder transfer) into a folder an agent may rotate in now comes with
+  a warning that names the profile: the secret is still created, and the agent could replace it. `POST /v1/secrets` carries
+  `warnings` and the import dry run lists one. Moving a secret into such a folder was already refused because it changes who can
+  rotate it.
+- The access-change audit event for a write folder records the folder, the agent and the activation, and `access.request.approve`
+  records `write_folder` and `activate` when a folder was given.
+
 ### Changed
 
 - The secret use report and the delete preview now name the stored policy

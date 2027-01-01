@@ -173,3 +173,67 @@ func TestAccessRequestServerRefusalKeepsItsExitCode(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestAccessRequestWriteFolder(t *testing.T) {
+	r := newRig(t)
+	as := &accessServer{}
+	r.serveAccess(as)
+	r.enrolled()
+	// a write folder alone is a whole request; the folder is sent without a tier or an activation
+	if err := r.run(cli.RunAccessRequest, "--write-folder", "team/builds/", "--reason", "keep build tokens in one place"); err != nil {
+		t.Fatal(err)
+	}
+	if len(as.filed) != 1 || as.filed[0].WriteFolder != "team/builds" || len(as.filed[0].Paths) != 0 {
+		t.Fatalf("filed %+v", as.filed)
+	}
+	for _, want := range []string{"acr_1", "write access to team/builds/", "Tell the operator:"} {
+		if !strings.Contains(r.stdout.String(), want) {
+			t.Errorf("stdout lacks %q:\n%s", want, r.stdout.String())
+		}
+	}
+	// paths and a folder together
+	r2 := newRig(t)
+	as2 := &accessServer{}
+	r2.serveAccess(as2)
+	r2.enrolled()
+	if err := r2.run(cli.RunAccessRequest, "shared/prod/dns/TOKEN", "--write-folder", "team/builds", "--reason", "keep build tokens in one place"); err != nil {
+		t.Fatal(err)
+	}
+	if got := as2.filed[0]; got.WriteFolder != "team/builds" || len(got.Paths) != 1 {
+		t.Fatalf("filed %+v", got)
+	}
+}
+
+func TestAccessRequestWriteFolderRefusesWildcardsAndCountsTowardTheCap(t *testing.T) {
+	r := newRig(t)
+	as := &accessServer{}
+	r.serveAccess(as)
+	r.enrolled()
+	if err := r.run(cli.RunAccessRequest, "--write-folder", "team/*", "--reason", "keep build tokens in one place"); err == nil || !strings.Contains(err.Error(), "wildcard") {
+		t.Fatalf("wildcard: %v", err)
+	}
+	var many []string
+	for i := 0; i < contract.AccessRequestMaxPaths; i++ {
+		many = append(many, "shared/prod/p/S"+string(rune('a'+i)))
+	}
+	args := append(many, "--write-folder", "team/builds", "--reason", "keep build tokens in one place")
+	if err := r.run(cli.RunAccessRequest, args...); err == nil {
+		t.Fatal("ten paths and a folder are eleven entries")
+	}
+	if len(as.filed) != 0 {
+		t.Fatalf("filed %d", len(as.filed))
+	}
+}
+
+func TestAccessRequestWriteFolderOnAnOlderServer(t *testing.T) {
+	r := newRig(t)
+	// an older server decodes strictly: the new field is a 400, not ignored
+	r.v.Agent("POST /v1/agent/access-requests", func(w http.ResponseWriter, req *http.Request, _ string) {
+		contract.WriteProblem(w, contract.NewProblem(contract.CodeInvalidRequest, "malformed JSON body: json: unknown field \"write_folder\""))
+	})
+	r.enrolled()
+	err := r.run(cli.RunAccessRequest, "--write-folder", "team/builds", "--reason", "keep build tokens in one place")
+	if err == nil || !strings.Contains(err.Error(), "too old") {
+		t.Fatalf("got %v", err)
+	}
+}
