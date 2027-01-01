@@ -18,6 +18,11 @@ surfaces, which may be breaking).
 ### Added
 
 - Console **Secrets → Delete secrets** works by clicking too: tick secrets or a whole folder (the list can be filtered), or switch to pasting paths. The preview, the all-or-nothing batch, deleting exactly the previewed secrets and the single passkey are unchanged; `restricted/` is not offered.
+- A new agent access request now sends one alert on every configured notification channel (ntfy, Telegram, email,
+  webhook): agent, node, number of paths, expiry and a link to the Approvals screen. Paths are not included and the
+  reason is cut to 80 characters. A repeat of an identical pending request sends nothing. Webhook event
+  `access.requested` is added within `tailvault.notification/1` (new fields `agent_name` and `path_count` on that event
+  only). Approving still needs a passkey.
 
 ### Fixed
 

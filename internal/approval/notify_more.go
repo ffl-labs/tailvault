@@ -45,6 +45,16 @@ func render(x Notification) (title, body string) {
 	case x.Event == EventSecretWritten:
 		title = "Tailvault secret written by an agent"
 		fmt.Fprintf(&b, "Agent %s: %s\n", clean(x.AgentID), clean(x.Summary))
+	case x.Event == EventAccessRequested:
+		title = "Tailvault access request"
+		who := clean(x.AgentID)
+		if x.AgentName != "" {
+			who = clean(x.AgentName) + " (" + clean(x.AgentID) + ")"
+		}
+		fmt.Fprintf(&b, "Agent %s asks for access to %d path(s)\n", who, x.PathCount)
+		if x.NodeID != "" {
+			fmt.Fprintf(&b, "Node: %s\n", clean(x.NodeID))
+		}
 	case x.Event != "":
 		title = "Tailvault security alert"
 		fmt.Fprintf(&b, "%s\n", clean(x.Summary))

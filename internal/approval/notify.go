@@ -128,6 +128,11 @@ func (n *Ntfy) Notify(ctx context.Context, x Notification) error {
 		body = fmt.Sprintf("Agent %s: %s\nReason: %s", x.AgentID, x.Summary, x.Reason)
 		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
 	}
+	if x.Event == EventAccessRequested {
+		title = "Tailvault access request"
+		_, body = render(x)
+		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
+	}
 	if strings.HasPrefix(x.Event, "operator.") {
 		body = fmt.Sprintf("%s\nNode: %s\n%s", x.Summary, x.NodeID, x.Reason)
 		req.Body, req.ContentLength = io.NopCloser(strings.NewReader(body)), int64(len(body))
@@ -179,11 +184,15 @@ func (w *Webhook) Notify(ctx context.Context, x Notification) error {
 	if x.Event != "" {
 		event = x.Event
 	}
-	body, err := json.Marshal(map[string]any{
+	doc := map[string]any{
 		"schema": WebhookSchema, "event": event, "approval_id": x.ApprovalID, "agent_id": x.AgentID, "node_id": x.NodeID,
 		"kind": x.Kind, "action": x.Summary, "service": x.Service, "rule_id": x.RuleID, "reason": x.Reason,
 		"expires_at": x.ExpiresAt.UTC().Format(time.RFC3339), "url": x.URL,
-	})
+	}
+	if x.Event == EventAccessRequested {
+		doc["agent_name"], doc["path_count"] = x.AgentName, x.PathCount
+	}
+	body, err := json.Marshal(doc)
 	if err != nil {
 		return err
 	}

@@ -18,6 +18,17 @@ import (
 // EventSecretWritten is Notification.Event for an auto-activated secret write.
 const EventSecretWritten = "secret.written"
 
+// EventAccessRequested is Notification.Event for a newly filed agent access
+// request. It prompts the operator; deciding still needs a passkey.
+const EventAccessRequested = "access.requested"
+
+// accessReasonRunes and accessNameRunes cap the agent-controlled text of an
+// access-request notification.
+const (
+	accessReasonRunes = 80
+	accessNameRunes   = 64
+)
+
 const (
 	// PollAfterS is the poll_after_s hint sent with 202 pending_approval.
 	PollAfterS = 3
@@ -45,6 +56,8 @@ type Notification struct {
 	Event      string
 	ApprovalID string
 	AgentID    string
+	AgentName  string // EventAccessRequested only; untrusted plain text
+	PathCount  int    // EventAccessRequested only; the paths themselves are never sent
 	NodeID     string
 	Kind       contract.ApprovalKind
 	Summary    string // "GET /repos/x" or "lease pg"
@@ -228,6 +241,32 @@ func (s *Service) Announce(c contract.Caller, summary, reason string) {
 		n.URL = strings.TrimRight(s.BaseURL, "/") + "/secrets"
 	}
 	s.fire(n)
+}
+
+// AnnounceAccessRequest tells the notifiers that an agent filed a new access
+// request. It carries the agent, node, number of paths, expiry and a link to
+// the Approvals screen; never the paths. The agent name and reason are
+// agent-controlled: control characters are stripped and the reason is cut to
+// 80 characters. It is asynchronous and cannot affect the request.
+func (s *Service) AnnounceAccessRequest(agentID, agentName, nodeID string, paths int, expires time.Time, reason string) {
+	if len(s.Notifiers) == 0 {
+		return
+	}
+	n := Notification{Event: EventAccessRequested, AgentID: agentID, AgentName: cut(clean(agentName), accessNameRunes), NodeID: nodeID,
+		PathCount: paths, Reason: cut(clean(reason), accessReasonRunes), ExpiresAt: expires}
+	if s.BaseURL != "" {
+		base := strings.TrimSuffix(strings.TrimRight(s.BaseURL, "/"), "/approvals")
+		n.URL = base + "/approvals"
+	}
+	s.fire(n)
+}
+
+// cut shortens r to at most n runes.
+func cut(r string, n int) string {
+	if rs := []rune(r); len(rs) > n {
+		return strings.TrimSpace(string(rs[:n]))
+	}
+	return r
 }
 
 func (s *Service) notify(ap contract.Approval) {

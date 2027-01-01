@@ -1,6 +1,6 @@
 # Approval notifications
 
-Tailvault can tell the operator about new pending approvals, agent secret writes and security
+Tailvault can tell the operator about new pending approvals, new agent access requests, agent secret writes and security
 alerts (passkey added, passkey removed, sign-out everywhere, break-glass recovery and failed recovery attempts, enrollment, tailnet join). Channels are configured
 with environment variables ([`configuration.md`](configuration.md)); set any combination and
 restart. A notification is a prompt, not an approval: deciding needs a passkey in the console.
@@ -54,6 +54,13 @@ decision: allow | deny    meta: {channel, event, attempts, outcome: delivered|fa
   "url": "https://vault.example.ts.net/ui/approvals?id=ap_1"
 }
 ```
+
+An access request alert has `event` `access.requested`. It names the agent (`agent_id`, and
+`agent_name` as the agent declared it), `node_id`, `path_count` (how many paths, never the paths),
+`expires_at` and a `url` that opens the Approvals screen. `reason` is cut to 80 characters. Agent
+name and reason are untrusted plain text in every channel. One alert is sent when a request is first
+stored; an identical repeat of a pending request sends none. The other fields (`approval_id`,
+`action`, `service`, `rule_id`) are empty. `agent_name` and `path_count` appear only on this event.
 
 Other `event` values: `secret.written` and the audit action name of a security alert (for example
 `operator.recovery` or `operator.passkey.added`). Fields are only ever added within `/1`; a removal or type change bumps the

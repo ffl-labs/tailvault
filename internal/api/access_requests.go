@@ -316,6 +316,9 @@ func (s *Server) createAccessRequest(w http.ResponseWriter, r *http.Request) {
 		fail(w, storeErr(err, "access request"))
 		return
 	}
+	if s.cfg.OnAccessRequest != nil { // after the record is stored; delivery is asynchronous
+		s.cfg.OnAccessRequest(rec.AgentID, rec.AgentName, c.NodeID, len(rec.Paths), rec.ExpiresAt, rec.Reason)
+	}
 	writeAccessRequestAccepted(w, s.agentAccessView(rec))
 }
 

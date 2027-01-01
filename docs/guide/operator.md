@@ -462,7 +462,11 @@ An agent that is refused a secret path asks you instead of giving up:
 `tailvault access request shared/dns/TOKEN --reason "..." --wait` (exact paths, or `folder/` for the
 secrets directly inside it; at most 10 entries; reason 8 to 280 plain characters, shown to you as
 untrusted text). Requests wait on the **Approvals** screen, in a section headed **Access requests
-(n)**; the Agents list marks agents with a request waiting.
+(n)**; the Agents list marks agents with a request waiting. A request expires after 15 minutes, so each
+new one also sends one alert on every notification channel you configured (agent, node, number of paths,
+expiry and a link to the Approvals screen; the paths are not sent, and the reason is cut to 80
+characters). Re-filing an identical pending request sends nothing. The alert is a prompt only:
+approving still needs your passkey.
 
 Each card shows the agent, its reason, and the **plan**: which exact secrets approval would grant,
 which of them are protected, which cannot be granted and why, and the same preview a grant shows. You
@@ -748,7 +752,7 @@ Tailscale container (`--advertise-tags`).
 You are the only human in the loop, so tell the vault how to reach you. Set one or more of the
 webhook, ntfy, Telegram or SMTP variables from [`configuration.md`](../configuration.md) and restart
 the server; a notification (approval id, agent, action and path names, a console link, never a
-secret value) is sent for every new pending approval and security alert. Delivery is retried with
+secret value) is sent for every new pending approval, new agent access request and security alert. Delivery is retried with
 backoff and each outcome is written to the audit log as `notify.delivery`. A notification never
 approves anything: open the link, sign in and decide in the console. Details and the webhook
 signature check: [`notifications.md`](../notifications.md). To stream the audit log to a syslog

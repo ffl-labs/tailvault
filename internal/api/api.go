@@ -119,6 +119,12 @@ type Config struct {
 	// Enroll turns on one-request agent enrollment (/v1/enrollments). Optional.
 	Enroll *EnrollOptions
 
+	// OnAccessRequest is called after a new access request is stored (not for a
+	// repeat of a pending one). It must not block on delivery; failures never
+	// affect the request. Optional. paths is the number of requested paths; the
+	// paths themselves are not passed.
+	OnAccessRequest func(agentID, agentName, nodeID string, paths int, expires time.Time, reason string)
+
 	// DownloadDir holds the prebuilt CLI binaries and SHA256SUMS served at
 	// /download/{name}. Optional; empty serves nothing (404).
 	DownloadDir string
