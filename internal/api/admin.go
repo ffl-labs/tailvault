@@ -677,21 +677,12 @@ func (s *Server) createSecret(w http.ResponseWriter, r *http.Request) {
 		fail(w, contract.NewProblem(contract.CodeConflict, "that path is the grace alias of a moved secret; create it after the alias expires"))
 		return
 	}
-	id := newID("sec")
-	sec := contract.Secret{ID: id, Path: req.Path, Kind: req.Kind, CurrentVersion: 1, CreatedAt: now, Metadata: req.Metadata,
-		Origin: contract.OriginOperator, CreatedBy: op.OperatorID}
-	ver := contract.SecretVersion{SecretID: id, Version: 1, CreatedBy: op.OperatorID, CreatedAt: now, Status: contract.VersionActive, AADVersion: contract.SecretAADVersion2}
-	aad := contract.NewVersionAAD(sec, ver)
-	pt := []byte(req.Value)
-	env, err := s.cfg.Keyring.Seal(aad, pt)
-	fp := s.fingerprint(id, 1, pt)
-	zeroBytes(pt)
+	sec, ver, err := s.newOperatorSecret(op, now, req.Path, req.Kind, req.Metadata, req.Value, contract.OriginOperator)
 	if err != nil {
 		fail(w, err) // sealed → sealed problem; anything else → internal
 		return
 	}
-	sum := sha256.Sum256(aad)
-	ver.Envelope, ver.AADHash, ver.Fingerprint = env, sum[:], fp
+	id := sec.ID
 	if err := s.cfg.Store.Tx(r.Context(), func(tx contract.Store) error {
 		if a, aerr := tx.GetSecretAlias(r.Context(), req.Path); aerr == nil && a.Live(now) {
 			return contract.NewProblem(contract.CodeConflict, "that path is the grace alias of a moved secret; create it after the alias expires")
@@ -713,6 +704,26 @@ func (s *Server) createSecret(w http.ResponseWriter, r *http.Request) {
 	s.auditOp(r, op, "secret.create", "secret "+req.Path, map[string]any{"secret_id": id, "kind": string(req.Kind)})
 	sec.CurrentVersion = 1
 	writeJSON(w, http.StatusCreated, sec)
+}
+
+// newOperatorSecret builds an operator-written secret and seals its first
+// version (SecretAADv2). The plaintext copy is wiped before it returns.
+func (s *Server) newOperatorSecret(op contract.Caller, now time.Time, path string, kind contract.SecretKind, md map[string]any, value string, origin contract.SecretOrigin) (contract.Secret, contract.SecretVersion, error) {
+	id := newID("sec")
+	sec := contract.Secret{ID: id, Path: path, Kind: kind, CurrentVersion: 1, CreatedAt: now, Metadata: md,
+		Origin: origin, CreatedBy: op.OperatorID}
+	ver := contract.SecretVersion{SecretID: id, Version: 1, CreatedBy: op.OperatorID, CreatedAt: now, Status: contract.VersionActive, AADVersion: contract.SecretAADVersion2}
+	aad := contract.NewVersionAAD(sec, ver)
+	pt := []byte(value)
+	env, err := s.cfg.Keyring.Seal(aad, pt)
+	fp := s.fingerprint(id, 1, pt)
+	zeroBytes(pt)
+	if err != nil {
+		return sec, ver, err
+	}
+	sum := sha256.Sum256(aad)
+	ver.Envelope, ver.AADHash, ver.Fingerprint = env, sum[:], fp
+	return sec, ver, nil
 }
 
 // createNeedsStepUp reports whether creating a secret at path with this kind

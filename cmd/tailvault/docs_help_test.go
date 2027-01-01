@@ -14,9 +14,10 @@ import (
 
 // noFlagSet are the only runnable commands allowed to register no FlagSet.
 var noFlagSet = map[string]bool{
-	"version": true, // only the global --json
-	"import":  true, // parent: its subcommands take the flags
-	"access":  true, // parent: `access request` takes the flags
+	"version":  true, // only the global --json
+	"import":   true, // parent: its subcommands take the flags
+	"transfer": true, // parent: `transfer keygen` takes the flags
+	"access":   true, // parent: `access request` takes the flags
 }
 
 // (d) Every flag a command registers is listed by that command's --help, with

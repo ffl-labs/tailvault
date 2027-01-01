@@ -62,7 +62,8 @@ name and reason are untrusted plain text in every channel. One alert is sent whe
 stored; an identical repeat of a pending request sends none. The other fields (`approval_id`,
 `action`, `service`, `rule_id`) are empty. `agent_name` and `path_count` appear only on this event.
 
-Other `event` values: `secret.written` and the audit action name of a security alert (for example
+Other `event` values: `secret.written`, `secret.export` (a folder was exported for another vault: the text carries the number of
+secrets and the folder, never a path list or a value) and the audit action name of a security alert (for example
 `operator.recovery` or `operator.passkey.added`). Fields are only ever added within `/1`; a removal or type change bumps the
 version. `internal/approval/testdata/webhook_v1.golden.json` pins the shape.
 

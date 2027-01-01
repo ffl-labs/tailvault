@@ -796,6 +796,82 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SecretBulkDeleteResult' }
         default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/export:
+    post:
+      tags: [admin]
+      operationId: exportSecrets
+      x-stability: experimental
+      summary: Seal a folder of secrets into an encrypted file for another vault (operator; step-up for a real run)
+      description: |
+        Source side of an encrypted folder transfer. The server opens the current version of every secret under
+        `prefix` and encrypts them to the age public key `recipient` that the destination operator made for this
+        transfer. Plaintext never leaves the server process: the response carries ciphertext only. The source is
+        not changed.
+        `dry_run=true` needs only an operator session, reads no value and returns the paths, kinds and refusals.
+        A real run needs one fresh passkey assertion. The whole folder is refused (409, nothing opened) when any
+        secret is under `restricted/`, has a version waiting for activation, or was written by an agent (unless
+        `include_agent_written`); when there are more than 1000; or when the values add up to more than 8 MiB.
+        Audit: `secret.export` (transfer id, count, folder, recipient fingerprint, paths) is written before any value
+        is opened, and `secret.export.sealed` (the file's SHA-256) before the file is sent; if either cannot be
+        written no file is sent. The configured notifiers are told that an export happened (count and folder only).
+        Agents cannot call this.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretExportRequest' }
+      responses:
+        '200':
+          description: The plan (dry run) or the encrypted file.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretExportResult' }
+        default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/import-batch:
+    post:
+      tags: [admin]
+      operationId: importSecretBatch
+      x-stability: experimental
+      summary: Create the secrets of a decrypted transfer file, all or none (operator; step-up for a real run)
+      description: |
+        Destination side of an encrypted folder transfer. The CLI decrypts the file locally and sends the secrets;
+        this endpoint plans the batch on the server and creates every secret or none in ONE transaction, with origin
+        `import` and the reserved metadata keys `source`, `import_origin` and `transfer_id`.
+        `dry_run=true` takes paths and kinds only (a value or metadata in a dry run is refused), needs only an
+        operator session and writes nothing. Because the server plans it, a live grace alias at a target and rules that
+        already exist here are seen. The result lists, for each new path, the profiles that could use it and rotate
+        (overwrite) it the moment it arrives, and any service or lease that already names it. Its `plan_digest` must
+        come back with the real run (stale digest: 409).
+        A real run needs one fresh passkey assertion. Any collision (existing path, live alias), bad path, duplicate
+        target or `restricted/` path refuses the whole batch (409). When every target already carries this transfer
+        id, both forms answer `already_imported: true` and write nothing (the reply of an earlier run was lost).
+        The body has its own limit of 8 MiB plus 64 KiB; the global 1 MiB limit is unchanged. Audit
+        `secret.transfer_import` is written first and fails closed; `secret.transfer_import.failed` records a failure.
+        Agents cannot call this.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: dry_run
+          in: query
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SecretImportBatchRequest' }
+      responses:
+        '200':
+          description: The plan (dry run; `ok` false lists the problems), the outcome, or `already_imported`.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretImportBatchResult' }
+        default: { $ref: '#/components/responses/Problem' }
   /v1/secrets/use:
     get:
       tags: [admin]
@@ -3645,6 +3721,116 @@ components:
               path: { type: string }
               code: { type: string }
               detail: { type: string }
+    SecretExportRequest:
+      type: object
+      additionalProperties: false
+      required: [prefix]
+      properties:
+        prefix: { type: string, description: 'The folder to export; ends with `/`.' }
+        recipient: { type: string, description: 'The destination''s public age key (`age1...`). Required unless dry_run.' }
+        expires_in: { type: string, description: 'How long the importer accepts the file, a duration from 1m to 72h (default 24h).', example: 24h }
+        include_agent_written: { type: boolean, description: Also carry secrets whose current value an agent wrote. }
+    TransferProblem:
+      type: object
+      required: [code, detail]
+      properties:
+        from: { type: string }
+        to: { type: string }
+        code: { type: string, enum: [invalid_path, duplicate, not_found, exists, alias_conflict, restricted, agent_origin, pending_version, too_many] }
+        detail: { type: string }
+    SecretExportResult:
+      type: object
+      required: [dry_run, ok, prefix, count, items, problems, warnings, estimated_bytes, max_bytes]
+      properties:
+        dry_run: { type: boolean }
+        ok: { type: boolean }
+        prefix: { type: string }
+        count: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [path, kind, agent_written]
+            properties:
+              path: { type: string }
+              kind: { type: string }
+              agent_written: { type: boolean }
+              notes: { type: array, items: { type: string }, description: 'Shown to the operator, e.g. that an agent-written `db_admin` or `ssh_ca` secret cannot be read by agents after the transfer.' }
+        problems: { type: array, items: { $ref: '#/components/schemas/TransferProblem' } }
+        warnings: { type: array, items: { type: string } }
+        estimated_bytes: { type: integer, description: The sealed size of the values; an upper bound of the values. }
+        max_bytes: { type: integer, description: The size limit one transfer holds (8 MiB). }
+        transfer_id: { type: string, description: Real run only. }
+        recipient_fingerprint: { type: string, description: Real run only. }
+        expires_at: { type: string, format: date-time, description: Real run only. }
+        sha256: { type: string, description: 'Real run only: the SHA-256 of `file`. The destination operator compares it with the digest the import prints, read from the source screen.' }
+        bytes: { type: integer }
+        file: { type: string, format: byte, description: 'Real run only: the age-encrypted transfer file (base64).' }
+    SecretImportBatchRequest:
+      type: object
+      additionalProperties: false
+      required: [transfer_id, strip, file_sha256, items]
+      properties:
+        transfer_id: { type: string, description: The 32-digit id inside the file. }
+        strip: { type: string, description: 'The folder removed from every path; ends with `/`.' }
+        file_sha256: { type: string, description: The SHA-256 of the transfer file. }
+        source_version: { type: string, description: The Tailvault version that made the file (recorded in the audit entry). }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, kind]
+            properties:
+              path: { type: string, description: The path at the source. }
+              kind: { type: string, enum: [api_key, password, db_admin, ssh_ca, generic] }
+              agent_written: { type: boolean }
+              metadata: { type: object, description: 'Real run only. The reserved keys `source`, `import_origin` and `transfer_id` are replaced.' }
+              value: { type: string, description: 'Real run only (1 to 65536 bytes). A dry run refuses it.' }
+        plan_digest: { type: string, description: 'Required unless dry_run: the `plan_digest` of the dry run being applied.' }
+    SecretImportBatchResult:
+      type: object
+      required: [dry_run, ok, already_imported, transfer_id, file_sha256, strip, count, items, problems, collisions, warnings, created]
+      properties:
+        dry_run: { type: boolean }
+        ok: { type: boolean }
+        already_imported: { type: boolean, description: 'True when every target already carries this transfer id; nothing is written.' }
+        transfer_id: { type: string }
+        file_sha256: { type: string }
+        strip: { type: string }
+        count: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [from, to, kind, agent_written, access]
+            properties:
+              from: { type: string }
+              to: { type: string }
+              kind: { type: string }
+              agent_written: { type: boolean }
+              notes: { type: array, items: { type: string } }
+              access:
+                type: object
+                description: Who reaches the new path the moment it arrives, through rules that already exist in this vault.
+                required: [use, rotate]
+                properties:
+                  use: { type: array, items: { $ref: '#/components/schemas/TransferGrant' } }
+                  rotate: { type: array, items: { $ref: '#/components/schemas/TransferGrant' }, description: 'Profiles that could add a new version (overwrite the value).' }
+                  referenced_by: { type: string, description: A service or lease that already names the path. }
+        problems: { type: array, items: { $ref: '#/components/schemas/TransferProblem' } }
+        collisions: { type: array, items: { $ref: '#/components/schemas/TransferProblem' } }
+        warnings: { type: array, items: { type: string } }
+        plan_digest: { type: string, description: Present when the plan is ok and not already imported. }
+        created: { type: integer }
+    TransferGrant:
+      type: object
+      required: [profile, tier]
+      properties:
+        profile: { type: string }
+        tier: { type: string, enum: [immediate, ask] }
     SecretMoveRequest:
       type: object
       additionalProperties: false

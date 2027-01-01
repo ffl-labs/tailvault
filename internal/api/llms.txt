@@ -245,6 +245,7 @@ session. If you need a secret that is not there, ask the operator to import it:
     tailvault import vault --mount secret --path app --dry-run
     tailvault import keepass --file db.kdbx --dry-run
     tailvault import doppler --project p --config prd --dry-run
+    tailvault import transfer folder.tvxf --identity-file id.txt --strip old/   (from another Tailvault vault)
 
 Imported secrets are usable by an agent only through `run --secret` where the
 operator listed their folder in `operator_paths` (or `approve_operator_paths`).

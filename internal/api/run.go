@@ -326,7 +326,7 @@ func Wire(ctx context.Context, d Deps, o Options) (*Wired, error) {
 			human.RouteStepUpBegin, human.RouteStepUpFinish, human.RouteLogout,
 		}, human.ManagementRoutes...),
 		System: seal, Rewrap: seal, Gate: func(h http.Handler) http.Handler { return seal.Gate(h) },
-		BaseURL: d.BaseURL, OnAccessRequest: apprv.AnnounceAccessRequest, Version: o.Version, Log: log, AllowNonTailnet: o.AllowNonTailnet, MoveGrace: o.SecretMoveGrace,
+		BaseURL: d.BaseURL, OnAccessRequest: apprv.AnnounceAccessRequest, OnSecurityEvent: apprv.AnnounceSecurity, Version: o.Version, Log: log, AllowNonTailnet: o.AllowNonTailnet, MoveGrace: o.SecretMoveGrace,
 		Port: atoiPort(o.Listen), BrokerPort: atoiPort(o.BrokerHTTP), BrokerOff: o.BrokerHTTP == "off",
 		DownloadDir: downloadDirFromEnv(),
 		Enroll:      &EnrollOptions{Tag: enrollTag, TTL: enrollTTL, Operators: func() []string { return ops }, Notify: apprv.AnnounceSecurity},

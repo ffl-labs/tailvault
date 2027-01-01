@@ -9,7 +9,7 @@ vault is up and unsealed.
 Two ways to act as operator:
 
 - **The web UI** at `https://tailvault.<tailnet>.ts.net:8443/ui/`. Everything is here.
-- **A few CLI commands** (`approve`, `policy`, `audit`, `secret move`, `secret delete`, `rewrap-keyd`, `import infisical`, `import file`, `import scan`, `import bitwarden|1password|vault|keepass|doppler`). They cannot do a
+- **A few CLI commands** (`approve`, `policy`, `audit`, `secret move`, `secret delete`, `secret export-folder`, `transfer keygen`, `rewrap-keyd`, `import infisical`, `import file`, `import scan`, `import transfer`, `import bitwarden|1password|vault|keepass|doppler`). They cannot do a
   passkey assertion, so they borrow your console session: sign in to the UI, copy the
   `__Host-tailvault_session` cookie *value* from your browser, and put it in a file
   (mode 0600) or the environment:
@@ -631,6 +631,46 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   ciphertext does not linger in the `-wal` file (if a reader keeps it busy the server logs a warning and retries on the next
   delete). The same holds for deleting a single secret. A deleted secret is gone for every agent. Deleting cannot be undone;
   versions go with the secret. API: `POST /v1/secrets/delete` (`?dry_run=true` to preview).
+- **Move a folder to another vault** (CLI only: `tailvault transfer keygen`, `tailvault secret export-folder`, `tailvault import transfer`).
+  An encrypted file carries the current value of every secret in one folder from one vault to another. Nothing is shown,
+  printed or logged on the way, the source is not changed, and the operator is the only one who can do it (agents are refused).
+  Both vaults need a release that has it. Steps:
+
+  1. **Destination:** `tailvault transfer keygen --out transfer-id.txt`. It writes an age identity file (mode 0600) on your
+     machine and prints the public key. Nothing is stored in the vault. Give the public key to the source operator.
+  2. **Source:** `tailvault secret export-folder shared/old/ --to age1... --out folder.tvxf` is a dry run: it lists the paths,
+     kinds and anything that refuses the export, and reads no value. It refuses the whole folder for a path under `restricted/`,
+     a secret with a version waiting for activation, more than 1000 secrets, or values that add up to more than 8 MiB. A secret an
+     agent wrote is refused too, unless you add `--include-agent-written` (it then arrives as an operator-owned import and the agent
+     that wrote it gets no access; an agent-written `db_admin` or `ssh_ca` secret can no longer be read by agents after the
+     transfer, because only agent-written secrets of those kinds are released raw, and the dry run says so). Add `--apply` (with
+     `--to` and `--out`; `--expires` sets how long the importer accepts the file, 1 minute to 72 hours, default 24 hours) and a fresh
+     passkey to make the file. The vault opens the values and seals them to the destination's key itself, so the CLI only ever sees
+     ciphertext. It prints the file's **SHA-256**.
+  3. Copy the file to the destination any way you like. It is ciphertext.
+  4. **Destination:** `tailvault import transfer folder.tvxf --identity-file transfer-id.txt --strip shared/old/` is a dry run. It
+     decrypts the file on your machine and this vault plans the import (paths and kinds only are sent): old path, new path, kind,
+     refusals, and a file **SHA-256**. **Compare that SHA-256 with the one the source printed, on the source operator's screen.**
+     Do not compare it with a note that came along with the file: the age file stops edits, but it does not prove who made it;
+     anyone who knows your public key can make a valid file with other values. The dry run also lists, for every new path, the
+     profiles that could use it or rotate (overwrite) it the moment it arrives, and any service or lease that already names it:
+     new secrets have no access by default, but a rule already in this vault that matches the new path (a folder wildcard, a
+     service, a lease) applies at once. Policy itself is not carried: write the grants for the new paths yourself.
+  5. `tailvault import transfer ... --apply --sha256 <digest from the source screen>` creates every secret or none, in one
+     transaction, with one fresh passkey. They get origin `import` and the metadata keys `source`, `import_origin` and
+     `transfer_id`; version 1 holds the current value (history is not carried). Any collision (an existing path or a live grace
+     alias), an invalid path after the folder is removed, a duplicate target or a path under `restricted/` refuses the whole batch.
+     On success the CLI deletes the transfer file and the identity file (`--keep-files` keeps them); if the reply is lost, run the
+     same command again: when every target already carries the transfer id it answers "already imported" and changes nothing.
+
+  Audit: the source writes `secret.export` (transfer id, count, folder, recipient fingerprint, paths) before any value is opened
+  and `secret.export.sealed` (the file's SHA-256) before the file is sent; if either cannot be written, no file is sent. The
+  destination writes `secret.transfer_import` first and fails closed; a failed attempt adds `secret.transfer_import.failed`.
+  No value is in either. Your notification channels get an alert when an export happens (count and folder only), because one
+  passkey now releases a whole folder. The expiry is checked by the importing CLI after decryption: it guards against importing a
+  forgotten file by mistake, not against someone who holds the identity file. **Deleting the identity file is the real protection**;
+  the key is made for one transfer so that deleting it ends the matter. API: `POST /v1/secrets/export` and
+  `POST /v1/secrets/import-batch` (`?dry_run=true` to preview).
 
 Rotate every credential after a suspected leak, and rotate every imported credential after a
 migration (see [migrate-from-infisical.md](migrate-from-infisical.md)).

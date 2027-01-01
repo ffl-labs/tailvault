@@ -424,6 +424,7 @@ tailvault import 1password --file export.1pux --dry-run
 tailvault import vault --mount secret --path app --dry-run
 tailvault import keepass --file db.kdbx --dry-run
 tailvault import doppler --project p --config prd --dry-run
+tailvault import transfer folder.tvxf --identity-file id.txt --strip old/   # from another Tailvault vault
 ```
 
 Imported secrets are usable by an agent only where the profile's policy lists the folder under

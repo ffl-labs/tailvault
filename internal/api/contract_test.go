@@ -21,6 +21,7 @@ import (
 	"github.com/ffl-labs/tailvault/internal/authn/human"
 	"github.com/ffl-labs/tailvault/internal/contract"
 	"github.com/ffl-labs/tailvault/internal/fakes"
+	"github.com/ffl-labs/tailvault/internal/transfer"
 	"github.com/ffl-labs/tailvault/internal/unseal"
 )
 
@@ -303,6 +304,45 @@ func scenarios() map[string]scenario {
 				jsonCall("POST", "/v1/secrets/delete", "op", 409, map[string]any{"prefixes": []string{"contract/bulk/"}}),
 			}
 		}),
+		"exportSecrets": {env: seededAgentEnv, negative: "all", calls: func(t *testing.T, e *env, _ *agent) []call {
+			secretFixture(t, e, "contract/xf/a")
+			secretFixture(t, e, "contract/xf/b")
+			id, err := transfer.GenerateIdentity()
+			if err != nil {
+				t.Fatal(err)
+			}
+			to := id.Recipient().String()
+			return []call{
+				jsonCall("POST", "/v1/secrets/export?dry_run=true", "opstale", 200, map[string]any{"prefix": "contract/xf/"}),
+				jsonCall("POST", "/v1/secrets/export?dry_run=true", "op", 200, map[string]any{"prefix": "contract/nothing/"}), // ok:false, 200
+				jsonCall("POST", "/v1/secrets/export", "opstale", 401, map[string]any{"prefix": "contract/xf/", "recipient": to}),
+				jsonCall("POST", "/v1/secrets/export", "op", 400, map[string]any{"prefix": "contract/xf", "recipient": to}),
+				jsonCall("POST", "/v1/secrets/export", "op", 400, map[string]any{"prefix": "contract/xf/"}), // no recipient
+				jsonCall("POST", "/v1/secrets/export", "op", 409, map[string]any{"prefix": "contract/nothing/", "recipient": to}),
+				jsonCall("POST", "/v1/secrets/export", "op", 200, map[string]any{"prefix": "contract/xf/", "recipient": to}),
+			}
+		}},
+		"importSecretBatch": {env: seededAgentEnv, negative: "all", calls: func(t *testing.T, e *env, _ *agent) []call {
+			secretFixture(t, e, "contract/xf-dest/taken")
+			tid, sum := strings.Repeat("ab", 16), strings.Repeat("cd", 32)
+			plan := func(paths ...string) map[string]any {
+				var items []map[string]any
+				for _, p := range paths {
+					items = append(items, map[string]any{"path": p, "kind": "generic"})
+				}
+				return map[string]any{"transfer_id": tid, "strip": "old/", "file_sha256": sum, "items": items}
+			}
+			apply := plan("old/x")
+			apply["items"] = []map[string]any{{"path": "old/x", "kind": "generic", "value": "v"}}
+			apply["plan_digest"] = strings.Repeat("0", 64)
+			return []call{
+				jsonCall("POST", "/v1/secrets/import-batch?dry_run=true", "opstale", 200, plan("old/x", "old/y")),
+				jsonCall("POST", "/v1/secrets/import-batch?dry_run=true", "op", 200, plan("other/x")), // ok:false, 200
+				jsonCall("POST", "/v1/secrets/import-batch", "opstale", 401, apply),
+				jsonCall("POST", "/v1/secrets/import-batch", "op", 400, plan("old/x")), // no plan_digest
+				jsonCall("POST", "/v1/secrets/import-batch", "op", 409, apply),         // stale digest
+			}
+		}},
 		"rotateSecret": {env: seededAgentEnv, negative: "all", calls: func(t *testing.T, e *env, _ *agent) []call {
 			s := secretFixture(t, e, "contract/rot")
 			return []call{jsonCall("POST", "/v1/secrets/"+s.ID+"/versions", "op", 200, map[string]any{"value": "second"}),

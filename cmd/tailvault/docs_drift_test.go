@@ -37,6 +37,7 @@ var operatorOnly = map[string]bool{
 	"rotate mk": true, "restore": true, "backup": true, "backup verify": true,
 	"recovery verify": true, "recovery regenerate": true,
 	"version": true, "secret move": true, "secret delete": true, "rewrap-keyd": true,
+	"secret export-folder": true, "transfer": true, "transfer keygen": true, "import transfer": true,
 }
 
 func readRepo(t *testing.T, rel string) string {

@@ -303,6 +303,29 @@ repositories through an allowed `DELETE`). Tailvault stops it from *taking* the 
 *Mitigation:* narrow method and path allow-lists; `approve` rules for destructive verbs; low upstream
 privilege; read the audit log.
 
+### 5.6a A folder export releases many values for one passkey
+
+*Why:* `secret export-folder --apply` opens every secret in a folder and seals them to an age key the
+operator names, for one fresh passkey. A stolen operator session that also gets a passkey assertion
+(or a coerced operator) obtains a whole folder at once instead of one secret per reveal, and the file
+can be decrypted offline by whoever holds the identity. Tailvault limits this: operator-only (agents are
+refused), a passkey for each export, a limit of 1000 secrets and 8 MiB, `restricted/` never exported,
+an audit entry before any value is opened and a second one with the file's SHA-256 before it is sent
+(no entry, no file), and an alert on the configured notification channels for every export (count and
+folder only). The file is encrypted, so it stops edits and reading by anyone without the identity, but
+it does not prove who made it: anyone who knows the public key can make a valid file with other values.
+The destination operator must compare the file's SHA-256 with the source screen before applying. Its
+expiry (at most 72 hours) is checked by the importing CLI after decryption and is a guard against
+mistakes, not against someone holding the identity file; deleting the identity file is the real
+protection. An imported secret is reachable at once through any rule that already matches its new
+path; the import dry run lists those profiles. The key is an age X25519 key made for one transfer, not
+a post-quantum one: a copy of the file kept for years could be opened by a future quantum computer if
+the identity also survived, which is one more reason to delete both files when the transfer is done.
+
+*Mitigation:* treat an export alert you did not expect as an incident (revoke the session, rotate the
+folder); keep identity files off shared disks and delete them when the transfer is done; compare the
+SHA-256 on the source screen; write policy for imported paths deliberately.
+
 ### 5.7 The recovery kit, if stolen
 
 *Why:* it is a bearer credential. With the kit and a copy of the database or a backup, anyone can

@@ -172,6 +172,14 @@ import scan
   --url (default "")
   --var (default "")
   --yes (default "false")
+import transfer
+  --apply (default "false")
+  --cookie-file (default "")
+  --identity-file (default "")
+  --keep-files (default "false")
+  --sha256 (default "")
+  --strip (default "")
+  --url (default "")
 import vault
   --addr (default "")
   --all-versions (default "false")
@@ -356,6 +364,14 @@ secret delete
   --cookie-file (default "")
   --file (default "")
   --url (default "")
+secret export-folder
+  --apply (default "false")
+  --cookie-file (default "")
+  --expires (default "")
+  --include-agent-written (default "false")
+  --out (default "")
+  --to (default "")
+  --url (default "")
 secret list
   --url (default "")
 secret ls
@@ -408,6 +424,9 @@ skill install
   --list (default "false")
   --print (default "false")
   --target (default "")
+transfer
+transfer keygen
+  --out (default "")
 version
 whoami
   --url (default "")

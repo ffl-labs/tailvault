@@ -126,6 +126,12 @@ type Config struct {
 	// paths themselves are not passed.
 	OnAccessRequest func(agentID, agentName, nodeID string, paths int, expires time.Time, reason string)
 
+	// OnSecurityEvent tells the operator's notifiers about an operator action that
+	// releases secrets in bulk (a folder export): event is the audit action, summary
+	// and detail carry counts and a folder, never a value. It must not block on
+	// delivery and cannot affect the request. Optional.
+	OnSecurityEvent func(event, nodeID, summary, detail string)
+
 	// Updates serves the Settings update check (/v1/system/updates). Optional;
 	// nil answers 404. KeydVersion reports the version keyd last announced.
 	Updates     *updatecheck.Checker
@@ -346,6 +352,8 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/secrets", s.createSecret)
 	mux.HandleFunc("POST /v1/secrets/move", s.moveSecrets)
 	mux.HandleFunc("POST /v1/secrets/delete", s.bulkDeleteSecrets)
+	mux.HandleFunc("POST /v1/secrets/export", s.exportSecrets)
+	mux.HandleFunc("POST /v1/secrets/import-batch", s.importBatch)
 	mux.HandleFunc("POST /v1/system/keyd-rewrap", s.keydRewrap)
 	mux.HandleFunc("GET /v1/system/updates", s.getUpdates)
 	mux.HandleFunc("PUT /v1/system/updates", s.putUpdates)
@@ -486,7 +494,13 @@ func sameOrigin(r *http.Request) error {
 const maxJSONBody = 1 << 20
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
+	return decodeJSONMax(w, r, v, maxJSONBody)
+}
+
+// decodeJSONMax is decodeJSON with its own body limit, for the one endpoint
+// (import-batch) that legitimately carries more than 1 MiB.
+func decodeJSONMax(w http.ResponseWriter, r *http.Request, v any, limit int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {

@@ -90,6 +90,9 @@ func runImportExample(t *testing.T, e *env, doc, line string, args []string, wor
 		err = remote.RunSource(ctx, rest, keepass.KeePassSpec())
 	case "doppler":
 		err = remote.RunSource(ctx, rest, doppler.DopplerSpec())
+	case "transfer":
+		// A file on another vault's disk: the example stops at opening it.
+		err = cli.RunImportTransfer(&cli.Env{Ctx: ctx, Stdout: &out, Stderr: &errb, Getenv: getenv, HTTP: &http.Client{Transport: noNet{}}}, rest)
 	default:
 		t.Errorf("%s: documented %q has no runner for import %s", doc, line, sub)
 		return

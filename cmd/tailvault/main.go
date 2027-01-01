@@ -120,6 +120,19 @@ func commands() []command {
 					Example:      "tailvault secret delete shared/old/ tmp/TOKEN   (dry run: lists what would be deleted and anything still referenced)",
 					MoreExamples: []string{"tailvault secret delete --file stale.txt --apply   (one passkey for the whole batch; refused if any secret is still referenced)"},
 					Run:          cliRun(cli.RunSecretDelete)},
+				{Name: "export-folder", Slice: "XF-1", Summary: "operator: seal a folder of secrets into an encrypted file for another vault (dry run by default; --apply needs a passkey step-up; the source is unchanged)",
+					Example:      "tailvault secret export-folder shared/old/ --to age1...   (dry run: lists paths, kinds and refusals; reads no value)",
+					MoreExamples: []string{"tailvault secret export-folder shared/old/ --to age1... --out folder.tvxf --expires 24h --apply   (prints the file's SHA-256: compare it on the destination with this screen, not with a note sent along with the file)", "tailvault secret export-folder shared/old/ --to age1... --include-agent-written   (agent-written secrets are refused unless you add this)"},
+					Run:          cliRun(cli.RunSecretExportFolder)},
+			}},
+		{Name: "transfer", Slice: "XF-1", Summary: "operator: prepare the destination of an encrypted folder transfer between two vaults",
+			Example: "tailvault transfer keygen --out transfer-id.txt   (destination: prints the public key to give the source operator)",
+			Run: func(e *env, _ []string) error {
+				return &cli.ExitError{Code: cli.ExitUsage, Msg: "tailvault transfer needs a subcommand: keygen"}
+			},
+			Sub: []command{
+				{Name: "keygen", Slice: "XF-1", Summary: "make a per-transfer age identity file (local only; nothing is stored in the vault) and print its public key",
+					Example: "tailvault transfer keygen --out transfer-id.txt", Run: cliRun(cli.RunTransferKeygen)},
 			}},
 		{Name: "lease", Slice: "S16", Summary: "request, list or revoke raw leases",
 			Example: "tailvault lease pg-analytics --ttl 30m   (--reveal prints the value; needs allow_reveal)", Run: cliRun(cli.RunLease),
@@ -171,9 +184,13 @@ func commands() []command {
 		{Name: "import", Slice: "S21", Summary: "import secrets from another system",
 			Example: "tailvault import infisical --project p --env prod --dry-run",
 			Run: func(e *env, _ []string) error {
-				return &cli.ExitError{Code: cli.ExitUsage, Msg: "tailvault import needs a subcommand: file, scan, infisical, bitwarden, 1password, vault, keepass or doppler"}
+				return &cli.ExitError{Code: cli.ExitUsage, Msg: "tailvault import needs a subcommand: file, scan, infisical, bitwarden, 1password, vault, keepass, doppler or transfer"}
 			},
 			Sub: []command{
+				{Name: "transfer", Slice: "XF-1", Summary: "operator: import a folder of secrets from an encrypted file made by `secret export-folder` on another vault (dry run by default; --apply needs --sha256 and a passkey step-up)",
+					Example:      "tailvault import transfer folder.tvxf --identity-file transfer-id.txt --strip old/   (dry run: decrypts locally, this vault plans it, prints the file's SHA-256)",
+					MoreExamples: []string{"tailvault import transfer folder.tvxf --identity-file transfer-id.txt --strip old/ --apply --sha256 <digest from the source screen>   (one passkey for the whole batch; all or nothing; deletes the file and the identity file on success unless --keep-files)"},
+					Run:          cliRun(cli.RunImportTransfer)},
 				{Name: "file", Slice: "S27", Summary: "import secrets from a .env, JSON, YAML, compose, Kubernetes Secret or tfvars file", Example: "tailvault import file .env --prefix myapp --dry-run", Run: runImportFile},
 				{Name: "scan", Slice: "S27", Summary: "find candidate secrets in a directory (values masked); --import / --rewrite act on them", Example: "tailvault import scan ./repo --min-confidence medium", Run: runImportScan},
 				{Name: "infisical", Slice: "S21", Summary: "import from Infisical (machine identity, Universal Auth)", Example: "tailvault import infisical --project p --env prod --dry-run", Run: runImportInfisical},
