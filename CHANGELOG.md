@@ -43,7 +43,8 @@ surfaces, which may be breaking).
 - Deleting a secret (single or bulk) writes its audit event first and fails closed: if the audit log
   cannot be written nothing is deleted, and a delete that then fails is recorded as `secret.delete.failed`.
 - A bulk delete now truncates the database's write-ahead log once the batch has committed (it was skipped
-  inside the transaction), and the truncate is retried and logged if a reader keeps it busy.
+  inside the transaction), and the truncate is retried and logged if a reader keeps it busy. The wait is
+  bounded to about a second and does not change the normal database busy timeout.
 
 ## [0.2.1] - 2026-12-30
 

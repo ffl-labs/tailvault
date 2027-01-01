@@ -7,9 +7,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/ffl-labs/tailvault/internal/contract"
@@ -607,10 +609,31 @@ func (s *Store) scrubWAL() {
 		}
 		return
 	}
+	ctx := context.Background()
+	// A dedicated connection with a short busy timeout bounds the whole call
+	// to about a second; the pool has one writer connection, so everything
+	// else that writes waits behind this. The normal timeout is restored on
+	// every return.
+	conn, err := s.w.Conn(ctx)
+	if err != nil {
+		slog.Warn("store: write-ahead log not truncated after delete", "err", err)
+		return
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout="+strconv.Itoa(int(walScrubBusy/time.Millisecond))); err != nil {
+		slog.Warn("store: write-ahead log not truncated after delete", "err", err)
+		return
+	}
+	defer func() {
+		if _, err := conn.ExecContext(ctx, "PRAGMA busy_timeout="+strconv.Itoa(busyTimeout)); err != nil {
+			// Do not return a connection with the short timeout to the pool.
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
 	var busy, logFrames, done int
 	for i := 0; i < walScrubTries; i++ {
 		busy = 1
-		if err := s.w.QueryRow("PRAGMA wal_checkpoint("+"TRUNC"+"ATE)").Scan(&busy, &logFrames, &done); err == nil && busy == 0 {
+		if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &done); err == nil && busy == 0 {
 			return
 		}
 		time.Sleep(walScrubWait)
@@ -621,6 +644,10 @@ func (s *Store) scrubWAL() {
 const walScrubTries = 5
 
 var walScrubWait = 20 * time.Millisecond
+
+// walScrubBusy is how long one checkpoint try waits for readers: five tries
+// stay under about a second in total.
+const walScrubBusy = 150 * time.Millisecond
 
 // ReplaceSecretEnvelope overwrites the envelope and fingerprint of one
 // version (MK rotation). Nothing else about the row changes.
