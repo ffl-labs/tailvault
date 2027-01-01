@@ -529,6 +529,27 @@ func (q *Queries) DeleteSessionsForPrincipal(ctx context.Context, principalID st
 	return result.RowsAffected()
 }
 
+const deleteTrashSecret = `-- name: DeleteTrashSecret :execrows
+DELETE FROM trash_secrets WHERE id = ?1
+`
+
+func (q *Queries) DeleteTrashSecret(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteTrashSecret, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const deleteTrashVersions = `-- name: DeleteTrashVersions :exec
+DELETE FROM trash_secret_versions WHERE secret_id = ?1
+`
+
+func (q *Queries) DeleteTrashVersions(ctx context.Context, secretID string) error {
+	_, err := q.db.ExecContext(ctx, deleteTrashVersions, secretID)
+	return err
+}
+
 const getAccessRequest = `-- name: GetAccessRequest :one
 SELECT id, status, agent_id, paths_key, created_at, expires_at, updated_at, data_json FROM access_requests WHERE id = ?1
 `
@@ -914,6 +935,30 @@ func (q *Queries) GetSystem(ctx context.Context, key string) ([]byte, error) {
 	var value []byte
 	err := row.Scan(&value)
 	return value, err
+}
+
+const getTrashSecret = `-- name: GetTrashSecret :one
+SELECT id, path, kind, current_version, rotated_at, created_at, metadata_json, origin, created_by, deleted_at, deleted_by, removed_entries_json FROM trash_secrets WHERE id = ?1
+`
+
+func (q *Queries) GetTrashSecret(ctx context.Context, id string) (TrashSecret, error) {
+	row := q.db.QueryRowContext(ctx, getTrashSecret, id)
+	var i TrashSecret
+	err := row.Scan(
+		&i.ID,
+		&i.Path,
+		&i.Kind,
+		&i.CurrentVersion,
+		&i.RotatedAt,
+		&i.CreatedAt,
+		&i.MetadataJson,
+		&i.Origin,
+		&i.CreatedBy,
+		&i.DeletedAt,
+		&i.DeletedBy,
+		&i.RemovedEntriesJson,
+	)
+	return i, err
 }
 
 const insertCheckpoint = `-- name: InsertCheckpoint :exec
@@ -1413,6 +1458,33 @@ func (q *Queries) ListEnrollments(ctx context.Context, arg ListEnrollmentsParams
 	return items, nil
 }
 
+const listExpiredTrashIDs = `-- name: ListExpiredTrashIDs :many
+SELECT id FROM trash_secrets WHERE deleted_at < ?1 ORDER BY deleted_at, id
+`
+
+func (q *Queries) ListExpiredTrashIDs(ctx context.Context, cutoff int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, listExpiredTrashIDs, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLeases = `-- name: ListLeases :many
 SELECT id, agent_id, name, kind, target, external_ref, status, issued_at, expires_at, revoked_at FROM leases
 WHERE (?1 = '' OR agent_id = ?1)
@@ -1742,6 +1814,89 @@ func (q *Queries) ListServices(ctx context.Context) ([]Service, error) {
 	return items, nil
 }
 
+const listTrashSecretVersions = `-- name: ListTrashSecretVersions :many
+SELECT secret_id, version, env_version, key_id, dek_wrapped, nonce, ciphertext, aad_hash, created_by, created_at, status, fingerprint, approval_id, aad_version, writer_profile FROM trash_secret_versions WHERE secret_id = ?1 ORDER BY version
+`
+
+func (q *Queries) ListTrashSecretVersions(ctx context.Context, secretID string) ([]TrashSecretVersion, error) {
+	rows, err := q.db.QueryContext(ctx, listTrashSecretVersions, secretID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TrashSecretVersion{}
+	for rows.Next() {
+		var i TrashSecretVersion
+		if err := rows.Scan(
+			&i.SecretID,
+			&i.Version,
+			&i.EnvVersion,
+			&i.KeyID,
+			&i.DekWrapped,
+			&i.Nonce,
+			&i.Ciphertext,
+			&i.AadHash,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.Status,
+			&i.Fingerprint,
+			&i.ApprovalID,
+			&i.AadVersion,
+			&i.WriterProfile,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTrashSecrets = `-- name: ListTrashSecrets :many
+SELECT id, path, kind, current_version, rotated_at, created_at, metadata_json, origin, created_by, deleted_at, deleted_by, removed_entries_json FROM trash_secrets ORDER BY deleted_at DESC, path, id
+`
+
+func (q *Queries) ListTrashSecrets(ctx context.Context) ([]TrashSecret, error) {
+	rows, err := q.db.QueryContext(ctx, listTrashSecrets)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TrashSecret{}
+	for rows.Next() {
+		var i TrashSecret
+		if err := rows.Scan(
+			&i.ID,
+			&i.Path,
+			&i.Kind,
+			&i.CurrentVersion,
+			&i.RotatedAt,
+			&i.CreatedAt,
+			&i.MetadataJson,
+			&i.Origin,
+			&i.CreatedBy,
+			&i.DeletedAt,
+			&i.DeletedBy,
+			&i.RemovedEntriesJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const maxSecretVersion = `-- name: MaxSecretVersion :one
 SELECT CAST(COALESCE(MAX(version), 0) AS INTEGER) FROM secret_versions WHERE secret_id = ?1
 `
@@ -1940,6 +2095,66 @@ func (q *Queries) ReplaceSecretEnvelopeAAD(ctx context.Context, arg ReplaceSecre
 	return result.RowsAffected()
 }
 
+const replaceTrashEnvelope = `-- name: ReplaceTrashEnvelope :execrows
+UPDATE trash_secret_versions
+SET env_version = ?1, key_id = ?2, dek_wrapped = ?3,
+    nonce = ?4, ciphertext = ?5, fingerprint = ?6
+WHERE secret_id = ?7 AND version = ?8
+`
+
+type ReplaceTrashEnvelopeParams struct {
+	EnvVersion  int64
+	KeyID       string
+	DekWrapped  []byte
+	Nonce       []byte
+	Ciphertext  []byte
+	Fingerprint string
+	SecretID    string
+	Version     int64
+}
+
+func (q *Queries) ReplaceTrashEnvelope(ctx context.Context, arg ReplaceTrashEnvelopeParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, replaceTrashEnvelope,
+		arg.EnvVersion,
+		arg.KeyID,
+		arg.DekWrapped,
+		arg.Nonce,
+		arg.Ciphertext,
+		arg.Fingerprint,
+		arg.SecretID,
+		arg.Version,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const restoreCopySecret = `-- name: RestoreCopySecret :execrows
+INSERT INTO secrets (id, path, kind, current_version, rotated_at, created_at, metadata_json, origin, created_by)
+SELECT id, path, kind, current_version, rotated_at, created_at, metadata_json, origin, created_by
+FROM trash_secrets WHERE trash_secrets.id = ?1
+`
+
+func (q *Queries) RestoreCopySecret(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.ExecContext(ctx, restoreCopySecret, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const restoreCopyVersions = `-- name: RestoreCopyVersions :exec
+INSERT INTO secret_versions (secret_id, version, env_version, key_id, dek_wrapped, nonce, ciphertext, aad_hash, created_by, created_at, status, fingerprint, approval_id, aad_version, writer_profile)
+SELECT secret_id, version, env_version, key_id, dek_wrapped, nonce, ciphertext, aad_hash, created_by, created_at, status, fingerprint, approval_id, aad_version, writer_profile
+FROM trash_secret_versions WHERE trash_secret_versions.secret_id = ?1
+`
+
+func (q *Queries) RestoreCopyVersions(ctx context.Context, secretID string) error {
+	_, err := q.db.ExecContext(ctx, restoreCopyVersions, secretID)
+	return err
+}
+
 const setAgentProfile = `-- name: SetAgentProfile :execrows
 UPDATE agents SET profile_id = ?1
 WHERE id = ?2 AND profile_id = ?3 AND origin = 'enrollment'
@@ -2017,6 +2232,43 @@ func (q *Queries) TouchAgent(ctx context.Context, arg TouchAgentParams) (int64, 
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const trashCopySecret = `-- name: TrashCopySecret :execrows
+INSERT INTO trash_secrets (id, path, kind, current_version, rotated_at, created_at, metadata_json, origin, created_by, deleted_at, deleted_by, removed_entries_json)
+SELECT id, path, kind, current_version, rotated_at, created_at, metadata_json, origin, created_by, ?1, ?2, ?3
+FROM secrets WHERE secrets.id = ?4
+`
+
+type TrashCopySecretParams struct {
+	DeletedAt          int64
+	DeletedBy          string
+	RemovedEntriesJson string
+	ID                 string
+}
+
+func (q *Queries) TrashCopySecret(ctx context.Context, arg TrashCopySecretParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, trashCopySecret,
+		arg.DeletedAt,
+		arg.DeletedBy,
+		arg.RemovedEntriesJson,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const trashCopyVersions = `-- name: TrashCopyVersions :exec
+INSERT INTO trash_secret_versions (secret_id, version, env_version, key_id, dek_wrapped, nonce, ciphertext, aad_hash, created_by, created_at, status, fingerprint, approval_id, aad_version, writer_profile)
+SELECT secret_id, version, env_version, key_id, dek_wrapped, nonce, ciphertext, aad_hash, created_by, created_at, status, fingerprint, approval_id, aad_version, writer_profile
+FROM secret_versions WHERE secret_versions.secret_id = ?1
+`
+
+func (q *Queries) TrashCopyVersions(ctx context.Context, secretID string) error {
+	_, err := q.db.ExecContext(ctx, trashCopyVersions, secretID)
+	return err
 }
 
 const updateAccessRequest = `-- name: UpdateAccessRequest :execrows

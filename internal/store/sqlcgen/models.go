@@ -194,3 +194,36 @@ type System struct {
 	Key   string
 	Value []byte
 }
+
+type TrashSecret struct {
+	ID                 string
+	Path               string
+	Kind               string
+	CurrentVersion     int64
+	RotatedAt          *int64
+	CreatedAt          int64
+	MetadataJson       string
+	Origin             string
+	CreatedBy          string
+	DeletedAt          int64
+	DeletedBy          string
+	RemovedEntriesJson string
+}
+
+type TrashSecretVersion struct {
+	SecretID      string
+	Version       int64
+	EnvVersion    int64
+	KeyID         string
+	DekWrapped    []byte
+	Nonce         []byte
+	Ciphertext    []byte
+	AadHash       []byte
+	CreatedBy     string
+	CreatedAt     int64
+	Status        string
+	Fingerprint   string
+	ApprovalID    string
+	AadVersion    int64
+	WriterProfile string
+}

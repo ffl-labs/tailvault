@@ -155,6 +155,29 @@ type Store interface {
 	ListSecretAliases(ctx context.Context) ([]SecretAlias, error)
 	DeleteSecretAlias(ctx context.Context, oldPath string) error
 
+	// Trash. TrashSecret moves a secret and all its versions into the trash
+	// tables and removes the live rows (and the grace aliases, which are not
+	// kept). ErrNotFound for an unknown id. The trash keeps the sealed
+	// envelopes as they are; nothing is opened.
+	TrashSecret(ctx context.Context, id string, info TrashInfo) error
+	// ListTrashedSecrets returns the trash, newest deletion first.
+	ListTrashedSecrets(ctx context.Context) ([]TrashedSecret, error)
+	GetTrashedSecret(ctx context.Context, id string) (TrashedSecret, error)
+	ListTrashedSecretVersions(ctx context.Context, id string) ([]SecretVersion, error)
+	// RestoreTrashedSecret moves a trashed secret back under its original id
+	// and path with every version. ErrNotFound for an unknown trash id,
+	// ErrConflict when a live secret holds the path. It never overwrites.
+	RestoreTrashedSecret(ctx context.Context, id string) error
+	// DestroyTrashedSecret deletes a trash entry for good and truncates the
+	// write-ahead log. ErrNotFound for an unknown id.
+	DestroyTrashedSecret(ctx context.Context, id string) error
+	// PurgeTrash destroys every trash entry deleted before cutoff and returns
+	// how many it removed.
+	PurgeTrash(ctx context.Context, cutoff time.Time) (int, error)
+	// ReplaceTrashedEnvelope overwrites one trashed version's envelope and
+	// fingerprint in place (MK rotation).
+	ReplaceTrashedEnvelope(ctx context.Context, secretID string, version int, env Envelope, fingerprint string) error
+
 	UpsertService(ctx context.Context, s ServiceRecord) error
 	GetServiceByName(ctx context.Context, name string) (ServiceRecord, error)
 	ListServices(ctx context.Context) ([]ServiceRecord, error)
@@ -343,6 +366,24 @@ type SecretVersion struct {
 	// version ("" for operator-written versions); it is bound into the v2 AAD.
 	AADVersion    int    `json:"aad_version,omitempty"`
 	WriterProfile string `json:"writer_profile,omitempty"`
+}
+
+// TrashInfo is the delete record written with a trashed secret. RemovedEntries
+// is a JSON list of the policy entries that were removed with it (display
+// only; a restore never re-applies them by itself).
+type TrashInfo struct {
+	At             time.Time
+	By             string
+	RemovedEntries string
+}
+
+// TrashedSecret is a deleted secret waiting in the trash. The embedded Secret
+// keeps its original id, path, origin and timestamps.
+type TrashedSecret struct {
+	Secret
+	DeletedAt      time.Time `json:"deleted_at"`
+	DeletedBy      string    `json:"deleted_by,omitempty"`
+	RemovedEntries string    `json:"removed_entries,omitempty"`
 }
 
 // SecretAlias keeps the old path of a moved secret usable until ExpiresAt. It

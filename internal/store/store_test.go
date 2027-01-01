@@ -24,6 +24,10 @@ import (
 var allTables = []string{"operators", "passkeys", "profiles", "agents", "sessions", "secrets", "secret_versions", "services",
 	"policy_docs", "approvals", "leases", "audit_events", "audit_checkpoints", "system"}
 
+// tablesAdded are tables later migrations created; they do not exist in the
+// oldest fixtures, so the upgrade tests do not use them.
+var tablesAdded = []string{"secret_aliases", "trash_secrets", "trash_secret_versions"}
+
 func openTest(t *testing.T) (*Store, string) {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "tv.db")
@@ -61,18 +65,18 @@ func TestMigrationsUpDown(t *testing.T) {
 	if _, err := p.Up(ctx); err != nil {
 		t.Fatal(err)
 	}
-	for _, tb := range allTables {
+	for _, tb := range append(append([]string{}, allTables...), tablesAdded...) {
 		if !tableExists(t, db, tb) {
 			t.Errorf("after up: table %s missing", tb)
 		}
 	}
-	if v, _ := p.GetDBVersion(ctx); v != 7 {
-		t.Errorf("version = %d, want 7", v)
+	if v, _ := p.GetDBVersion(ctx); v != 8 {
+		t.Errorf("version = %d, want 8", v)
 	}
 	if _, err := p.DownTo(ctx, 0); err != nil {
 		t.Fatalf("down: %v", err)
 	}
-	for _, tb := range allTables {
+	for _, tb := range append(append([]string{}, allTables...), tablesAdded...) {
 		if tableExists(t, db, tb) {
 			t.Errorf("after down: table %s still exists", tb)
 		}
@@ -89,7 +93,7 @@ func TestOpenRecordsSchemaVersionAndIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	s, p := openTest(t)
 	v, err := s.GetSystem(ctx, "schema_version")
-	if err != nil || string(v) != "7" {
+	if err != nil || string(v) != "8" {
 		t.Fatalf("schema_version = %q, %v", v, err)
 	}
 	_ = s.PutSystem(ctx, "k", []byte("v"))

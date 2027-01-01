@@ -50,7 +50,8 @@ func TestOpenMemoryMigratesOlderSchemaInMemory(t *testing.T) {
 	img := plainImage(t, func(db *sql.DB) {
 		// Roll the image back one migration (the latest one's Down).
 		for _, q := range []string{
-			`DROP TABLE secret_aliases`,
+			`DROP TABLE trash_secret_versions`,
+			`DROP TABLE trash_secrets`,
 			`DELETE FROM goose_db_version WHERE version_id=` + strconv.FormatInt(latest, 10),
 			`UPDATE system SET value=CAST('` + strconv.FormatInt(latest-1, 10) + `' AS BLOB) WHERE key='schema_version'`,
 		} {
@@ -65,7 +66,7 @@ func TestOpenMemoryMigratesOlderSchemaInMemory(t *testing.T) {
 	}
 	defer st.Close()
 	var n int
-	if err := st.r.QueryRowContext(ctx, `SELECT count(*) FROM secret_aliases`).Scan(&n); err != nil {
+	if err := st.r.QueryRowContext(ctx, `SELECT count(*) FROM trash_secrets`).Scan(&n); err != nil {
 		t.Fatalf("migration not applied in memory: %v", err)
 	}
 	if err := st.PutSystem(ctx, "x", []byte("y")); err == nil {

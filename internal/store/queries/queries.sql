@@ -358,3 +358,47 @@ SELECT * FROM secret_aliases ORDER BY old_path;
 
 -- name: DeleteSecretAlias :execrows
 DELETE FROM secret_aliases WHERE old_path = sqlc.arg(old_path);
+
+-- name: TrashCopySecret :execrows
+INSERT INTO trash_secrets (id, path, kind, current_version, rotated_at, created_at, metadata_json, origin, created_by, deleted_at, deleted_by, removed_entries_json)
+SELECT id, path, kind, current_version, rotated_at, created_at, metadata_json, origin, created_by, sqlc.arg(deleted_at), sqlc.arg(deleted_by), sqlc.arg(removed_entries_json)
+FROM secrets WHERE secrets.id = sqlc.arg(id);
+
+-- name: TrashCopyVersions :exec
+INSERT INTO trash_secret_versions (secret_id, version, env_version, key_id, dek_wrapped, nonce, ciphertext, aad_hash, created_by, created_at, status, fingerprint, approval_id, aad_version, writer_profile)
+SELECT secret_id, version, env_version, key_id, dek_wrapped, nonce, ciphertext, aad_hash, created_by, created_at, status, fingerprint, approval_id, aad_version, writer_profile
+FROM secret_versions WHERE secret_versions.secret_id = sqlc.arg(secret_id);
+
+-- name: RestoreCopySecret :execrows
+INSERT INTO secrets (id, path, kind, current_version, rotated_at, created_at, metadata_json, origin, created_by)
+SELECT id, path, kind, current_version, rotated_at, created_at, metadata_json, origin, created_by
+FROM trash_secrets WHERE trash_secrets.id = sqlc.arg(id);
+
+-- name: RestoreCopyVersions :exec
+INSERT INTO secret_versions (secret_id, version, env_version, key_id, dek_wrapped, nonce, ciphertext, aad_hash, created_by, created_at, status, fingerprint, approval_id, aad_version, writer_profile)
+SELECT secret_id, version, env_version, key_id, dek_wrapped, nonce, ciphertext, aad_hash, created_by, created_at, status, fingerprint, approval_id, aad_version, writer_profile
+FROM trash_secret_versions WHERE trash_secret_versions.secret_id = sqlc.arg(secret_id);
+
+-- name: GetTrashSecret :one
+SELECT * FROM trash_secrets WHERE id = sqlc.arg(id);
+
+-- name: ListTrashSecrets :many
+SELECT * FROM trash_secrets ORDER BY deleted_at DESC, path, id;
+
+-- name: ListTrashSecretVersions :many
+SELECT * FROM trash_secret_versions WHERE secret_id = sqlc.arg(secret_id) ORDER BY version;
+
+-- name: DeleteTrashSecret :execrows
+DELETE FROM trash_secrets WHERE id = sqlc.arg(id);
+
+-- name: DeleteTrashVersions :exec
+DELETE FROM trash_secret_versions WHERE secret_id = sqlc.arg(secret_id);
+
+-- name: ListExpiredTrashIDs :many
+SELECT id FROM trash_secrets WHERE deleted_at < sqlc.arg(cutoff) ORDER BY deleted_at, id;
+
+-- name: ReplaceTrashEnvelope :execrows
+UPDATE trash_secret_versions
+SET env_version = sqlc.arg(env_version), key_id = sqlc.arg(key_id), dek_wrapped = sqlc.arg(dek_wrapped),
+    nonce = sqlc.arg(nonce), ciphertext = sqlc.arg(ciphertext), fingerprint = sqlc.arg(fingerprint)
+WHERE secret_id = sqlc.arg(secret_id) AND version = sqlc.arg(version);

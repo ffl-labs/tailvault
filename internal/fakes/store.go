@@ -38,6 +38,8 @@ type storeState struct {
 	services    map[string]contract.ServiceRecord
 	policyDocs  []contract.PolicyDoc
 	aliases     map[string]contract.SecretAlias
+	trash       map[string]contract.TrashedSecret
+	trashVers   map[string]contract.SecretVersion // secretID/version
 	approvals   map[string]contract.Approval
 	leases      map[string]contract.Lease
 	audit       []contract.Event
@@ -50,7 +52,7 @@ func newState() *storeState {
 		profiles: map[string]contract.Profile{}, agents: map[string]contract.Agent{}, sessions: map[string]contract.Session{},
 		enrollments: map[string]contract.EnrollmentRecord{}, accessReqs: map[string]contract.AccessRequestRecord{},
 		secrets: map[string]contract.Secret{}, versions: map[string]contract.SecretVersion{},
-		services: map[string]contract.ServiceRecord{}, aliases: map[string]contract.SecretAlias{}, approvals: map[string]contract.Approval{}, leases: map[string]contract.Lease{},
+		services: map[string]contract.ServiceRecord{}, aliases: map[string]contract.SecretAlias{}, trash: map[string]contract.TrashedSecret{}, trashVers: map[string]contract.SecretVersion{}, approvals: map[string]contract.Approval{}, leases: map[string]contract.Lease{},
 	}
 }
 
@@ -69,7 +71,7 @@ func (st *storeState) clone() *storeState {
 	return &storeState{
 		system: dc(st.system), operators: dc(st.operators), passkeys: dc(st.passkeys),
 		profiles: dc(st.profiles), agents: dc(st.agents), sessions: dc(st.sessions), enrollments: dc(st.enrollments), accessReqs: dc(st.accessReqs),
-		secrets: dc(st.secrets), versions: dc(st.versions), services: dc(st.services), aliases: dc(st.aliases),
+		secrets: dc(st.secrets), versions: dc(st.versions), services: dc(st.services), aliases: dc(st.aliases), trash: dc(st.trash), trashVers: dc(st.trashVers),
 		policyDocs: dc(st.policyDocs), approvals: dc(st.approvals), leases: dc(st.leases),
 		audit: dc(st.audit), checkpoints: dc(st.checkpoints),
 	}
@@ -80,7 +82,7 @@ func (st *storeState) restore(from *storeState) {
 	st.system, st.operators, st.passkeys, st.profiles = from.system, from.operators, from.passkeys, from.profiles
 	st.agents, st.sessions, st.secrets, st.versions = from.agents, from.sessions, from.secrets, from.versions
 	st.enrollments, st.accessReqs = from.enrollments, from.accessReqs
-	st.aliases = from.aliases
+	st.aliases, st.trash, st.trashVers = from.aliases, from.trash, from.trashVers
 	st.services, st.policyDocs, st.approvals, st.leases = from.services, from.policyDocs, from.approvals, from.leases
 	st.audit, st.checkpoints = from.audit, from.checkpoints
 }
