@@ -65,7 +65,7 @@ export function DeleteSecrets({ initial = '', onDone }: { initial?: string; onDo
         <h2 className="text-sm font-medium">Delete secrets</h2>
         <p className="mt-1 text-xs text-muted">
           One path per line; a path ending in <Mono>/</Mono> deletes every secret below that folder. The batch is all or nothing: a secret that a service or lease still uses refuses it.
-          A deleted secret is gone for every agent and cannot be undone. No value is read or shown.
+          A deleted secret is gone for every agent. Deleting cannot be undone. No value is read or shown.
         </p>
       </div>
       <Field label="Secrets">

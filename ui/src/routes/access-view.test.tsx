@@ -99,6 +99,26 @@ describe('SecretAccess (secret)', () => {
   })
 })
 
+describe('SecretAccess (remove controls)', () => {
+  const actions = { grant: vi.fn(), revoke: vi.fn() }
+  const check = () => {
+    const removes = screen.getAllByRole('button').filter((b) => /remove/i.test(b.textContent ?? ''))
+    expect(removes.length).toBeGreaterThan(0)
+    for (const b of removes) expect(b.textContent).toMatch(/^Remove (all )?access/)
+    for (const b of screen.getAllByRole('button', { hidden: true })) expect(b.textContent).not.toMatch(/delete/i)
+  }
+  it('secret rows read Remove access and nothing says Delete', () => {
+    render(<SecretAccess view={secretView()} actions={actions} />)
+    expect(screen.getAllByRole('button', { name: /^Remove access for / }).map((b) => b.textContent)).toEqual(['Remove access', 'Remove access'])
+    check()
+  })
+  it('the folder control reads Remove all access and nothing says Delete', () => {
+    render(<SecretAccess view={secretView({ scope: 'folder', path: 'a/b', profiles: [{ profile: 'hermes', agents: [ref('a1', 'hermes-1')], counts: counts({ immediate: 1 }), rows: [row({ path: 'a/b/x' })] }] })} actions={actions} />)
+    fireEvent.click(screen.getByText('hermes'))
+    check()
+  })
+})
+
 describe('SecretAccess (folder)', () => {
   const rows = [row({ path: 'a/x' }), row({ path: 'a/y', tier: 'ask', protected: true })]
   const folder = secretView({
@@ -167,6 +187,7 @@ describe('AgentAccess', () => {
       expect(b.textContent).toMatch(/^Remove (all )?access/)
       expect(b.textContent).not.toMatch(/delete/i)
     }
+    for (const b of screen.getAllByRole('button', { hidden: true })) expect(b.textContent).not.toMatch(/delete/i)
   })
   it('says an ACL-bound agent is bound by the tailnet ACL', () => {
     render(<AgentAccess view={agentView({ shared_with: [], binding: { origin: 'legacy', profile: 'hermes', via_acl: true, can_change_profile: false } })} />)

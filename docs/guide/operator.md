@@ -604,7 +604,7 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   all or nothing. In the console, list one path or `folder/` per line, then press **Preview**. A path ending in `/` selects every
   secret below that folder. Preview lists what would go and anything blocking it (an unknown secret, or one still used by a
   policy service, a lease or a stored service). **Delete N secrets with one passkey** (CLI: `--apply`) needs one
-  step-up for the whole batch. Each deleted secret is audited as `secret.delete` with `bulk: true`. A deleted secret is gone for every agent and cannot be undone;
+  step-up for the whole batch. Each deleted secret is audited as `secret.delete` with `bulk: true`. A deleted secret is gone for every agent. Deleting cannot be undone;
   versions go with the secret. API: `POST /v1/secrets/delete` (`?dry_run=true` to preview).
 
 Rotate every credential after a suspected leak, and rotate every imported credential after a

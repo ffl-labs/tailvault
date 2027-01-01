@@ -310,7 +310,7 @@ export function Detail({ secret, usedBy, onMove }: { secret: Secret; usedBy: str
           <p className="text-xs text-muted">All versions are removed and this cannot be undone. To keep the secret and only take access away from an agent, use Remove access under Who can use this.</p>
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="ghost" className="text-bad" onClick={() => del.mutate()} disabled={del.isPending}>{del.isPending ? 'Waiting for passkey…' : 'Delete with passkey'}</Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)} disabled={del.isPending}>Cancel</Button>
+            <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmDelete(false)} disabled={del.isPending}>Cancel</Button>
           </div>
         </div>
       )}

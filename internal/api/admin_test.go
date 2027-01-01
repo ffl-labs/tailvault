@@ -162,6 +162,33 @@ func TestSecretInUseCannotBeDeleted(t *testing.T) {
 	}
 }
 
+// A single delete is refused while a lease or a stored service still uses the secret, and the secret stays.
+func TestSecretUsedByLeaseOrStoredServiceCannotBeDeleted(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	rec := e.do("POST", "/v1/secrets", jsonBody(map[string]any{"path": "stored/token", "kind": "api_key", "value": "stored-CANARY"}), asOp("op-fresh"))
+	if rec.Code != 201 {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	svc := map[string]any{"upstream": "https://api.example.com", "inject": map[string]any{"header": "Authorization", "format": "Bearer {{secret}}"}, "secret": "stored/token"}
+	if rec := e.do("PUT", "/v1/services/stored-svc", jsonBody(svc), asOp("op-fresh")); rec.Code != 200 {
+		t.Fatalf("service: %d %s", rec.Code, rec.Body)
+	}
+	ids := map[string]string{}
+	for _, s := range decode[[]contract.Secret](t, e.do("GET", "/v1/secrets", nil, asOp("op-fresh"))) {
+		ids[s.Path] = s.ID
+	}
+	for path, want := range map[string]string{"smtp/pass": "lease legacy-smtp of profile builder", "stored/token": "service stored-svc"} {
+		p := wantCode(t, e.do("DELETE", "/v1/secrets/"+ids[path], nil, asOp("op-fresh")), contract.CodeInvalidRequest)
+		if !strings.Contains(p.Detail, want) {
+			t.Fatalf("%s: detail %q, want %q", path, p.Detail, want)
+		}
+		if rec := e.do("GET", "/v1/secrets/"+ids[path], nil, asOp("op-stale")); rec.Code != 200 {
+			t.Fatalf("%s was deleted after a refusal: %d", path, rec.Code)
+		}
+	}
+}
+
 func TestPolicyApplyDiffDryRunAndStepUp(t *testing.T) {
 	e := newEnv(t)
 	// invalid documents are rejected with located errors

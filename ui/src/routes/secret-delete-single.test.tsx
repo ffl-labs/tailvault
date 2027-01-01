@@ -39,12 +39,14 @@ describe('single secret delete', () => {
     await waitFor(() => expect(deleteSecret).toHaveBeenCalledWith('sec_1'))
   })
 
-  it('Cancel closes the confirm without deleting and restores the button', () => {
+  it('Cancel closes the confirm without deleting and restores the button', async () => {
     mount()
     fireEvent.click(screen.getByRole('button', { name: 'Delete secret' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' })) // focus moves into the confirm
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
     expect(screen.getByRole('button', { name: 'Delete secret' })).toBeTruthy()
+    await new Promise((r) => setTimeout(r, 20)) // a mutation started by Cancel would have run by now
     expect(deleteSecret).not.toHaveBeenCalled()
   })
 
