@@ -84,6 +84,13 @@ Initialise the vault once (below), then `sudo systemctl enable --now tailvault` 
 Delete the `TAILVAULT_TS_AUTHKEY` line from `/etc/tailvault/tailvault.env` once the node shows up
 in the admin console, and `sudo systemctl restart tailvault` (state persists in `/var/lib/tailvault/tsnet`).
 
+Keep the `TAILVAULT_TS_TAGS` line for the life of the node. Only the auth key is first-join only. If you
+remove the tags line from a node that was started with tags, the vault refuses to start and names the setting;
+put the line back and restart. (On Headscale the tag is on the pre-auth key and this line stays empty.) If the
+node was logged out, create a new single-use, pre-authorised, non-ephemeral tagged auth key, keep the tags
+line, add the key, restart, then remove the key again. Steps:
+[operator guide](../../docs/guide/operator.md#keep-the-tags-setting-tsnet-mode).
+
 First boot only: create the master key and print the **recovery kit once** (store it offline). Do this
 before the first `start`, never next to the running service: `--init` also brings up a tailnet node
 from the same state directory in tsnet mode. `systemd-run` applies the unit's user, environment

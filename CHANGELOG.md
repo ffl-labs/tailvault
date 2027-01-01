@@ -15,8 +15,19 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+### Fixed
+
+- tsnet mode: the server no longer starts a node that was first started with tags when `TAILVAULT_TS_TAGS` is now
+  empty. It exits before contacting the control server and names the setting and the stored tags. The check reads the
+  tags saved in `tailscaled.state` read-only; an unreadable state file only logs a warning and the server starts.
+  Headscale setups, which store no tags, are not affected.
+- The tsnet login error now distinguishes a node with no stored state from one with stored state that is logged out or
+  whose key expired. The second says a new single-use tagged auth key is needed and the tags setting must stay.
+
 ### Changed
 
+- Docs: keep `TAILVAULT_TS_TAGS` set for the life of the node; only the auth key is first-join only. Recovery steps for a
+  logged-out node are in the operator guide.
 - README opens with how secrets are handled: brokered calls, the `run --secret` and lease exceptions, redaction limits and
   encryption at rest.
 - Operator guide and docs brought up to date with 0.2.1. `deploy/KEYD-INSTALL.md` section 5b now has the steps for a planned

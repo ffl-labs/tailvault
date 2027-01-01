@@ -700,6 +700,30 @@ recovery kit ([§11](#11-break-glass-with-the-recovery-kit)), then run
 (API: `POST /v1/system/keyd-rewrap`; there is no console button; needs a fresh step-up, audited as `system.keyd_rewrap`). The next restart then
 unseals by itself. Take a fresh snapshot afterwards. See [`docs/backup.md`](../backup.md#after-a-restore-onto-a-different-node-re-wrap-the-key).
 
+### Keep the tags setting (tsnet mode)
+
+Keep `TAILVAULT_TS_TAGS` set for the life of the node. Only the auth key is first-join only: delete it
+after the node appears, but leave the tags line in place. The one exception is Headscale, where the tag
+rides on the pre-auth key and the setting stays empty ([headscale.md](../headscale.md#tags)).
+
+On every start tsnet sends the configured tags to the control server. If you remove the setting from a node
+that was started with tags, the server now exits before contacting the control server and names
+`TAILVAULT_TS_TAGS` and the tags it found in the stored node state. Put the setting back and restart; the node
+keeps its identity. If the state file cannot be read, the server logs a warning and starts anyway.
+
+If a node has already been logged out (the start error says it has stored state but is logged out or its node
+key expired), recover it without losing the node:
+
+1. Put `TAILVAULT_TS_TAGS` back to the node's tags.
+2. In the Tailscale admin console create a single-use, pre-authorised, non-ephemeral auth key for the same
+   tag, with a short expiry.
+3. Write it to the auth key file (`TAILVAULT_TS_AUTHKEY_FILE`), or set `TAILVAULT_TS_AUTHKEY`, and restart.
+   Keep the state directory: the node keeps its id and name, and keyd still unseals it.
+4. Once the node is up, delete the auth key line and file and restart once more.
+
+This applies to tsnet mode. In sidecar mode the vault ignores `TAILVAULT_TS_TAGS`; the tags are set on the
+Tailscale container (`--advertise-tags`).
+
 ### Notifications and audit forwarding
 
 You are the only human in the loop, so tell the vault how to reach you. Set one or more of the

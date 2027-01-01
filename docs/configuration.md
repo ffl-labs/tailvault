@@ -66,7 +66,7 @@ If you change a port, pass the same number to `tailvault policy generate --port`
 | `TAILVAULT_TS_AUTHKEY` | none | none | tsnet: auth key inline; only needed on first boot |
 | `TAILVAULT_TS_CONTROL_URL` | `server --ts-control-url` | Tailscale's control server | tsnet: control server, e.g. Headscale |
 | `TAILVAULT_TS_HOSTNAME` | `server --ts-hostname` | `tailvault` | tsnet: node hostname |
-| `TAILVAULT_TS_TAGS` | `server --ts-tags` | none | tsnet: comma-separated tags to request, e.g. `tag:tailvault` |
+| `TAILVAULT_TS_TAGS` | `server --ts-tags` | none | tsnet: comma-separated tags to request, e.g. `tag:tailvault`. Keep it set for the life of the node; only the auth key is first-join only. If stored node state was started with tags and this is empty, the server exits before contacting the control server. Leave it empty on Headscale, where the key carries the tag ([details](headscale.md#tags), [recovery](guide/operator.md#keep-the-tags-setting-tsnet-mode)) |
 | `TAILVAULT_TS_EPHEMERAL` | `server --ts-ephemeral` | off | tsnet: register as an ephemeral node |
 | `TAILVAULT_KEYD_URL` | `server --keyd-url` | none | keyd base URL |
 | `TAILVAULT_KEYD_PIN` | none | none | SHA-256 SPKI pin of an https keyd |

@@ -82,7 +82,7 @@ func TestStartFailsFastWithoutAuthKey(t *testing.T) {
 	if el := time.Since(start); el > 30*time.Second {
 		t.Fatalf("Start took %v; must fail fast", el)
 	}
-	for _, want := range []string{"needs login", EnvAuthKey} {
+	for _, want := range []string{"needs login", "no stored state", EnvAuthKey} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}
@@ -287,5 +287,38 @@ func TestEgressGuardViaNode(t *testing.T) {
 	}
 	if p := contract.AsProblem(err); p.Code != contract.CodeUpstreamBlocked {
 		t.Fatalf("internal:false failed with %v, want the %s SSRF refusal", err, contract.CodeUpstreamBlocked)
+	}
+}
+
+// TestStoredTagsReadFromRealState runs a real embedded node with tags, then
+// checks that the stored-prefs reader sees them in the state tsnet wrote, that
+// the same tags start again, and that empty tags are refused.
+func TestStoredTagsReadFromRealState(t *testing.T) {
+	control := newControl(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	state := filepath.Join(dir, "s")
+	cfg := Config{Mode: ModeTSNet, StateDir: state, ControlURL: control.HTTPTestServer.URL, DataDir: dir, Hostname: "tags-test", Tags: []string{"tag:tailvault"}}
+	n, err := Start(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.Close()
+	got, err := storedAdvertiseTags(state)
+	if err != nil || len(got) != 1 || got[0] != "tag:tailvault" {
+		t.Fatalf("stored tags = %v, err = %v; want [tag:tailvault]", got, err)
+	}
+	n, err = Start(ctx, cfg)
+	if err != nil {
+		t.Fatalf("restart with the same tags: %v", err)
+	}
+	n.Close()
+	cfg.Tags = nil
+	if n, err = Start(ctx, cfg); err == nil {
+		n.Close()
+		t.Fatal("restart with empty tags succeeded")
+	} else if !strings.Contains(err.Error(), EnvTags) {
+		t.Fatalf("error %q does not name %s", err, EnvTags)
 	}
 }

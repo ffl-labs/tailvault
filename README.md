@@ -282,6 +282,9 @@ export TAILVAULT_TS_AUTHKEY_FILE=$PWD/ts-authkey TAILVAULT_TS_TAGS=tag:tailvault
 ./tailvault server --data ./vault-data --listen :8443
 ```
 
+Keep `TAILVAULT_TS_TAGS` set on every later start, for the life of the node. Only the auth key is
+first-join only. (On Headscale leave it empty and put the tag on the pre-auth key.)
+
 > **Warning: the tsnet state is the vault's identity.** keyd binds the wrapped master key to the vault's
 > tailnet node. Keep `<data>/tsnet` (here `./vault-data/tsnet`) and never delete the vault's device in the
 > Tailscale admin console. If either is lost, the vault rejoins as a new node and keyd refuses to unseal

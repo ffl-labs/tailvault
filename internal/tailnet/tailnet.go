@@ -12,6 +12,7 @@ package tailnet
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -20,6 +21,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -202,10 +204,14 @@ func Start(ctx context.Context, c Config) (*Node, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	if err := checkStoredTags(dir, c.Tags, log); err != nil {
+		return nil, err
+	}
 	key, err := c.authKeyFor(dir, log)
 	if err != nil {
 		return nil, err
 	}
+	hadState := hasNodeState(dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("tailnet: state dir: %w", err)
 	}
@@ -229,7 +235,7 @@ func Start(ctx context.Context, c Config) (*Node, error) {
 		_ = s.Close()
 		return nil, err
 	}
-	st, err := waitUp(ctx, s, lc, key != "")
+	st, err := waitUp(ctx, s, lc, key != "", hadState)
 	if err != nil {
 		_ = s.Close()
 		return nil, err
@@ -244,7 +250,7 @@ const pollInterval = 250 * time.Millisecond
 // waitUp blocks until the node is Running. tsnet's Up never returns while the
 // node sits in NeedsLogin, so the state is polled alongside it; with no auth
 // key configured, NeedsLogin is a configuration error and fails fast.
-func waitUp(ctx context.Context, s *tsnet.Server, lc *local.Client, haveKey bool) (*ipnstate.Status, error) {
+func waitUp(ctx context.Context, s *tsnet.Server, lc *local.Client, haveKey, hadState bool) (*ipnstate.Status, error) {
 	upCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	type res struct {
@@ -273,10 +279,81 @@ func waitUp(ctx context.Context, s *tsnet.Server, lc *local.Client, haveKey bool
 			if err == nil && st.BackendState == ipn.NeedsLogin.String() {
 				cancel()
 				<-done
-				return nil, fmt.Errorf("tailnet: tsnet node needs login (no stored state and no auth key, or the stored node key expired); set %s or %s and restart", EnvAuthKeyFile, EnvAuthKey)
+				return nil, needsLoginError(hadState)
 			}
 		}
 	}
+}
+
+// needsLoginError explains a NeedsLogin state with no auth key. With no state
+// the node never joined; with state it was logged out or its key expired, and
+// the stored identity is only reusable through a fresh auth key.
+func needsLoginError(hadState bool) error {
+	if !hadState {
+		return fmt.Errorf("tailnet: tsnet node needs login: no stored state and no auth key; set %s or %s to a tagged auth key for the first join and restart", EnvAuthKeyFile, EnvAuthKey)
+	}
+	return fmt.Errorf("tailnet: tsnet node needs login: it has stored state but is logged out or its node key expired; create a new single-use tagged auth key, set %s or %s to it and restart. Keep %s set to the node's tags. Remove the auth key again after the node is up", EnvAuthKeyFile, EnvAuthKey, EnvTags)
+}
+
+// storedAdvertiseTags returns the AdvertiseTags saved in the node prefs inside
+// dir/tailscaled.state. It only reads the file.
+func storedAdvertiseTags(dir string) ([]string, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "tailscaled.state"))
+	if err != nil {
+		return nil, err
+	}
+	var store map[string][]byte // tailscaled's file store: key -> value bytes (base64 in JSON)
+	if err := json.Unmarshal(b, &store); err != nil {
+		return nil, fmt.Errorf("parse state file: %w", err)
+	}
+	var keys []string
+	if cur := store["_current-profile"]; len(cur) > 0 {
+		keys = append(keys, string(cur)) // the value is the prefs key, e.g. "profile-041d"
+	} else {
+		for k := range store {
+			if strings.HasPrefix(k, "profile-") {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		keys = append(keys, "_daemon") // pre-profile layout
+	}
+	var tags []string
+	for _, k := range keys {
+		raw := store[k]
+		if len(raw) == 0 {
+			continue
+		}
+		var prefs struct{ AdvertiseTags []string }
+		if err := json.Unmarshal(raw, &prefs); err != nil {
+			return nil, fmt.Errorf("parse stored prefs: %w", err)
+		}
+		tags = append(tags, prefs.AdvertiseTags...)
+	}
+	return tags, nil
+}
+
+// checkStoredTags refuses to start when dir holds node state whose prefs
+// carried tags and the configured tags are now empty: tsnet would re-apply the
+// empty list to the node on connect. It runs before anything contacts the
+// control server. A state file that cannot be read or parsed only logs a
+// warning, so this check never keeps a healthy node down.
+func checkStoredTags(dir string, configured []string, log *slog.Logger) error {
+	if len(configured) > 0 || !hasNodeState(dir) {
+		return nil
+	}
+	prev, err := storedAdvertiseTags(dir)
+	if err != nil {
+		if log != nil {
+			log.Warn("tailnet: could not read the stored node tags; continuing without the tags check", "state_dir", dir, "error", err.Error())
+		}
+		return nil
+	}
+	if len(prev) == 0 {
+		return nil
+	}
+	list := strings.Join(prev, ",")
+	return fmt.Errorf("tailnet: %s is empty but the stored node state was started with tags %s; starting without them changes the node's tags and can log the node out. Set %s=%s again (or pass --ts-tags) and restart", EnvTags, list, EnvTags, list)
 }
 
 func redact(s, secret string) string {
