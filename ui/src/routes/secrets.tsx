@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Link } from '@tanstack/react-router'
-import { api, timeAgo, type Agent, type Secret, type SecretKind, type SecretVersion } from './api'
+import { api, timeAgo, type Agent, type Secret, type SecretKind, type SecretUse, type SecretUseReport, type SecretVersion } from './api'
+import { idlePaths, lastUsedText, noUseText } from './secret-use-model'
 import { Badge, Empty, ErrorNote, Field, Mono, PageHeader } from './kit'
 import { authorName } from './secret-meta'
 import { useNow } from './hooks'
@@ -241,9 +242,10 @@ function FolderDetail({ path, count }: { path: string; count: number }) {
   )
 }
 
-export function Detail({ secret, usedBy, onMove }: { secret: Secret; usedBy: string[]; onMove?: () => void }) {
+export function Detail({ secret, usedBy, use, useReport, onMove }: { secret: Secret; usedBy: string[]; use?: SecretUse; useReport?: SecretUseReport; onMove?: () => void }) {
   const qc = useQueryClient()
   const [value, setValue] = useState('')
+  const referencedBy = use ? use.referenced_by : usedBy
   const rotate = useMutation({
     mutationFn: () => api.rotateSecret(secret.id, value),
     onSuccess: async () => {
@@ -253,6 +255,18 @@ export function Detail({ secret, usedBy, onMove }: { secret: Secret; usedBy: str
   })
   const del = useMutation({ mutationFn: () => api.deleteSecret(secret.id), onSuccess: () => qc.invalidateQueries({ queryKey: ['secrets'] }) })
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteAnyway, setDeleteAnyway] = useState(false)
+  // The server says what to warn about (who can reach the secret, recent use); the console only shows it.
+  const delPreview = useQuery({
+    queryKey: ['secrets', secret.id, 'delete-preview'],
+    queryFn: () => api.previewDeleteSecrets({ paths: [secret.path], prefixes: [] }),
+    enabled: confirmDelete,
+    retry: false,
+    gcTime: 0,
+  })
+  const delWarnings = delPreview.data?.secrets.find((s) => s.id === secret.id)?.warnings ?? []
+  const delProfiles = delPreview.data?.secrets.find((s) => s.id === secret.id)?.profiles ?? []
+  const delReady = !delPreview.isPending && (delWarnings.length === 0 || deleteAnyway)
   const onRotate = (e: FormEvent) => {
     e.preventDefault()
     rotate.mutate()
@@ -282,8 +296,14 @@ export function Detail({ secret, usedBy, onMove }: { secret: Secret; usedBy: str
       <WhoCanUse key={secret.path} path={secret.path} scope="secret" />
       <VersionsPanel secret={secret} />
       <section>
-        <h3 className="mb-2 text-sm font-medium">Used by</h3>
-        {usedBy.length ? <div className="flex flex-wrap gap-1.5">{usedBy.map((s) => <Badge key={s}>{s}</Badge>)}</div> : <p className="text-sm text-muted">No service references this secret.</p>}
+        <h3 className="mb-2 text-sm font-medium">Last used</h3>
+        <p className="text-sm" data-testid="secret-last-used">{lastUsedText(use, useReport)}</p>
+        {use && use.uses_90d > 0 && <p className="mt-1 text-xs text-muted">{use.uses_90d} {use.uses_90d === 1 ? 'use' : 'uses'} in the last 90 days{use.last_used_via === 'reveal' ? ' (a reveal by an operator counts as use)' : ''}.</p>}
+        {use && use.referenced_by.length > 0 && <p className="mt-1 text-xs text-muted" data-testid="secret-used-by-service">Used by a service: a service or lease reads it through the broker, and that use is not recorded per secret, so it is never listed as unused.</p>}
+      </section>
+      <section>
+        <h3 className="mb-2 text-sm font-medium">Services that reference this secret</h3>
+        {referencedBy.length ? <div className="flex flex-wrap gap-1.5">{referencedBy.map((s) => <Badge key={s}>{s}</Badge>)}</div> : <p className="text-sm text-muted">No service references this secret.</p>}
       </section>
       {secret.current_version > 0 && (
         <section>
@@ -300,7 +320,7 @@ export function Detail({ secret, usedBy, onMove }: { secret: Secret; usedBy: str
         <div className="mt-2"><ErrorNote error={rotate.error} /></div>
       </section>
       <div className="flex flex-wrap items-center gap-2">
-        {!confirmDelete && <Button size="sm" variant="ghost" className="text-bad" onClick={() => { del.reset(); setConfirmDelete(true) }}>Delete secret</Button>}
+        {!confirmDelete && <Button size="sm" variant="ghost" className="text-bad" onClick={() => { del.reset(); setDeleteAnyway(false); setConfirmDelete(true) }}>Delete secret</Button>}
         {onMove && secret.origin !== 'agent' && !secret.path.startsWith('restricted/') && <Button size="sm" variant="secondary" data-testid="rename-secret" onClick={onMove}>Move / rename…</Button>}
         <ErrorNote error={del.error} />
       </div>
@@ -308,8 +328,19 @@ export function Detail({ secret, usedBy, onMove }: { secret: Secret; usedBy: str
         <div role="alertdialog" aria-labelledby="del-h" data-testid="delete-confirm" className="flex flex-col gap-2 rounded-md border border-bad/40 bg-bad/10 p-3 text-sm">
           <p id="del-h" className="font-medium">Delete <Mono>{secret.path}</Mono>? It is gone for every agent.</p>
           <p className="text-xs text-muted">All versions are removed and this cannot be undone. To keep the secret and only take access away from an agent, use Remove access under Who can use this.</p>
+          {delPreview.data && (
+            <div data-testid="delete-warnings" className="flex flex-col gap-1 text-xs">
+              <p>{delProfiles.length ? <>Profiles that can use it now: {delProfiles.map((p) => <Badge key={p}>{p}</Badge>)}</> : 'No profile can use it now.'}</p>
+              {delWarnings.length > 0 && (
+                <label className="flex items-center gap-2 font-medium text-bad">
+                  <input type="checkbox" checked={deleteAnyway} onChange={(e) => setDeleteAnyway(e.target.checked)} />
+                  Delete anyway: {delWarnings.join('; ')}
+                </label>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="ghost" className="text-bad" onClick={() => del.mutate()} disabled={del.isPending}>{del.isPending ? 'Waiting for passkey…' : 'Delete with passkey'}</Button>
+            <Button size="sm" variant="ghost" className="text-bad" onClick={() => del.mutate()} disabled={del.isPending || !delReady}>{del.isPending ? 'Waiting for passkey…' : 'Delete with passkey'}</Button>
             <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmDelete(false)} disabled={del.isPending}>Cancel</Button>
           </div>
         </div>
@@ -369,6 +400,8 @@ export function NewSecret({ onDone, initialPath = '', focusNonce = 0 }: { onDone
 export function SecretsScreen() {
   const secrets = useQuery({ queryKey: ['secrets'], queryFn: api.secrets })
   const services = useQuery({ queryKey: ['services'], queryFn: api.services })
+  const useQ = useQuery({ queryKey: ['secrets', 'use'], queryFn: api.secretUse, retry: false })
+  const [onlyIdle, setOnlyIdle] = useState(false)
   const [selId, setSelId] = useState<string | null>(null)
   const [selFolder, setSelFolder] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
@@ -392,6 +425,9 @@ export function SecretsScreen() {
   const [reveal, setReveal] = useState<RevealRequest | undefined>()
   const sel = list.find((s) => s.id === selId)
   const usedBy = (services.data ?? []).filter((s) => s.secret === sel?.path).map((s) => s.name)
+  const useOf = (id?: string) => useQ.data?.secrets.find((u) => u.id === id)
+  const idle = idlePaths(useQ.data)
+  const shown = onlyIdle ? list.filter((s) => idle.has(s.path)) : list
   return (
     <>
       <PageHeader title="Secrets">
@@ -420,8 +456,19 @@ export function SecretsScreen() {
         <Empty icon={KeyRound} title="The vault is empty" hint="Store a first secret under a path like github/token. Agents never see the value; the broker injects it." />
       ) : (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[18rem_minmax(0,1fr)]">
-          <Card className="self-start p-2"><SecretTree secrets={list} loaded={secrets.data !== undefined} loading={secrets.isLoading} selectedId={selFolder ? null : selId} onSelect={(s) => { setSelId(s.id); setSelFolder(null) }} selectedFolder={selFolder} onSelectFolder={(f) => setSelFolder(f)} reveal={reveal} onCreateIn={openNew} /></Card>
-          {selFolder ? <FolderDetail path={selFolder} count={list.filter((s) => s.path.startsWith(selFolder + '/')).length} /> : sel ? <Detail key={sel.id} secret={sel} usedBy={usedBy} onMove={() => openMove(sel.path + ' ')} /> : <Card className="grid place-items-center p-10 text-sm text-muted">Select a secret or folder to see its versions and who can use it.</Card>}
+          <div className="flex flex-col gap-2 self-start">
+            {useQ.data && (
+              <Card className="flex flex-col gap-1 p-3 text-xs">
+                <label className="flex items-center gap-2 font-medium">
+                  <input type="checkbox" data-testid="idle-filter" checked={onlyIdle} onChange={(e) => setOnlyIdle(e.target.checked)} />
+                  Not used in {useQ.data.idle_days} days{onlyIdle ? ` (${shown.length})` : ''}
+                </label>
+                {onlyIdle && <p className="text-muted" data-testid="idle-note">{useQ.data.covers_idle_window ? 'Secrets with no recorded use, not counting those a service or lease references.' : noUseText(useQ.data)} A reveal by an operator counts as use.</p>}
+              </Card>
+            )}
+            <Card className="p-2"><SecretTree secrets={shown} loaded={secrets.data !== undefined} loading={secrets.isLoading} selectedId={selFolder ? null : selId} onSelect={(s) => { setSelId(s.id); setSelFolder(null) }} selectedFolder={selFolder} onSelectFolder={(f) => setSelFolder(f)} reveal={reveal} onCreateIn={openNew} /></Card>
+          </div>
+          {selFolder ? <FolderDetail path={selFolder} count={list.filter((s) => s.path.startsWith(selFolder + '/')).length} /> : sel ? <Detail key={sel.id} secret={sel} usedBy={usedBy} use={useOf(sel.id)} useReport={useQ.data} onMove={() => openMove(sel.path + ' ')} /> : <Card className="grid place-items-center p-10 text-sm text-muted">Select a secret or folder to see its versions and who can use it.</Card>}
         </div>
       )}
     </>

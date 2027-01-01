@@ -1114,6 +1114,14 @@ export function createAdmin(h) {
       audit({ action: 'secret.move', target: `secrets x${items.length}` })
       return send(res, 200, result(false))
     }
+    if (key === 'GET /v1/secrets/use') {
+      // github/pat-acme was used 3 days ago; every other secret has no recorded use.
+      const secrets = st.secrets.map((s) => {
+        const u = s.id === 'sec_gh' ? { last_used_at: iso(-259_200_000), last_used_by: 'agent-a', last_used_via: 'run', uses_90d: 12 } : { uses_90d: 0 }
+        return { id: s.id, path: s.path, ...u, referenced_by: [], idle: !u.last_used_at }
+      })
+      return send(res, 200, { audit_since: iso(-200 * 86_400_000), idle_days: 90, covers_idle_window: true, secrets })
+    }
     if (key === 'POST /v1/secrets/delete') {
       const dry = url.searchParams.get('dry_run') === 'true' || url.searchParams.get('dry_run') === '1'
       if (!dry && !needStepUp(req, res)) return
@@ -1135,7 +1143,8 @@ export function createAdmin(h) {
         if (!hit.length) problems.push({ path: f, code: 'not_found', detail: 'no secrets under this folder' })
         for (const s of hit) picked.set(s.id, s)
       }
-      const items = [...picked.values()].sort((a, b2) => a.path.localeCompare(b2.path)).map((s) => ({ id: s.id, path: s.path }))
+      const used = (s) => (s.id === 'sec_gh' ? { last_used_at: iso(-259_200_000), last_used_by: 'agent-a', last_used_via: 'run' } : null)
+      const items = [...picked.values()].sort((a, b2) => a.path.localeCompare(b2.path)).map((s) => ({ id: s.id, path: s.path, ...(dry ? { ...used(s), profiles: used(s) ? ['claude-code-builder'] : [], warnings: used(s) ? ['profile claude-code-builder can use it', 'used in the last 30 days (by agent-a, run)'] : [] } : {}) }))
       const result = (dry_run) => ({ dry_run, ok: problems.length === 0, secrets: items, problems })
       if (dry) return send(res, 200, result(true))
       if (problems.length) return problem(res, 409, 'conflict', 'bulk delete refused; nothing was deleted')

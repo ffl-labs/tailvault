@@ -351,6 +351,7 @@ func (s *Server) routes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/system/updates", s.putUpdates)
 	mux.HandleFunc("POST /v1/system/updates/check", s.checkUpdatesNow)
 	mux.HandleFunc("GET /v1/secrets/aliases", s.listSecretAliases)
+	mux.HandleFunc("GET /v1/secrets/use", s.listSecretUse)
 	mux.HandleFunc("GET /v1/secrets/{id}", s.getSecret)
 	mux.HandleFunc("DELETE /v1/secrets/{id}", s.deleteSecret)
 	mux.HandleFunc("POST /v1/secrets/{id}/versions", s.rotateSecret)

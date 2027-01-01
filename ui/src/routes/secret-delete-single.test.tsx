@@ -6,9 +6,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const deleteSecret = vi.fn()
+const previewDeleteSecrets = vi.fn().mockResolvedValue({ dry_run: true, ok: true, secrets: [], problems: [] })
 vi.mock('./api', async (orig) => ({
   ...(await orig<typeof import('./api')>()),
-  api: { deleteSecret: (...a: unknown[]) => deleteSecret(...a) },
+  api: { deleteSecret: (...a: unknown[]) => deleteSecret(...a), previewDeleteSecrets: (...a: unknown[]) => previewDeleteSecrets(...a) },
 }))
 vi.mock('./access-view', () => ({ WhoCanUse: () => <p>who</p> }))
 import { Detail } from './secrets'
@@ -35,6 +36,8 @@ describe('single secret delete', () => {
     const dlg = screen.getByRole('alertdialog')
     expect(dlg.textContent).toContain('shared/old/example-secret')
     expect(dlg.textContent).toContain('gone for every agent')
+    // The delete waits for the server's preview (warnings) before it can be pressed.
+    await waitFor(() => expect((screen.getByRole('button', { name: 'Delete with passkey' }) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByRole('button', { name: 'Delete with passkey' }))
     await waitFor(() => expect(deleteSecret).toHaveBeenCalledWith('sec_1'))
   })

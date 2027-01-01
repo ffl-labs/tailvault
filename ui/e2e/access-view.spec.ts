@@ -50,7 +50,7 @@ test('secret: "Who can use this" shows tiers, agents, via popover and who has no
   await expect(who.getByRole('button', { name: 'Give access' })).toBeVisible()
   await expect(who.getByRole('button', { name: /change/i })).toHaveCount(0)
   // the rest of the detail card is still there, after the new section
-  await expect(page.getByText('Used by')).toBeVisible()
+  await expect(page.getByText('Services that reference this secret')).toBeVisible()
   await shot(page, `secret-${page.viewportSize()?.width ?? 0}`)
 })
 

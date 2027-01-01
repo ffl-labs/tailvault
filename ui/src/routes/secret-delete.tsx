@@ -6,12 +6,16 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { api, type Secret, type SecretBulkDeleteResult } from './api'
+import { api, timeAgo, type Secret, type SecretBulkDeleteResult } from './api'
 import { SecretChecklist } from './secret-checklist'
 import { deletablePaths } from './secret-move-model'
 import { Badge, ErrorNote, Field, inputCls, Mono } from './kit'
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
+
+/** Last use of one previewed secret, as the server reported it. */
+const rowUseText = (s: SecretBulkDeleteResult['secrets'][number]): string =>
+  s.last_used_at ? `${s.last_used_via === 'reveal' ? 'last revealed' : 'last used'} ${timeAgo(s.last_used_at)}${s.last_used_via === 'reveal' ? '' : ` by ${s.last_used_by ?? 'unknown'}`}` : 'no use recorded'
 
 /** One path or folder/ per line; blank lines and `#` comments are ignored, only the first column is used. */
 export function parseDeleteLines(text: string): { paths: string[]; prefixes: string[] } {
@@ -71,8 +75,12 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
     if (plan && plan.key !== key) setPlan(null)
   }, [plan, key])
   const current = plan && plan.key === key ? plan.result : null
+  // Warnings come from the server and never block; the operator ticks one box to go on.
+  const warned = current ? current.secrets.filter((s) => (s.warnings?.length ?? 0) > 0).length : 0
+  const [anyway, setAnyway] = useState(false)
+  useEffect(() => setAnyway(false), [current])
   const canPreview = count > 0 && !preview.isPending && !apply.isPending
-  const canApply = !!current && current.ok && current.secrets.length > 0 && !apply.isPending
+  const canApply = !!current && current.ok && current.secrets.length > 0 && !apply.isPending && (warned === 0 || anyway)
 
   if (done) {
     return (
@@ -126,8 +134,20 @@ export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: str
           )}
           {current.secrets.length > 0 && (
             <ul className="max-h-64 overflow-auto rounded-md border border-border p-2 text-xs" aria-label="Secrets to delete">
-              {current.secrets.map((s) => <li key={s.id}><Mono>{s.path}</Mono></li>)}
+              {current.secrets.map((s) => (
+                <li key={s.id} data-testid="delete-row">
+                  <Mono>{s.path}</Mono>
+                  <span className="ml-2 text-muted">{rowUseText(s)}</span>
+                  {s.profiles && s.profiles.length > 0 && <span className="ml-2">can be used by {s.profiles.map((p) => <Badge key={p}>{p}</Badge>)}</span>}
+                </li>
+              ))}
             </ul>
+          )}
+          {warned > 0 && (
+            <label className="flex items-start gap-2 text-sm font-medium text-bad">
+              <input type="checkbox" data-testid="delete-anyway" className="mt-1" checked={anyway} onChange={(e) => setAnyway(e.target.checked)} />
+              <span>Delete anyway: {plural(warned, 'secret')} can be used by a profile or {warned === 1 ? 'was' : 'were'} used in the last 30 days.</span>
+            </label>
           )}
         </section>
       )}

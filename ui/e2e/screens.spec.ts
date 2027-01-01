@@ -175,7 +175,7 @@ test('secrets: rotate adds a version; navigating away clears a revealed value', 
   await page.goto('/ui/secrets')
   await page.getByRole('treeitem', { name: /pat-acme/ }).click()
   await expect(page.getByText('v2 · current')).toBeVisible()
-  await expect(page.getByText('Used by')).toBeVisible()
+  await expect(page.getByText('Services that reference this secret')).toBeVisible()
   await page.getByLabel('New value').fill('ghp_rotated')
   await page.getByRole('button', { name: 'Rotate' }).click()
   await expect(page.getByText('v3 · current')).toBeVisible()

@@ -63,3 +63,25 @@ test('delete secrets: a folder box ticks every secret in it, and the paste box i
   await form.getByTestId('delete-mode').click()
   await expect(form.getByLabel('github/pat-acme', { exact: true })).toBeChecked()
 })
+
+test('the secret page shows last use, the idle filter lists unused secrets, and delete asks first when a profile can use the secret', async ({ page, context }) => {
+  await signInWithPasskeys(page, context)
+  await page.goto('/ui/secrets')
+  await page.getByRole('treeitem', { name: /pat-acme/ }).click()
+  await expect(page.getByTestId('secret-last-used')).toContainText('Last used 3d ago by agent-a (run)')
+
+  // The filter keeps only secrets with no recorded use.
+  await page.getByTestId('idle-filter').check()
+  await expect(page.getByRole('treeitem', { name: /pat-staging/ })).toBeVisible()
+  await expect(page.getByRole('treeitem', { name: /pat-acme/ })).toHaveCount(0)
+  await page.getByTestId('idle-filter').uncheck()
+
+  // Single delete: the warning must be ticked before the passkey button works.
+  await page.getByRole('treeitem', { name: /pat-acme/ }).click()
+  await page.getByRole('button', { name: 'Delete secret' }).click()
+  const confirm = page.getByTestId('delete-confirm')
+  await expect(confirm).toContainText('claude-code-builder')
+  await expect(confirm.getByRole('button', { name: 'Delete with passkey' })).toBeDisabled()
+  await confirm.getByRole('checkbox').check()
+  await expect(confirm.getByRole('button', { name: 'Delete with passkey' })).toBeEnabled()
+})

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/ffl-labs/tailvault/internal/contract"
 )
@@ -35,6 +36,13 @@ type SecretBulkDeleteRequest struct {
 type BulkDeleteItem struct {
 	ID   string `json:"id"`
 	Path string `json:"path"`
+	// Preview only: last recorded use, the profiles that can use the secret now,
+	// and what the operator should confirm before deleting. Warnings do not block.
+	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
+	LastUsedBy  string     `json:"last_used_by,omitempty"`
+	LastUsedVia string     `json:"last_used_via,omitempty"`
+	Profiles    []string   `json:"profiles,omitempty"`
+	Warnings    []string   `json:"warnings,omitempty"`
 }
 
 // BulkDeleteProblem is why the batch cannot be applied.
@@ -165,6 +173,10 @@ func (s *Server) bulkDeleteSecrets(w http.ResponseWriter, r *http.Request) {
 	}
 	res.DryRun = dryRun
 	if dryRun {
+		if err := s.annotateDeleteUse(r, res.Secrets); err != nil {
+			fail(w, err)
+			return
+		}
 		writeJSON(w, http.StatusOK, res)
 		return
 	}

@@ -585,6 +585,15 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
 - **Reveal** (Secrets → pick secret → Reveal value): needs passkey step-up, is written to the
   audit log *before* the value is returned, and the plaintext hides itself after 30 seconds.
   API: `POST /v1/secrets/{id}/reveal`. Agents can never do this.
+- **Last use** (Secrets → pick secret → Last used): shows when a secret was last used, by which agent and how
+  (`run` for `tailvault run`, `reveal` for an operator reveal, labelled as such), and how many times in the last 90 days.
+  It is read from the audit log: nothing is stored and nothing extra is written when a secret is used. Only released
+  uses count (`secret.use` with decision `allow`); a request that is merely waiting for approval, a denial and an
+  old-path marker do not. A moved secret keeps its history, and a secret created again at an old path does not inherit
+  the earlier secret's use. A secret that a service or lease references is used through the broker, which the audit log
+  records by service name only, so it shows **Used by a service** and is never listed as unused. The **Not used in 90
+  days** filter in the secret list shows the rest (a secret created less than 90 days ago is not listed). If the audit log is younger than 90 days the console says
+  "no use recorded since <date>" instead. API: `GET /v1/secrets/use` (`?idle_days=N` for the idle list; operator session only).
 - **Copy value** (next to Reveal): same passkey step-up and audit entry as Reveal, but the value goes straight to the
   clipboard and is never rendered on the page.
 - **Rotate** (Secrets → Rotate): needs passkey step-up. Paste the new value; it becomes a new version and the old
@@ -609,7 +618,9 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   nothing under `restricted/` is offered), or choose **Type or paste paths instead** and list one path or `folder/` per line.
   Then press **Preview**. A path ending in `/` selects every
   secret below that folder. Preview lists what would go and anything blocking it (an unknown secret, or one still used by a
-  policy service, a lease or a stored service). **Delete N secrets with one passkey** (CLI: `--apply`) needs one
+  policy service, a lease or a stored service). For each secret the preview also shows its last use and the profiles that
+  can use it now, and warns when a profile can use it or it was used in the last 30 days. Warnings do not block: tick
+  **Delete anyway** to enable the button. **Delete N secrets with one passkey** (CLI: `--apply`) needs one
   step-up for the whole batch. Each deleted secret is audited as `secret.delete` with `bulk: true`. The audit events are written
   before anything is deleted: if the audit log cannot be written, nothing is deleted. If the delete itself then fails, each event is
   followed by a `secret.delete.failed` event. Once the batch is committed the database's write-ahead log is truncated, so the deleted

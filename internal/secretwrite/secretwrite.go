@@ -1213,7 +1213,13 @@ func (s *Service) Env(ctx context.Context, c contract.Caller, req contract.Secre
 	for i, it := range items {
 		paths[i], vers[i] = it.sec.Path, it.ver.Version
 	}
-	meta := map[string]any{"paths": paths, "versions": vers}
+	// secret_ids pin the event to the secrets, not to paths that may later be
+	// reused by a different secret.
+	ids := make([]string, len(items))
+	for i, it := range items {
+		ids[i] = it.sec.ID
+	}
+	meta := map[string]any{"paths": paths, "versions": vers, "secret_ids": ids}
 	if len(operatorPaths) > 0 {
 		meta["operator_paths"] = operatorPaths // operator-imported secrets released under use.operator_paths
 	}

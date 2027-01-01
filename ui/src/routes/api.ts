@@ -70,9 +70,23 @@ export interface SecretMoveItem { secret_id: string; from: string; to: string; k
 export interface SecretBulkDeleteResult {
   dry_run: boolean
   ok: boolean
-  secrets: { id: string; path: string }[]
+  /** last_used_*, profiles and warnings are set on a preview only; warnings do not block the delete. */
+  secrets: { id: string; path: string; last_used_at?: string; last_used_by?: string; last_used_via?: SecretUseVia; profiles?: string[]; warnings?: string[] }[]
   problems: { id?: string; path?: string; code: string; detail: string }[]
 }
+export type SecretUseVia = 'run' | 'reveal'
+export interface SecretUse {
+  id: string
+  path: string
+  last_used_at?: string
+  last_used_by?: string
+  last_used_via?: SecretUseVia
+  uses_90d: number
+  /** Services and leases that name the secret; their use is not attributed to it, so it is never idle. */
+  referenced_by: string[]
+  idle: boolean
+}
+export interface SecretUseReport { audit_since?: string; idle_days: number; covers_idle_window: boolean; secrets: SecretUse[] }
 export interface SecretMoveProblem { from?: string; to?: string; code: string; detail: string }
 export interface SecretMovePolicyEdit { where: string; old: string; new: string[] }
 /** POST /v1/secrets/move: the preview (dry_run) and the applied result share this shape. */
@@ -516,6 +530,8 @@ export const api = {
   putService: (name: string, s: ServiceInput) => withStepUp(() => req<unknown>('PUT', `/v1/services/${enc(name)}`, s)),
   deleteService: (name: string) => withStepUp(() => req<void>('DELETE', `/v1/services/${enc(name)}`)),
   secrets: () => req<Secret[]>('GET', '/v1/secrets'),
+  /** Last use of every secret, read from the audit log (operator session). */
+  secretUse: () => req<SecretUseReport>('GET', '/v1/secrets/use'),
   // Step-up is required for db_admin / ssh_ca kinds and service- or lease-bound paths (AUTH-7);
   // withStepUp only prompts when the server answers step_up_required.
   createSecret: (path: string, kind: SecretKind, value: string) => withStepUp(() => req<Secret>('POST', '/v1/secrets', { path, kind, value })),

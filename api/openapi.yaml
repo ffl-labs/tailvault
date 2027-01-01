@@ -796,6 +796,35 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SecretBulkDeleteResult' }
         default: { $ref: '#/components/responses/Problem' }
+  /v1/secrets/use:
+    get:
+      tags: [admin]
+      operationId: listSecretUse
+      x-stability: experimental
+      summary: Last recorded use of each secret, derived from the audit log (operator)
+      description: |
+        Read-only; nothing is stored. Counts `secret.use` events with decision `allow` (a released `tailvault run`) and
+        operator reveals (`secret.reveal`). A request that is only filed for approval, a denial and the `secret.alias_use`
+        marker (always followed by a `secret.use` under the current path) are not use. A secret's path history comes from
+        `secret.move` events and events older than its `created_at` are ignored.
+        A secret that a service or lease references is used through the broker, which is audited by service name, so it
+        is never `idle`; `referenced_by` names the references. With `idle_days`, only idle secrets are returned.
+        `covers_idle_window` is false when the audit log is younger than the window: the result then means "no use
+        recorded since `audit_since`". Agents cannot call this.
+      security:
+        - operatorSession: []
+      parameters:
+        - name: idle_days
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 3650 }
+          description: Return only secrets with no use in this many days (window 90 when absent, and then every secret is returned).
+      responses:
+        '200':
+          description: The use report.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SecretUseReport' }
+        default: { $ref: '#/components/responses/Problem' }
   /v1/secrets/aliases:
     get:
       tags: [admin]
@@ -3557,6 +3586,27 @@ components:
         next_check_at: { type: string, format: date-time, description: Absent when the interval is `off`. }
         keyd_version: { type: string }
         keyd_status: { type: string, enum: [up_to_date, update_available, cannot_compare, unknown], description: 'keyd compared with the latest release; absent when keyd reports no version.' }
+    SecretUseReport:
+      type: object
+      required: [idle_days, covers_idle_window, secrets]
+      properties:
+        audit_since: { type: string, format: date-time, description: 'Oldest audit event still kept.' }
+        idle_days: { type: integer }
+        covers_idle_window: { type: boolean }
+        secrets:
+          type: array
+          items:
+            type: object
+            required: [id, path, uses_90d, referenced_by, idle]
+            properties:
+              id: { type: string }
+              path: { type: string }
+              last_used_at: { type: string, format: date-time }
+              last_used_by: { type: string, description: 'Agent name (kept after the agent is revoked), or `operator` for a reveal.' }
+              last_used_via: { type: string, enum: [run, reveal] }
+              uses_90d: { type: integer }
+              referenced_by: { type: array, items: { type: string }, description: 'Services and leases that name this secret.' }
+              idle: { type: boolean }
     SecretBulkDeleteRequest:
       type: object
       additionalProperties: false
@@ -3578,6 +3628,11 @@ components:
             properties:
               id: { type: string }
               path: { type: string }
+              last_used_at: { type: string, format: date-time, description: 'Preview only: last recorded use.' }
+              last_used_by: { type: string }
+              last_used_via: { type: string, enum: [run, reveal] }
+              profiles: { type: array, items: { type: string }, description: 'Preview only: profiles that can use the secret now.' }
+              warnings: { type: array, items: { type: string }, description: 'Preview only: shown to the operator to confirm; they do not block the delete.' }
         problems:
           type: array
           items:

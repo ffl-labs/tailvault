@@ -239,6 +239,9 @@ func scenarios() map[string]scenario {
 		"listSecrets": agentScen(func(*testing.T, *env, *agent) []call {
 			return []call{{method: "GET", target: "/v1/secrets", who: "opstale", expect: 200}, {method: "GET", target: "/v1/secrets?prefix=github/", who: "opstale", expect: 200}}
 		}),
+		"listSecretUse": {env: seededAgentEnv, calls: func(*testing.T, *env, *agent) []call {
+			return []call{{method: "GET", target: "/v1/secrets/use", who: "opstale", expect: 200}, {method: "GET", target: "/v1/secrets/use?idle_days=30", who: "opstale", expect: 200}, {method: "GET", target: "/v1/secrets/use", who: "anon", expect: 401}}
+		}},
 		"listSecretAliases": {env: seededAgentEnv, calls: func(*testing.T, *env, *agent) []call {
 			return []call{{method: "GET", target: "/v1/secrets/aliases", who: "opstale", expect: 200}, {method: "GET", target: "/v1/secrets/aliases", who: "anon", expect: 401}}
 		}},

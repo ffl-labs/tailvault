@@ -40,6 +40,7 @@ GET    /v1/policy/services                           experimental   listPolicySe
 GET    /v1/policy/services/{name}                    experimental   getPolicyService
 GET    /v1/secrets                                   experimental   listSecrets
 GET    /v1/secrets/aliases                           experimental   listSecretAliases
+GET    /v1/secrets/use                               experimental   listSecretUse
 GET    /v1/secrets/{id}                              experimental   getSecret
 GET    /v1/secrets/{id}/versions                     experimental   listSecretVersions
 GET    /v1/services                                  stable         listServices
