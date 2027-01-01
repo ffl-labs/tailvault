@@ -372,8 +372,14 @@ Node tag gating is enforced at sign-in and is not part of these views.
   asking you each time", plus the agents that share the profile. Read it, then **Confirm with
   passkey**.
 
-**Remove.** **Remove** on a row takes that access away; it is the same dialog with the tier set to
-none. Removing needs a passkey too: narrowing is a change like any other.
+**Remove access.** **Remove access** on a row takes that access away and the secret stays; it is the same dialog with the tier set to
+none. Removing needs a passkey too: narrowing is a change like any other. It never deletes the secret; the
+confirm line says "The secret stays".
+
+**Delete secret.** **Delete secret** on a secret page is a different action: the secret and all its versions are gone for
+every agent. It first asks you to confirm, showing the secret path and that it is gone for every agent, and then needs a
+passkey. Use **Remove access** instead to keep the secret and take access from one profile. A secret that a service or lease
+still uses refuses the delete. Bulk delete is below.
 
 What the server enforces, whatever the console does:
 
@@ -598,7 +604,7 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   all or nothing. In the console, list one path or `folder/` per line, then press **Preview**. A path ending in `/` selects every
   secret below that folder. Preview lists what would go and anything blocking it (an unknown secret, or one still used by a
   policy service, a lease or a stored service). **Delete N secrets with one passkey** (CLI: `--apply`) needs one
-  step-up for the whole batch. Each deleted secret is audited as `secret.delete` with `bulk: true`. Deleting cannot be undone;
+  step-up for the whole batch. Each deleted secret is audited as `secret.delete` with `bulk: true`. A deleted secret is gone for every agent and cannot be undone;
   versions go with the secret. API: `POST /v1/secrets/delete` (`?dry_run=true` to preview).
 
 Rotate every credential after a suspected leak, and rotate every imported credential after a

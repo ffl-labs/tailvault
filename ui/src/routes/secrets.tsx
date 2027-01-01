@@ -241,7 +241,7 @@ function FolderDetail({ path, count }: { path: string; count: number }) {
   )
 }
 
-function Detail({ secret, usedBy, onMove }: { secret: Secret; usedBy: string[]; onMove?: () => void }) {
+export function Detail({ secret, usedBy, onMove }: { secret: Secret; usedBy: string[]; onMove?: () => void }) {
   const qc = useQueryClient()
   const [value, setValue] = useState('')
   const rotate = useMutation({
@@ -252,6 +252,7 @@ function Detail({ secret, usedBy, onMove }: { secret: Secret; usedBy: string[]; 
     },
   })
   const del = useMutation({ mutationFn: () => api.deleteSecret(secret.id), onSuccess: () => qc.invalidateQueries({ queryKey: ['secrets'] }) })
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const onRotate = (e: FormEvent) => {
     e.preventDefault()
     rotate.mutate()
@@ -299,10 +300,20 @@ function Detail({ secret, usedBy, onMove }: { secret: Secret; usedBy: string[]; 
         <div className="mt-2"><ErrorNote error={rotate.error} /></div>
       </section>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="ghost" className="text-bad" onClick={() => del.mutate()} disabled={del.isPending}>Delete secret</Button>
+        {!confirmDelete && <Button size="sm" variant="ghost" className="text-bad" onClick={() => { del.reset(); setConfirmDelete(true) }}>Delete secret</Button>}
         {onMove && secret.origin !== 'agent' && !secret.path.startsWith('restricted/') && <Button size="sm" variant="secondary" data-testid="rename-secret" onClick={onMove}>Move / rename…</Button>}
         <ErrorNote error={del.error} />
       </div>
+      {confirmDelete && (
+        <div role="alertdialog" aria-labelledby="del-h" data-testid="delete-confirm" className="flex flex-col gap-2 rounded-md border border-bad/40 bg-bad/10 p-3 text-sm">
+          <p id="del-h" className="font-medium">Delete <Mono>{secret.path}</Mono>? It is gone for every agent.</p>
+          <p className="text-xs text-muted">All versions are removed and this cannot be undone. To keep the secret and only take access away from an agent, use Remove access under Who can use this.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="ghost" className="text-bad" onClick={() => del.mutate()} disabled={del.isPending}>{del.isPending ? 'Waiting for passkey…' : 'Delete with passkey'}</Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmDelete(false)} disabled={del.isPending}>Cancel</Button>
+          </div>
+        </div>
+      )}
     </Card>
   )
 }
@@ -410,7 +421,7 @@ export function SecretsScreen() {
       ) : (
         <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-[18rem_minmax(0,1fr)]">
           <Card className="self-start p-2"><SecretTree secrets={list} loaded={secrets.data !== undefined} loading={secrets.isLoading} selectedId={selFolder ? null : selId} onSelect={(s) => { setSelId(s.id); setSelFolder(null) }} selectedFolder={selFolder} onSelectFolder={(f) => setSelFolder(f)} reveal={reveal} onCreateIn={openNew} /></Card>
-          {selFolder ? <FolderDetail path={selFolder} count={list.filter((s) => s.path.startsWith(selFolder + '/')).length} /> : sel ? <Detail secret={sel} usedBy={usedBy} onMove={() => openMove(sel.path + ' ')} /> : <Card className="grid place-items-center p-10 text-sm text-muted">Select a secret or folder to see its versions and who can use it.</Card>}
+          {selFolder ? <FolderDetail path={selFolder} count={list.filter((s) => s.path.startsWith(selFolder + '/')).length} /> : sel ? <Detail key={sel.id} secret={sel} usedBy={usedBy} onMove={() => openMove(sel.path + ' ')} /> : <Card className="grid place-items-center p-10 text-sm text-muted">Select a secret or folder to see its versions and who can use it.</Card>}
         </div>
       )}
     </>

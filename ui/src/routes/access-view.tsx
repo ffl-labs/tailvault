@@ -136,7 +136,7 @@ export function SecretAccess({ view, actions }: { view: AccessSecretView; action
                     <Agents agents={p.agents} />
                     <ViaPopover row={r} profile={p.profile} />
                     {actions && canRevoke && tier !== 'agent_written' && (
-                      <Button size="sm" variant="ghost" className="h-7 px-2 text-bad" aria-label={`Remove access for ${p.profile}`} onClick={() => actions.revoke(p.profile)}>Remove</Button>
+                      <Button size="sm" variant="ghost" className="h-7 px-2 text-bad" aria-label={`Remove access for ${p.profile}`} onClick={() => actions.revoke(p.profile)}>Remove access</Button>
                     )}
                   </li>
                 ))}
@@ -214,7 +214,7 @@ function AccessRowItem({ r, profile, onRemove }: { r: AccessRow; profile: string
       <Mono className="break-all">{r.path}</Mono>
       {r.protected && <ProtectedBadge />}
       <ViaPopover row={r} profile={profile} />
-      {onRemove && r.class === 'operator' && grantablePath(r.path) && <Button size="sm" variant="ghost" className="h-7 px-2 text-bad" aria-label={`Remove access to ${r.path}`} onClick={() => onRemove(r)}>Remove</Button>}
+      {onRemove && r.class === 'operator' && grantablePath(r.path) && <Button size="sm" variant="ghost" className="h-7 px-2 text-bad" aria-label={`Remove access to ${r.path}`} onClick={() => onRemove(r)}>Remove access</Button>}
     </li>
   )
 }

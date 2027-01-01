@@ -116,7 +116,7 @@ func commands() []command {
 					Example:      "tailvault secret move --map mapping.tsv   (dry run: every old -> new path, collisions, policy diff)",
 					MoreExamples: []string{"tailvault secret move --map mapping.tsv --apply --grace-days 7   (one passkey for the whole batch; old paths keep working 7 days, every use is audited)", "tailvault secret move shared/prod/dns/TOKEN shared/dns/TOKEN"},
 					Run:          cliRun(cli.RunSecretMove)},
-				{Name: "delete", Slice: "BD-1", Summary: "operator: delete secrets (paths, or a folder/) in one transaction, all or nothing (dry run by default; --apply needs a passkey step-up)",
+				{Name: "delete", Slice: "BD-1", Summary: "operator: delete secrets (paths, or a folder/); a deleted secret is gone for every agent; one transaction, all or nothing (dry run by default; --apply needs a passkey step-up)",
 					Example:      "tailvault secret delete shared/old/ tmp/TOKEN   (dry run: lists what would be deleted and anything still referenced)",
 					MoreExamples: []string{"tailvault secret delete --file stale.txt --apply   (one passkey for the whole batch; refused if any secret is still referenced)"},
 					Run:          cliRun(cli.RunSecretDelete)},

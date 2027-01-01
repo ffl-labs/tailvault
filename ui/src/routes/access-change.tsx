@@ -140,7 +140,9 @@ function ChangeBody({ spec, onClose, onApplied }: { spec: ChangeSpec; onClose: (
               ? 'Give this agent the access of another profile. Read the change below, then confirm with your passkey. Nothing is stored until you do.'
               : spec.action === 'dedupe'
                 ? 'Put what these profiles have in common into one named list that each of them uses. Nobody’s access changes. Nothing is stored until you confirm with your passkey.'
-                : 'Read the change below, then confirm with your passkey. Nothing is stored until you do.'}
+                : spec.action === 'revoke'
+                  ? 'Takes this access away. The secret stays and other agents keep their access. Read the change below, then confirm with your passkey. Nothing is stored until you do.'
+                  : 'Read the change below, then confirm with your passkey. Nothing is stored until you do.'}
         </Dialog.Description>
       </div>
 

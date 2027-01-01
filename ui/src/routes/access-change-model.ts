@@ -153,7 +153,7 @@ export function confirmLine(intent: AccessIntent, plan: AccessChangePlan, agentN
   }
   if (intent.action === 'revoke' || intent.tier === 'none') {
     const gone = plan.reach.no_longer_usable.length
-    return `Confirm: ${who} can no longer use ${gone > 0 ? plural(gone, 'secret') : 'these paths'}.`
+    return `Confirm: ${who} can no longer use ${gone > 0 ? plural(gone, 'secret') : 'these paths'}. The secret stays; only this access is removed.`
   }
   const how = intent.tier === 'immediate' ? 'with no approval' : 'asking you each time'
   const moved = plan.reach.tier_changed

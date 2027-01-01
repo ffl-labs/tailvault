@@ -168,7 +168,7 @@ describe('AccessChangeDialog', () => {
     await screen.findByTestId('diff-text')
     expect(screen.queryAllByRole('radio')).toHaveLength(0)
     expect(h.previewAccessChange).toHaveBeenCalledWith({ action: 'revoke', profile: 'hermes', targets: [target] })
-    expect(screen.getByTestId('confirm-line').textContent).toBe('Confirm: hermes can no longer use 1 secret.')
+    expect(screen.getByTestId('confirm-line').textContent).toBe('Confirm: hermes can no longer use 1 secret. The secret stays; only this access is removed.')
   })
 
   it('own folder previews with approve preselected and switches to auto on request', async () => {

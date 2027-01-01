@@ -159,6 +159,15 @@ describe('AgentAccess', () => {
     render(<AgentAccess view={agentView()} actions={{ grant: vi.fn(), revoke: vi.fn(), ownFolder: vi.fn() }} />)
     expect(screen.queryByRole('button', { name: 'Same access as…' })).toBeNull() // a screen without the dialog does not show it
   })
+  it('every access-removal control reads Remove access and none says Delete', () => {
+    render(<AgentAccess view={agentView()} actions={{ grant: vi.fn(), revoke: vi.fn(), ownFolder: vi.fn() }} />)
+    const btns = screen.getAllByRole('button').filter((b) => /remove/i.test(b.textContent ?? ''))
+    expect(btns.length).toBeGreaterThan(0)
+    for (const b of btns) {
+      expect(b.textContent).toMatch(/^Remove (all )?access/)
+      expect(b.textContent).not.toMatch(/delete/i)
+    }
+  })
   it('says an ACL-bound agent is bound by the tailnet ACL', () => {
     render(<AgentAccess view={agentView({ shared_with: [], binding: { origin: 'legacy', profile: 'hermes', via_acl: true, can_change_profile: false } })} />)
     expect(screen.getByTestId('access-header').textContent).toContain('used by this agent only')

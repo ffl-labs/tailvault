@@ -108,8 +108,8 @@ describe('confirmLine', () => {
   })
   it('says what a removal removes', () => {
     const p = plan({}, { no_longer_usable: [{ path: 'a' }, { path: 'b' }] })
-    expect(confirmLine({ action: 'revoke', profile: 'hermes' }, p)).toBe('Confirm: hermes can no longer use 2 secrets.')
-    expect(confirmLine({ action: 'grant', profile: 'hermes', tier: 'none' }, p)).toBe('Confirm: hermes can no longer use 2 secrets.')
+    expect(confirmLine({ action: 'revoke', profile: 'hermes' }, p)).toBe('Confirm: hermes can no longer use 2 secrets. The secret stays; only this access is removed.')
+    expect(confirmLine({ action: 'grant', profile: 'hermes', tier: 'none' }, p)).toBe('Confirm: hermes can no longer use 2 secrets. The secret stays; only this access is removed.')
   })
   it('names the folder and the activation for own_folder', () => {
     expect(confirmLine({ action: 'own_folder', activate: 'approve' }, plan(), 'hermes')).toContain('agents/hermes/')
