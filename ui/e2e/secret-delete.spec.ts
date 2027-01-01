@@ -78,7 +78,7 @@ test('the secret page shows last use, the idle filter lists unused secrets, and 
 
   // Single delete: the warning must be ticked before the passkey button works.
   await page.getByRole('treeitem', { name: /pat-acme/ }).click()
-  await page.getByRole('button', { name: 'Delete secret' }).click()
+  await page.getByRole('button', { name: 'Delete secret', exact: true }).click()
   const confirm = page.getByTestId('delete-confirm')
   await expect(confirm).toContainText('claude-code-builder')
   await expect(confirm.getByRole('button', { name: 'Delete with passkey' })).toBeDisabled()

@@ -1041,7 +1041,7 @@ export function createAdmin(h) {
       st.values.set(s.id, b.value)
       return send(res, 201, summary(s))
     }
-    if (seg[2] === 'secrets' && seg[3] && seg[3] !== 'move' && seg[3] !== 'delete' && seg[3] !== 'aliases') {
+    if (seg[2] === 'secrets' && seg[3] && seg[3] !== 'move' && seg[3] !== 'delete' && seg[3] !== 'aliases' && seg[3] !== 'use') {
       const s = st.secrets.find((x) => x.id === seg[3])
       if (!s) return notFound(res)
       if (req.method === 'GET' && seg[4] === 'versions') return send(res, 200, versionInfo(s))
