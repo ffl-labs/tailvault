@@ -996,7 +996,7 @@ export function createAdmin(h) {
       st.values.set(s.id, b.value)
       return send(res, 201, summary(s))
     }
-    if (seg[2] === 'secrets' && seg[3] && seg[3] !== 'move' && seg[3] !== 'aliases') {
+    if (seg[2] === 'secrets' && seg[3] && seg[3] !== 'move' && seg[3] !== 'delete' && seg[3] !== 'aliases') {
       const s = st.secrets.find((x) => x.id === seg[3])
       if (!s) return notFound(res)
       if (req.method === 'GET' && seg[4] === 'versions') return send(res, 200, versionInfo(s))
@@ -1067,6 +1067,35 @@ export function createAdmin(h) {
       for (const it of items) st.secrets.find((x) => x.id === it.secret_id).path = it.to
       st.policyVersion += 1
       audit({ action: 'secret.move', target: `secrets x${items.length}` })
+      return send(res, 200, result(false))
+    }
+    if (key === 'POST /v1/secrets/delete') {
+      const dry = url.searchParams.get('dry_run') === 'true' || url.searchParams.get('dry_run') === '1'
+      if (!dry && !needStepUp(req, res)) return
+      const b = await readJSON(req)
+      const problems = []
+      const picked = new Map()
+      for (const id of b.ids ?? []) {
+        const s = st.secrets.find((x) => x.id === id)
+        if (s) picked.set(s.id, s)
+        else problems.push({ id, code: 'not_found', detail: 'no such secret' })
+      }
+      for (const p of b.paths ?? []) {
+        const s = st.secrets.find((x) => x.path === p)
+        if (s) picked.set(s.id, s)
+        else problems.push({ path: p, code: 'not_found', detail: 'no such secret' })
+      }
+      for (const f of b.prefixes ?? []) {
+        const hit = st.secrets.filter((x) => x.path.startsWith(f))
+        if (!hit.length) problems.push({ path: f, code: 'not_found', detail: 'no secrets under this folder' })
+        for (const s of hit) picked.set(s.id, s)
+      }
+      const items = [...picked.values()].sort((a, b2) => a.path.localeCompare(b2.path)).map((s) => ({ id: s.id, path: s.path }))
+      const result = (dry_run) => ({ dry_run, ok: problems.length === 0, secrets: items, problems })
+      if (dry) return send(res, 200, result(true))
+      if (problems.length) return problem(res, 409, 'conflict', 'bulk delete refused; nothing was deleted')
+      st.secrets = st.secrets.filter((x) => !picked.has(x.id))
+      audit({ action: 'secret.delete', target: `secrets x${items.length}` })
       return send(res, 200, result(false))
     }
     if (key === 'GET /v1/leases') return send(res, 200, [])

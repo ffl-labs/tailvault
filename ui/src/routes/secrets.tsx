@@ -401,7 +401,7 @@ export function SecretsScreen() {
       </PageHeader>
       <ErrorNote error={secrets.error} />
       {moving !== null && <MoveSecrets key={moving + ':' + moveNonce} initial={moving} secrets={secrets.data} onDone={() => setMoving(null)} />}
-      {deleting && <DeleteSecrets onDone={() => setDeleting(false)} />}
+      {deleting && <DeleteSecrets secrets={secrets.data} onDone={() => setDeleting(false)} />}
       {adding && (
         <NewSecret
           initialPath={prefix}

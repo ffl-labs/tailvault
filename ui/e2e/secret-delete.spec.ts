@@ -1,0 +1,65 @@
+import { expect, test, type Page } from '@playwright/test'
+import { signCount, signInWithPasskeys } from './helpers'
+
+const openDelete = async (page: Page) => {
+  await page.goto('/ui/secrets')
+  await page.getByRole('button', { name: 'Delete secrets' }).click()
+  return page.getByLabel('Delete secrets', { exact: true })
+}
+
+for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone', { width: 375, height: 700 }]] as const) {
+  test(`delete secrets by ticking boxes: preview, then one passkey deletes only what was previewed (${name})`, async ({ page, context }) => {
+    await page.setViewportSize(size)
+    const key = await signInWithPasskeys(page, context)
+    const form = await openDelete(page)
+
+    // The form opens with tick boxes; typing paths is one click away. Nothing is offered under restricted/.
+    await expect(form.getByLabel('github/pat-acme', { exact: true })).toBeVisible()
+    await expect(form.getByRole('textbox', { name: 'Secrets' })).toHaveCount(0)
+    await expect(form.getByRole('button', { name: 'Preview' })).toBeDisabled()
+    await expect(form.getByLabel(/^restricted\//)).toHaveCount(0)
+
+    await form.getByLabel('github/pat-staging', { exact: true }).check()
+    await expect(form.getByTestId('delete-selected')).toContainText('1 secret selected')
+    await form.getByRole('button', { name: 'Preview' }).click()
+    await expect(page.getByTestId('delete-plan')).toContainText('github/pat-staging')
+    await expect(page.getByTestId('delete-plan')).not.toContainText('github/pat-acme')
+
+    // Changing the ticks withdraws the preview.
+    await form.getByLabel('github/pat-acme', { exact: true }).check()
+    await expect(page.getByTestId('delete-plan')).toHaveCount(0)
+    await form.getByLabel('github/pat-acme', { exact: true }).uncheck()
+    await form.getByRole('button', { name: 'Preview' }).click()
+
+    // The form fits the viewport at this width.
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+    expect(overflow).toBeLessThanOrEqual(0)
+
+    const before = await signCount(key)
+    await page.getByTestId('delete-apply').click()
+    await expect(page.getByTestId('delete-done')).toContainText('Deleted 1 secret')
+    expect(await signCount(key)).toBeGreaterThan(before)
+    await page.getByRole('button', { name: 'Done' }).click()
+
+    // The other secret in the same folder is still there.
+    const again = await openDelete(page)
+    await expect(again.getByLabel('github/pat-acme', { exact: true })).toBeVisible()
+    await expect(again.getByLabel('github/pat-staging', { exact: true })).toHaveCount(0)
+  })
+}
+
+test('delete secrets: a folder box ticks every secret in it, and the paste box is still available', async ({ page, context }) => {
+  await signInWithPasskeys(page, context)
+  const form = await openDelete(page)
+  await form.getByLabel('All in github').check()
+  await expect(form.getByLabel('github/pat-acme', { exact: true })).toBeChecked()
+  await expect(form.getByLabel('github/pat-staging', { exact: true })).toBeChecked()
+  await form.getByTestId('delete-mode').click()
+  await expect(form.getByRole('textbox', { name: 'Secrets' })).toHaveValue('github/pat-acme\ngithub/pat-staging')
+  await form.getByRole('textbox', { name: 'Secrets' }).fill('github/')
+  await form.getByRole('button', { name: 'Preview' }).click()
+  await expect(page.getByTestId('delete-plan')).toContainText('github/pat-acme')
+  await expect(page.getByRole('button', { name: 'Type or paste paths instead' })).toHaveCount(0)
+  await form.getByTestId('delete-mode').click()
+  await expect(form.getByLabel('github/pat-acme', { exact: true })).toBeChecked()
+})

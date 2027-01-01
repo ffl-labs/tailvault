@@ -1,11 +1,14 @@
-// Bulk delete (POST /v1/secrets/delete): paste secret paths (a trailing / names a folder), preview (no passkey,
+// Bulk delete (POST /v1/secrets/delete): tick secrets or a whole folder (or paste paths; a trailing / names a folder),
+// preview (no passkey,
 // nothing deleted), read the plan, then ONE passkey for the whole batch. All or nothing: a referenced or unknown
 // secret refuses the batch. No value is read or shown.
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { api, type SecretBulkDeleteResult } from './api'
+import { api, type Secret, type SecretBulkDeleteResult } from './api'
+import { SecretChecklist } from './secret-checklist'
+import { deletablePaths } from './secret-move-model'
 import { Badge, ErrorNote, Field, inputCls, Mono } from './kit'
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
@@ -26,10 +29,30 @@ export function parseDeleteLines(text: string): { paths: string[]; prefixes: str
   return { paths, prefixes }
 }
 
-export function DeleteSecrets({ initial = '', onDone }: { initial?: string; onDone: () => void }) {
+/** The listed secrets a typed list names: exact paths, plus everything below each folder/. */
+export const pathsNamedBy = (parsed: { paths: string[]; prefixes: string[] }, listed: string[]): string[] =>
+  listed.filter((p) => parsed.paths.includes(p) || parsed.prefixes.some((f) => p.startsWith(f))).sort()
+
+export function DeleteSecrets({ initial = '', secrets, onDone }: { initial?: string; secrets?: Pick<Secret, 'path'>[]; onDone: () => void }) {
   const qc = useQueryClient()
+  const listed = useMemo(() => deletablePaths(secrets ?? []), [secrets])
+  // Clicking is the default whenever the console knows the secrets; typed paths stay one click away.
+  const [mode, setMode] = useState<'pick' | 'type'>(secrets ? 'pick' : 'type')
+  const [ticked, setTicked] = useState<string[]>([])
   const [text, setText] = useState(initial)
-  const sel = useMemo(() => parseDeleteLines(text), [text])
+  // The list can arrive after the form opens: switch to clicking then, unless something was already typed.
+  const haveList = !!secrets
+  useEffect(() => {
+    if (haveList && text.trim() === '') setMode('pick')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [haveList])
+  const typed = useMemo(() => parseDeleteLines(text), [text])
+  const sel = useMemo(() => (mode === 'pick' ? { paths: ticked, prefixes: [] as string[] } : typed), [mode, ticked, typed])
+  const switchMode = () => {
+    if (mode === 'pick') setText(ticked.join('\n'))
+    else setTicked(pathsNamedBy(typed, listed))
+    setMode(mode === 'pick' ? 'type' : 'pick')
+  }
   const key = JSON.stringify(sel)
   const count = sel.paths.length + sel.prefixes.length
   const [plan, setPlan] = useState<{ key: string; result: SecretBulkDeleteResult } | null>(null)
@@ -64,20 +87,31 @@ export function DeleteSecrets({ initial = '', onDone }: { initial?: string; onDo
       <div>
         <h2 className="text-sm font-medium">Delete secrets</h2>
         <p className="mt-1 text-xs text-muted">
-          One path per line; a path ending in <Mono>/</Mono> deletes every secret below that folder. The batch is all or nothing: a secret that a service or lease still uses refuses it.
+          {mode === 'pick' ? 'Tick the secrets (or a whole folder), then preview.' : <>One path per line; a path ending in <Mono>/</Mono> deletes every secret below that folder.</>} The batch is all or nothing: a secret that a service or lease still uses refuses it.
           A deleted secret is gone for every agent. Deleting cannot be undone. No value is read or shown.
         </p>
       </div>
-      <Field label="Secrets">
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          rows={Math.min(14, Math.max(4, count + 2))}
-          spellCheck={false}
-          placeholder={'shared/old/\ntmp/TOKEN'}
-          className={inputCls + ' h-auto py-2 font-mono text-xs'}
-        />
-      </Field>
+      {mode === 'pick' ? (
+        <div className="flex flex-col gap-4">
+          <SecretChecklist paths={listed} sel={ticked} setSel={setTicked} label="Choose the secrets to delete" emptyText="There are no secrets that can be deleted." countTestId="delete-selected" />
+        </div>
+      ) : (
+        <Field label="Secrets">
+          <textarea
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={Math.min(14, Math.max(4, count + 2))}
+            spellCheck={false}
+            placeholder={'shared/old/\ntmp/TOKEN'}
+            className={inputCls + ' h-auto py-2 font-mono text-xs'}
+          />
+        </Field>
+      )}
+      {secrets && (
+        <div>
+          <Button type="button" size="sm" variant="ghost" data-testid="delete-mode" onClick={switchMode}>{mode === 'pick' ? 'Type or paste paths instead' : 'Pick with clicks instead'}</Button>
+        </div>
+      )}
       <p className="text-xs text-muted" data-testid="delete-count">{plural(sel.paths.length, 'path')}, {plural(sel.prefixes.length, 'folder')}</p>
       <ErrorNote error={preview.error} />
       {current && (

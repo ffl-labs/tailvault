@@ -7,8 +7,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { api, ValidationFailure, type Secret, type SecretMoveResult } from './api'
+import { SecretChecklist } from './secret-checklist'
 import { Badge, ErrorNote, Field, inputCls, Mono } from './kit'
-import { baseName, buildMoves, folderChoices, folderOf, movablePaths, movesKey, parseMoveLines } from './secret-move-model'
+import { baseName, buildMoves, folderChoices, movablePaths, movesKey, parseMoveLines } from './secret-move-model'
 
 const plural = (n: number, one: string, many = one + 's') => `${n} ${n === 1 ? one : many}`
 
@@ -42,43 +43,10 @@ function Picker({ paths, sel, setSel, destChoice, setDestChoice, destNew, setDes
   newName: string
   setNewName: (v: string) => void
 }) {
-  const [filter, setFilter] = useState('')
-  const groups = useMemo(() => {
-    const q = filter.trim().toLowerCase()
-    const m = new Map<string, string[]>()
-    for (const p of paths) if (p.toLowerCase().includes(q)) m.set(folderOf(p), [...(m.get(folderOf(p)) ?? []), p])
-    return [...m.entries()].sort(([a], [b]) => a.localeCompare(b))
-  }, [paths, filter])
-  const shown = groups.flatMap(([, ps]) => ps)
-  const toggle = (ps: string[], on: boolean) => setSel(on ? [...new Set([...sel, ...ps])].sort() : sel.filter((p) => !ps.includes(p)))
   const folders = useMemo(() => folderChoices(paths), [paths])
   return (
     <div className="flex flex-col gap-4">
-      <Field label="1. Choose the secrets to move">
-        <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filter by path" aria-label="Filter secrets" className={inputCls} />
-      </Field>
-      <div className="-mt-2 flex flex-wrap items-center gap-2 text-xs text-muted">
-        <span data-testid="move-selected">{plural(sel.length, 'secret')} selected</span>
-        <Button type="button" size="sm" variant="ghost" disabled={!shown.length} onClick={() => toggle(shown, true)}>Select all shown</Button>
-        <Button type="button" size="sm" variant="ghost" disabled={!sel.length} onClick={() => setSel([])}>Clear</Button>
-      </div>
-      <div role="group" aria-label="Secrets" className="max-h-56 overflow-auto rounded-md border border-border p-2 text-sm">
-        {groups.length === 0 && <p className="p-1 text-xs text-muted">{paths.length ? 'No secret matches the filter.' : 'There are no secrets that can be moved.'}</p>}
-        {groups.map(([folder, ps]) => (
-          <div key={folder} className="mb-1">
-            <label className="flex items-center gap-2 py-0.5 font-medium">
-              <input type="checkbox" aria-label={`All in ${folder || 'top level'}`} checked={ps.every((p) => sel.includes(p))} onChange={(e) => toggle(ps, e.target.checked)} />
-              <Mono>{folder ? folder + '/' : '(top level)'}</Mono>
-            </label>
-            {ps.map((p) => (
-              <label key={p} className="flex items-center gap-2 py-0.5 pl-6">
-                <input type="checkbox" aria-label={p} checked={sel.includes(p)} onChange={(e) => toggle([p], e.target.checked)} />
-                <Mono>{baseName(p)}</Mono>
-              </label>
-            ))}
-          </div>
-        ))}
-      </div>
+      <SecretChecklist paths={paths} sel={sel} setSel={setSel} label="1. Choose the secrets to move" emptyText="There are no secrets that can be moved." countTestId="move-selected" />
       <Field label="2. Move them into folder">
         <select value={destChoice} onChange={(e) => setDestChoice(e.target.value)} aria-label="Destination folder" className="h-9 rounded-md border border-border bg-surface px-3 text-sm text-fg">
           <option value="">Choose a folder…</option>

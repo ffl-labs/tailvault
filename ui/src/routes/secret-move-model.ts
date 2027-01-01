@@ -79,3 +79,7 @@ export function buildMoves(selected: string[], destFolder: string, newName: stri
   }
   return moves
 }
+
+/** Secrets the console offers to delete: anything but restricted/ (agent-written secrets included; the server decides the rest). */
+export const deletablePaths = (secrets: { path: string }[]): string[] =>
+  secrets.filter((s) => !s.path.startsWith('restricted/')).map((s) => s.path).sort()

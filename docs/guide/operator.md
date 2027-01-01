@@ -601,7 +601,9 @@ Watch and cut them off: **Pulse** shows lease countdowns. The agent side has
   (default 7 days, set on the server with `--secret-move-grace`), each use audited as `secret.alias_use`.
   Design: [secret-move.md](../design/secret-move.md).
 - **Bulk delete** (Secrets → **Delete secrets**, or `tailvault secret delete PATH|FOLDER/ ... [--file LIST] [--apply]`): operator-only,
-  all or nothing. In the console, list one path or `folder/` per line, then press **Preview**. A path ending in `/` selects every
+  all or nothing. In the console, tick the secrets to delete (a folder box ticks everything in it; the filter narrows the list;
+  nothing under `restricted/` is offered), or choose **Type or paste paths instead** and list one path or `folder/` per line.
+  Then press **Preview**. A path ending in `/` selects every
   secret below that folder. Preview lists what would go and anything blocking it (an unknown secret, or one still used by a
   policy service, a lease or a stored service). **Delete N secrets with one passkey** (CLI: `--apply`) needs one
   step-up for the whole batch. Each deleted secret is audited as `secret.delete` with `bulk: true`. The audit events are written
