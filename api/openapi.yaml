@@ -3905,13 +3905,6 @@ components:
           description: 'Wildcard entries the preview lists under `empty_entries` that are removed as well. A wildcard entry is never removed otherwise.'
           items: { $ref: '#/components/schemas/PolicyEntryRef' }
         destroy: { type: boolean, description: 'Delete for good instead of moving the secrets to the trash. The value then does not stay in the database or in later backups.' }
-    TrashSelect:
-      type: object
-      additionalProperties: false
-      properties:
-        ids: { type: array, maxItems: 1000, items: { type: string }, description: Trash ids (the id of the secret when it was deleted). }
-        paths: { type: array, maxItems: 1000, items: { type: string }, description: Exact secret paths. }
-        prefixes: { type: array, maxItems: 1000, items: { type: string }, description: 'Folders; each ends with `/`.' }
     TrashRestoreRequest:
       type: object
       additionalProperties: false
