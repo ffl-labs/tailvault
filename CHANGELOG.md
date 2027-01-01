@@ -15,6 +15,10 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+### Added
+
+- Console **Secrets → Delete secrets** works by clicking too: tick secrets or a whole folder (the list can be filtered), or switch to pasting paths. The preview, the all-or-nothing batch, deleting exactly the previewed secrets and the single passkey are unchanged; `restricted/` is not offered.
+
 ### Fixed
 
 - tsnet mode: the server no longer starts a node that was first started with tags when `TAILVAULT_TS_TAGS` is now
@@ -61,7 +65,6 @@ image were published.
 
 - Console **Secrets → Move secrets** works by clicking: tick secrets or a whole folder, pick or name the destination,
   optionally rename a single secret, and see every old → new pair before the preview. Typed paths are still available.
-- Console **Secrets → Delete secrets** works by clicking too: tick secrets or a whole folder (the list can be filtered), or switch to pasting paths. The preview, the all-or-nothing batch, deleting exactly the previewed secrets and the single passkey are unchanged; `restricted/` is not offered.
 - Bulk secret delete: `tailvault secret delete PATH|FOLDER/ ... [--file LIST] [--apply]`, Console **Secrets → Delete secrets**, and `POST /v1/secrets/delete`. All or nothing in one transaction; a dry run by default that lists what would go and anything still referenced; applying takes one passkey step-up for the whole batch and deletes exactly the previewed secrets. Each deletion is audited as `secret.delete` (`bulk: true`).
 
 - `tailvault server --init` prints a one-time **setup code** next to the recovery kit. Registering the first passkey needs it (`setup_code`) and uses it up.
