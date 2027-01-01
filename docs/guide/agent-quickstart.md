@@ -459,7 +459,7 @@ identifies the code.
 | `approval_denied` | A human said no | `contact_operator` | 20 |
 | `upstream_blocked` | The egress guard refused the destination, or the service is bound to a secret that does not exist yet | none for a blocked destination; `contact_operator` with a `message` for a missing secret | 21 |
 | `upstream_error` | Upstream unreachable or timed out | `retry` | 22 |
-| `sealed` | The vault is sealed (keyd unreachable); every route refuses | `retry` | 23 |
+| `sealed` | The vault is sealed (it started while keyd was unreachable, or has not unsealed yet); every route refuses. A running, unsealed vault keeps serving while keyd is down, so this error means a restart, not a keyd outage | `retry` | 23 |
 | `lease_unavailable` | The backend for the lease (Postgres, SSH CA) is down | `retry` | 24 |
 | `invalid_request` | Malformed request or body | none: fix the request | 25 |
 | `not_found` | Unknown resource id | none | 26 |

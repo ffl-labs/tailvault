@@ -28,6 +28,7 @@ three ways to run it:
 ## Contents
 
 - [Where keyd runs](#where-keyd-runs)
+- [When keyd is down](#when-keyd-is-down)
 - [TPM mode](#tpm-mode)
 - [Software-sealed mode](#software-sealed-mode)
 - [Threat-model comparison](#threat-model-comparison)
@@ -48,6 +49,32 @@ beside it.
 
 Evaluation mode is the one exception: it runs on the vault's own host and
 trusts local callers. See [Evaluation mode](#evaluation-mode).
+
+## When keyd is down
+
+The vault needs keyd to **unseal**, not to keep running. Once unsealed, the master
+key is in the vault's memory, and a keyd outage does not seal it:
+
+- **A running vault keeps serving** until its next restart. Reads, brokered calls
+  and approvals continue. The vault probes keyd every 30 seconds; while the probe
+  fails, `GET /v1/system/status` shows `sealed: false`, `keyd_healthy: false`,
+  `degraded: true` and the warning `keyd is unreachable; the vault keeps serving
+  but will stay sealed if it restarts`. The console turns amber and lists the same
+  warning. It recovers by itself, without a restart, when keyd answers again.
+- **A restart while keyd is down leaves the vault sealed** (`seal_reason: keyd
+  unreachable`) until keyd returns, when it unseals by itself, or until you paste
+  the recovery kit ([operator guide, section 11](guide/operator.md#11-break-glass-with-the-recovery-kit)).
+  Do not restart the vault during a keyd outage.
+- **Some work fails meanwhile:** backups that go through keyd, audit checkpoints
+  (`audit_witness` turns unhealthy) and key rotation.
+
+**Stopping keyd is not an emergency stop.** Agents keep reading on a running
+vault. To cut agents off, stop the vault; on its next start it stays sealed
+until keyd or the recovery kit unseals it. Values already released stay with the
+programs that received them either way.
+
+Watch `degraded` and `keyd_healthy` in the status, not only `sealed`: an operator
+who checks only `sealed` sees `false` throughout a keyd outage.
 
 ## TPM mode
 

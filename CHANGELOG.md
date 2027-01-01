@@ -26,6 +26,12 @@ surfaces, which may be breaking).
 
 ### Changed
 
+- A running, unsealed vault keeps serving while keyd is down; it only stays sealed if it restarts in that window.
+  The docs now say so (upgrade guide, agent quickstart, `llms.txt`, spec, `docs/keyd.md`, operator guide), including
+  that stopping keyd is not an emergency stop (stop the vault instead), that backups through keyd, audit checkpoints
+  and key rotation fail meanwhile, and that operators should watch `degraded` and `keyd_healthy`, not only `sealed`.
+  The status warning now reads "keyd is unreachable; the vault keeps serving but will stay sealed if it restarts".
+  `deploy/e2e-restart-check.sh` gained a scenario that stops keyd under an unsealed vault.
 - Docs: keep `TAILVAULT_TS_TAGS` set for the life of the node; only the auth key is first-join only. Recovery steps for a
   logged-out node are in the operator guide.
 - Structured policy writes (console access changes, profile and service forms, moves, splits) now store secret path lists

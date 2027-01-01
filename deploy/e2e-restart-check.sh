@@ -53,6 +53,20 @@ all)
   grep -q '"sealed":true' <<<"$out" || { log "FAIL expected sealed:true with keyd down"; fail=1; }
   who="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$VAULT/v1/whoami")"; log "keyd down: GET /v1/whoami -> HTTP $who (sealed problem expected, not 200)"
   $S systemctl start tailvault-keyd; log "keyd started"; unsealed
+  scenario "5b. keyd stops under a RUNNING unsealed vault -> keeps serving, status says degraded, recovers without a restart"
+  $S systemctl stop tailvault-keyd
+  # the vault probes keyd every 30 s; allow two probe periods
+  wait_for '"keyd_healthy":false' 75
+  out="$(status)"
+  grep -q '"sealed":false' <<<"$out" || { log "FAIL expected sealed:false with keyd down under a running vault"; fail=1; }
+  grep -q '"degraded":true' <<<"$out" || { log "FAIL expected degraded:true"; fail=1; }
+  grep -q 'vault keeps serving but will stay sealed if it restarts' <<<"$out" || { log "FAIL expected the keyd-unreachable warning"; fail=1; }
+  who="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$VAULT/v1/whoami")"
+  log "keyd down, vault running: GET /v1/whoami -> HTTP $who (a sealed problem is 503; anything else means it is still serving)"
+  [[ $who != 503 ]] || { log "FAIL vault sealed itself while keyd was down"; fail=1; }
+  $S systemctl start tailvault-keyd; log "keyd started"
+  wait_for '"keyd_healthy":true' 75
+  out="$(status)"; grep -q '"sealed":false' <<<"$out" || { log "FAIL expected sealed:false after keyd returned"; fail=1; }
   scenario "6. both orders: keyd restart, then vault node down/up (reverse order: vault first, keyd last)"
   dk "cd /opt/tailvault-e2e/stack && docker compose -p $P down" >/dev/null 2>&1
   $S systemctl stop tailvault-keyd; sleep 2

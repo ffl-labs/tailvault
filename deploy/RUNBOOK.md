@@ -209,7 +209,7 @@ tailnet (a Docker host and a second host standing in for keyd). Repeat them on y
 3. `docker exec <vault container> /usr/local/bin/tailvault server --init`, kit saved 0600 outside the
    repo, then restart the vault container. (A running server loaded "not initialized" at boot and does
    not re-read the key; every later start unseals by itself.)
-4. `deploy/e2e-restart-check.sh all` (8 scenarios, below) and `ts-only`.
+4. `deploy/e2e-restart-check.sh all` (9 scenarios, below) and `ts-only`.
 
 Observed:
 

@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// An unsealed vault whose keyd health check fails is degraded and says why.
+// An unsealed vault whose keyd is unreachable is degraded and says why.
 func TestStatusDegradedWhenKeydUnhealthyAndUnsealed(t *testing.T) {
 	m := New(Config{Log: nolog})
 	m.setUnsealed()
@@ -17,7 +17,7 @@ func TestStatusDegradedWhenKeydUnhealthyAndUnsealed(t *testing.T) {
 	if !st.Degraded || st.KeydHealthy {
 		t.Fatalf("unsealed + keyd unhealthy must be degraded: %+v", st)
 	}
-	if !strings.Contains(strings.Join(st.Warnings, "|"), "keyd health check is failing") {
+	if !strings.Contains(strings.Join(st.Warnings, "|"), "keyd is unreachable; the vault keeps serving but will stay sealed if it restarts") {
 		t.Fatalf("warnings: %v", st.Warnings)
 	}
 	m.setKeyd(true)

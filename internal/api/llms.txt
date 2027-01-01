@@ -285,7 +285,7 @@ and (where there is something to do) `next_action`. Do what `next_action` says:
 | approval_denied | a human said no | contact_operator |
 | upstream_blocked | destination refused by the egress guard, OR the service's secret does not exist (detail names the path; whoami marks such a service `status: secret_missing`) | none; do not retry (for a missing secret, next_action.message says to ask an operator) |
 | upstream_error | upstream unreachable or timed out | retry |
-| sealed | vault is sealed (keyd unreachable) | retry |
+| sealed | vault is sealed (it started while keyd was unreachable, or has not unsealed yet); a running unsealed vault keeps serving while keyd is down | retry |
 | lease_unavailable | backend for a lease is down | retry |
 | step_up_required | operator needs a fresh passkey check | step_up |
 | invalid_request / not_found | fix the request | none |

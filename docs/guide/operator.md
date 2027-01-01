@@ -693,7 +693,11 @@ Deploy only stamped builds (release archives and images are stamped by GoRelease
 image pass `--build-arg VERSION=... --build-arg COMMIT=...`).
 `GET /v1/system/status` also reports `audit_witness` (is keyd accepting the audit-key registration and
 checkpoint pushes), `degraded` and `warnings` (a failing witness, an unreachable keyd, a failing scheduled backup, a version-skew
-that cannot be checked, a possible database rollback); `keyd_healthy` is false while the witness is failing. An old keyd that
+that cannot be checked, a possible database rollback); `keyd_healthy` is false while the witness is failing or keyd does not answer. Watch `degraded` and
+`keyd_healthy`, not only `sealed`: an unsealed vault keeps serving while keyd is down (it never reseals),
+but a restart in that window leaves it sealed until keyd returns or you use the recovery kit. Backups through keyd,
+audit checkpoints and key rotation fail meanwhile. Stopping keyd is not an emergency stop; to cut agents off, stop
+the vault (details: [`docs/keyd.md`](../keyd.md#when-keyd-is-down)). An old keyd that
 answers health but returns 404 for the witness endpoints shows up here. Key rotation has its own section
 below. Moving the vault to a replacement keyd is covered by `restore --rewrap-keyd` further down.
 
@@ -957,7 +961,8 @@ keyd's VM backups.
 tailvault recovery verify --db vault.db --kit-file kit.txt
 ```
 
-**Vault is sealed and keyd is unreachable.** The server answers every route with `sealed` and
+**Vault is sealed and keyd is unreachable.** This happens when the vault starts or restarts while keyd is down; a
+vault that was already unsealed keeps serving through a keyd outage and shows `degraded` instead. The server answers every route with `sealed` and
 accepts the kit at `POST /v1/system/unseal` from any tailnet node it can see (5 attempts per
 minute). Rejected attempts are logged and counted in `breakglass_rejected` on
 `GET /v1/system/status`; a successful unseal (by keyd or by the kit) is audited as `system.unseal`

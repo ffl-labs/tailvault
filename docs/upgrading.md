@@ -61,8 +61,9 @@ Why:
   server is built and tested against the previous minor of keyd, so the "server one ahead"
   state is the one we support. keyd newer than the server is never tested.
 - keyd is the trust root (it holds the KEK). It changes rarely and is the more costly one to
-  restart: it must unseal itself again (TPM, credential or passphrase) and the server is
-  sealed while it is down. Doing it last, once the server is verified, keeps the window where
+  restart: it must unseal itself again (TPM, credential or passphrase). A running, unsealed
+  server keeps serving while keyd is down, but a server that restarts in that window stays
+  sealed until keyd returns. Doing it last, once the server is verified, keeps the window where
   the vault depends on a freshly restarted keyd short.
 - If the server upgrade goes wrong you can still roll back (section 4) without ever having
   touched keyd.

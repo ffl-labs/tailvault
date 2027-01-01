@@ -62,6 +62,7 @@ type Manager struct {
 	version    string
 	commit     string
 	minWait    time.Duration // tests only: overrides Run's initial backoff
+	probeEvery time.Duration // tests only: overrides the 30 s keyd health probe interval
 	onUnsealed func()
 	backup     interface{ Status() contract.BackupStatus }
 
@@ -188,7 +189,7 @@ func (m *Manager) Status() contract.SystemStatus {
 		}
 		if !m.keydHealthy {
 			st.Degraded = true
-			st.Warnings = append(st.Warnings, "keyd health check is failing")
+			st.Warnings = append(st.Warnings, "keyd is unreachable; the vault keeps serving but will stay sealed if it restarts")
 		}
 		if !st.AuditWitness.Healthy {
 			// keyd answering /health is not enough: it must also accept the
@@ -549,7 +550,13 @@ func (m *Manager) Run(ctx context.Context) {
 		}
 		wait = min(wait*2, maxWait)
 	}
-	for sleep(ctx, 30*time.Second) {
+	every := 30 * time.Second
+	if m.probeEvery > 0 {
+		every = m.probeEvery
+	}
+	// Once unsealed the vault never reseals because keyd is down: the key is
+	// already in memory. The probe only keeps keyd_healthy and warnings fresh.
+	for sleep(ctx, every) {
 		hctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		m.probeKeyd(hctx)
 		cancel()
