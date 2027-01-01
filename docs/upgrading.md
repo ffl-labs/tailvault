@@ -20,7 +20,7 @@ deployments need no change. An explicit `TAILVAULT_TAILNET_MODE` always wins. Th
 deployments already set the mode explicitly. See [`docs/deploy.md`](deploy.md) and
 [`docs/decisions/tsnet-default.md`](decisions/tsnet-default.md).
 
-### Notes for the next release
+### Notes for 0.4.0
 
 This release has one database migration (schema 8: the trash tables). Check the first two points before you upgrade.
 
@@ -33,6 +33,7 @@ This release has one database migration (schema 8: the trash tables). Check the 
   in [Key rotation and crypto-shredding](guide/operator.md#key-rotation-and-crypto-shredding). `--trash-retention 0`
   keeps the old behaviour: a delete destroys at once. It also destroys everything already in the trash, at the first
   reaper pass after the server starts, so restore what you need first. A negative value is refused at start-up.
+- Dynamic database leases need PostgreSQL 15 or later on the target server.
 - Newer agents and older vaults:
   - `tailvault access request --write-folder` sends a new request field. A vault without it decodes requests strictly and answers
     `400` (unknown field), and the command says the vault is too old; requests for paths are unaffected. Upgrade the vault first.

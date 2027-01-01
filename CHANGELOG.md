@@ -15,6 +15,11 @@ surfaces, which may be breaking).
 
 ## [Unreleased]
 
+## [0.4.0] - 2027-01-01
+
+One database migration (schema 8, the trash tables): take a backup before the upgrade, because 0.3.0 refuses the
+upgraded database. The backup format stays at TVBK1 format 1.
+
 ### Security
 
 - Database driver updated to pgx 5.14.1, which fixes simple-protocol SQL argument sanitising and `verify-ca` host-name
@@ -66,6 +71,18 @@ surfaces, which may be breaking).
   `secret.destroy` and `secret.trash.purge`; `secret.delete` records `trashed`. New routes `GET /v1/secrets/trash`,
   `POST /v1/secrets/trash/restore` and `POST /v1/secrets/trash/destroy`.
 - `tailvault backup verify` opens the secrets in the trash too, and reports how many there are.
+- Deleting a secret now takes the policy entries that name it along. The delete preview lists, per profile and per
+  secret set, every exact-path entry in `use.operator_paths`, `use.approve_operator_paths`, `use.paths`, `rotate.paths`,
+  `create.paths` and the secret sets' lists, and one passkey touch deletes the secrets and writes the new policy version in
+  one transaction. Before, a secret created or moved to a deleted path later was granted again by the leftover entry.
+  A folder or `*` entry is never removed unasked: one the delete leaves covering no secret is offered, unticked. A
+  create or rotate block that loses its last path also loses its `activate` setting. An approval entry that still holds back
+  a wildcard grant is kept and listed. The server proves no profile gains use, create or rotate, and plans again inside
+  the transaction. The preview says when the edit drops YAML comments (only when the policy has any). Works the same for bulk delete,
+  single delete and the console. CLI: `tailvault secret delete --keep-create`, `--clear-empty ENTRY`.
+- `tailvault policy cleanup` and `POST /v1/policy/cleanup` remove leftover entries that point at no secret, with a
+  preview, a tick per entry and one passkey. An entry is ticked by default only when its path appeared as a secret in the
+  audit history and it is not a `create.paths` entry. Audited as `policy.cleanup`.
 
 ### Changed
 
@@ -85,21 +102,6 @@ surfaces, which may be breaking).
   @redocly/cli 2.99.0 and the semantic-pull-request action 6.1.4.
 - Dynamic database leases now need PostgreSQL 15 or later on the target server: pgx 5.14 dropped support for
   PostgreSQL 14.
-
-### Added
-
-- Deleting a secret now takes the policy entries that name it along. The delete preview lists, per profile and per
-  secret set, every exact-path entry in `use.operator_paths`, `use.approve_operator_paths`, `use.paths`, `rotate.paths`,
-  `create.paths` and the secret sets' lists, and one passkey touch deletes the secrets and writes the new policy version in
-  one transaction. Before, a secret created or moved to a deleted path later was granted again by the leftover entry.
-  A folder or `*` entry is never removed unasked: one the delete leaves covering no secret is offered, unticked. A
-  create or rotate block that loses its last path also loses its `activate` setting. An approval entry that still holds back
-  a wildcard grant is kept and listed. The server proves no profile gains use, create or rotate, and plans again inside
-  the transaction. The preview says when the edit drops YAML comments (only when the policy has any). Works the same for bulk delete,
-  single delete and the console. CLI: `tailvault secret delete --keep-create`, `--clear-empty ENTRY`.
-- `tailvault policy cleanup` and `POST /v1/policy/cleanup` remove leftover entries that point at no secret, with a
-  preview, a tick per entry and one passkey. An entry is ticked by default only when its path appeared as a secret in the
-  audit history and it is not a `create.paths` entry. Audited as `policy.cleanup`.
 
 ### Experimental
 

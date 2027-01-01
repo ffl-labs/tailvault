@@ -200,13 +200,13 @@ placeholders; substitute your own.
 ```sh
 # A release archive (linux/amd64 shown; other platforms are in the release assets).
 # Verify it first: docs/VERIFYING.md.
-VERSION=0.3.0
+VERSION=0.4.0
 curl -fsSLO "https://github.com/ffl-labs/tailvault/releases/download/v${VERSION}/tailvault_${VERSION}_linux_amd64.tar.gz"
 tar -xzf "tailvault_${VERSION}_linux_amd64.tar.gz" tailvault
 ./tailvault version
 
 # Or with Go:
-go install github.com/ffl-labs/tailvault/cmd/tailvault@v0.3.0
+go install github.com/ffl-labs/tailvault/cmd/tailvault@v0.4.0
 
 # Or from a checkout:
 git clone https://github.com/ffl-labs/tailvault && cd tailvault
@@ -215,7 +215,7 @@ CGO_ENABLED=0 go build -trimpath -o tailvault ./cmd/tailvault
 ```
 
 The container image is `ghcr.io/ffl-labs/tailvault:X.Y.Z` (tag without the `v`, for example
-`ghcr.io/ffl-labs/tailvault:0.3.0`; see [`docs/deploy.md`](docs/deploy.md)). Verify it by digest as
+`ghcr.io/ffl-labs/tailvault:0.4.0`; see [`docs/deploy.md`](docs/deploy.md)). Verify it by digest as
 described in [`docs/VERIFYING.md`](docs/VERIFYING.md). The steps below call the binary as `./tailvault` (or
 `tailvault` once it is on your `PATH`).
 

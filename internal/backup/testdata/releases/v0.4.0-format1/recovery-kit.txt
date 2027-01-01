@@ -1,0 +1,4 @@
+TAILVAULT RECOVERY KIT
+Store offline. Anyone holding this can decrypt the vault master key.
+Recipient: age1t8skaltgjrg5fznclktfluy3srv2nzeee7v7408eyjfrh2qcsy8qlh6ndt
+Identity:  AGE-SECRET-KEY-158PMAW68M0XLL532TG6LFR24XJXMKCSW285564LRDMHHNYRJMJTQ2V7DYU
