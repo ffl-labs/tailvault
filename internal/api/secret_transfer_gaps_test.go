@@ -75,6 +75,9 @@ func TestTransferExportRefusesASecretThatChangedMeanwhile(t *testing.T) {
 			if countAction(got, "secret.export.failed") != 1 || countAction(got, "secret.export.sealed") != 0 {
 				t.Fatalf("audit: %v", got)
 			}
+			if ev := p.src.auditEvents("secret.export.failed")[0]; ev.Meta["code"] != string(contract.CodeConflict) {
+				t.Fatalf("failure code %v, want %s", ev.Meta["code"], contract.CodeConflict)
+			}
 			p.scan()
 		})
 	}
@@ -155,6 +158,10 @@ func TestTransferImportReplansInsideTheTransaction(t *testing.T) {
 			got := p.dst.auditActions()
 			if countAction(got, "secret.transfer_import.failed") != 1 {
 				t.Fatalf("audit: %v", got)
+			}
+			// The refusal is a conflict (409), not some unrelated failure.
+			if ev := p.dst.auditEvents("secret.transfer_import.failed")[0]; ev.Meta["code"] != string(contract.CodeConflict) {
+				t.Fatalf("failure code %v, want %s\n%s", ev.Meta["code"], contract.CodeConflict, r.all())
 			}
 			if _, err := os.Stat(p.file); err != nil {
 				t.Fatal("the transfer file was deleted after a refused import")
